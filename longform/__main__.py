@@ -15,7 +15,7 @@ import sys
 import time
 from datetime import date
 
-from . import competition, humanize, looks, media, package, render, scenes, voice, write
+from . import channel_stats, competition, humanize, looks, media, package, render, scenes, voice, write
 from .config import STATE
 from .episode import Episode, slugify
 
@@ -68,6 +68,16 @@ def produce(ep: Episode) -> dict:
     return meta
 
 
+def refresh_stats():
+    """The channel's own results from YouTube Analytics, once a run (when it's set up)."""
+    try:
+        if channel_stats.available():
+            n = len(channel_stats.refresh().get("videos", []))
+            print(f"Channel analytics: {n} videos", flush=True)
+    except Exception as e:
+        print(f"Channel analytics skipped ({str(e)[:160]})", flush=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="longform")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -97,6 +107,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.cmd == "make":
+        refresh_stats()
         slug = a.slug or slugify(f"{date.today().isoformat()}-{a.topic or 'auto'}")
         ep = Episode(slug)
         print(f"Episode folder: {ep.dir}", flush=True)
@@ -112,6 +123,7 @@ def main(argv=None):
     elif a.cmd == "render":
         produce(Episode(a.slug))
     elif a.cmd == "plan":
+        refresh_stats()
         ep = Episode(a.slug)
         write.pick_topic(ep, a.topic)
         competition.gather(ep)
@@ -128,6 +140,7 @@ def main(argv=None):
             + ["", "## Other titles", ""] + [f"- {t}" for t in sc.get("title_options", [])]) + "\n")
         print(f"Planned: {sc.get('title')}", flush=True)
     elif a.cmd == "prepare":
+        refresh_stats()
         from . import segments
         ep = Episode(a.slug)
         write.pick_topic(ep, a.topic)

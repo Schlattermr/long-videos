@@ -7,7 +7,7 @@ in the episode folder; a stage that already has its file is skipped.
 import json
 import re
 
-from . import competition, coverage, imagegen, llm
+from . import channel_stats, competition, coverage, imagegen, llm
 from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids
 
@@ -213,7 +213,8 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
              "Every automated channel asks for this week's trending story, so those are flooded with copies. Look for "
              "stories with lasting demand that no strong long-form video has told yet: a less obvious story about a "
              "famous brand, the part of a famous story nobody covers, a story that needs real digging (court filings, "
-             "annual reports, old newspapers). A news hook is a bonus, not the reason.\n")
+             "annual reports, old newspapers). A news hook is a bonus, not the reason.\n"
+             + channel_stats.brief())
     cand = ('{"topic":"...","angle":"the one-sentence story","why":"...","score":1-10,'
             '"search":"what a viewer would type into YouTube to find this story","working_title":"...","news_hook":"or empty"}')
     if not coverage.available():
@@ -344,6 +345,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 + TITLE_RULES
                 + (f"  Recent titles (don't reuse their wording): {json.dumps(recent_titles, ensure_ascii=False)}\n" if recent_titles else "")
                 + competition.brief(ep)
+                + channel_stats.brief()
                 + f"\n{VISUALS}\n\n"
                 'Reply with JSON: {"structure":"' + "|".join(allowed) + '",'
                 '"title":"final YouTube title","title_options":["3 alternatives"],'
@@ -457,7 +459,7 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     rivals = competition.brief(ep)
     try:
         cands = llm.ask_json(PACKAGING_SYSTEM, f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\n"
-                             f"Fact sheet:\n{facts}\n\n{rivals}\n{TITLE_RULES}\n"
+                             f"Fact sheet:\n{facts}\n\n{rivals}\n{channel_stats.brief()}{TITLE_RULES}\n"
                              f"Write {n} different titles and {n} different thumbnails. Vary the angle: the money, the "
                              "villain or the mistake, the twist, the human cost, the open question. A thumbnail is a picture "
                              "with one big number and up to 3 huge bold words on a coloured block on one side. "

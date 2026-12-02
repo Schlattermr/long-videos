@@ -50,6 +50,10 @@ env:
   YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}   # topic check against YouTube (optional)
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}   # thumbnail images (Workers AI, optional)
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  GOOGLE_CLOUD_API_KEY: ${{ secrets.GOOGLE_CLOUD_API_KEY }}   # Cloud Vision thumbnail check, Google voice fallback (optional)
+  YT_OAUTH_CLIENT_ID: ${{ secrets.YT_OAUTH_CLIENT_ID }}       # YouTube Analytics: the channel's own results (optional)
+  YT_OAUTH_CLIENT_SECRET: ${{ secrets.YT_OAUTH_CLIENT_SECRET }}
+  YT_OAUTH_REFRESH_TOKEN: ${{ secrets.YT_OAUTH_REFRESH_TOKEN }}
   CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
   TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
   VOICE: ${{ vars.VOICE || 'en-US-BrianMultilingualNeural' }}
@@ -117,7 +121,7 @@ jobs:
             mkdir -p work && cp -r "../episodes/$SLUG" "work/$SLUG" && echo "$SLUG" > work/next
             git config user.name "github-actions[bot]"
             git config user.email "41898+github-actions[bot]@users.noreply.github.com"
-            git add -A work
+            git add -A work state
             git commit -q -m "Planned episode $SLUG"
             git pull --rebase -q && git push -q
             echo "go=false" >> "$GITHUB_OUTPUT"
@@ -247,7 +251,7 @@ jobs:
           cd private
           git config user.name "github-actions[bot]"
           git config user.email "41898+github-actions[bot]@users.noreply.github.com"
-          git add state/episodes.json
+          git add state/
           # The first night's plan is done with.
           if [ -d "work/$SLUG" ]; then git rm -r -q "work/$SLUG"; [ "$(cat work/next 2>/dev/null)" = "$SLUG" ] && git rm -q work/next; fi
           git commit -q -m "Episode made: $TITLE" || true

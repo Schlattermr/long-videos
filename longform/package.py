@@ -1,12 +1,13 @@
 """Everything that goes up with the video: thumbnail, description (with chapters, sources and
 credits), titles and tags, in final/."""
 import json
+import os
 import re
 import textwrap
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from . import media, photos
+from . import google_cloud, media, photos
 from .config import SCENES
 from .episode import Episode, beat_id
 
@@ -196,17 +197,32 @@ def thumbnail(ep: Episode, theme: dict) -> list:
     chosen = sc.get("thumbnail", {})
     ideas = [chosen] + [t for t in (sc.get("packaging") or {}).get("thumbnails", [])[1:] if isinstance(t, dict)]
     default = theme.get("vars", {}).get("accent", "#e8b04a")
-    files = []
+    files, flagged, checked = [], [], 0
     for i, th in enumerate(ideas[:MAX_RENDERED], 1):
         th = dict(th)
         for k in ("color", "side"):   # the competition study's colour and side unless the idea set its own
             th.setdefault(k, chosen.get(k))
         accent = th["color"] if re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("color", ""))) else default
-        img = compose(_background(ep, sc, th, i), th, sc["title"], accent, theme.get("vars", {}).get("bg", "#111"))
+        bg = _background(ep, sc, th, i)
+        img = compose(bg, th, sc["title"], accent, theme.get("vars", {}).get("bg", "#111"))
         f = ep.path("final", f"thumb-candidate-{i}.png")
         img.save(f)
         files.append(f)
-    ranked = _rank(ep, sc, files)
+        # A generated picture with writing or a real company's logo in it (Cloud Vision, before
+        # our words go on) is set aside; the ranking only sees the clean ones.
+        if bg and str(bg).endswith(".jpg") and "thumb-image-" in str(bg) and checked < google_cloud.VISION_PER_RUN \
+                and google_cloud.key() and os.getenv("THUMB_VISION", "1") != "0":
+            checked += 1
+            try:
+                found = google_cloud.text_and_logos(bg)
+                words = [w for w in found["text"] if len(w.strip()) >= 2]
+                if words or found["logos"]:
+                    flagged.append(f)
+                    print(f"  thumbnail {i} set aside: text {words[:6]} logos {found['logos']}", flush=True)
+            except Exception as e:
+                print(f"  Cloud Vision check skipped ({str(e)[:120]})", flush=True)
+    clean = [f for f in files if f not in flagged]
+    ranked = _rank(ep, sc, clean or files) + ([f for f in flagged] if clean else [])
     out = []
     for n, f in enumerate(ranked[:3], 1):
         dest = ep.path("final", "thumbnail.png" if n == 1 else f"thumbnail-{n}.png")
