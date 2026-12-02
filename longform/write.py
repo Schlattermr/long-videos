@@ -223,7 +223,7 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
         topic = ans["pick"] | {"candidates": ans.get("candidates", [])}
         ep.save("topic.json", topic)
         return topic
-    checked, taken = [], []
+    checked, taken, unchecked = [], [], []
     for attempt in range(2):
         avoid = (f"These were checked on YouTube and are already owned by a strong video; don't propose them or close "
                  f"variants: {json.dumps(taken)}\n" if taken else "")
@@ -232,14 +232,20 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
         for c in ans.get("candidates", []):
             try:
                 c["coverage"] = review_coverage(coverage.check(c.get("search") or c["topic"]), c["topic"], c.get("angle", ""))
-            except Exception as e:  # a failed lookup shouldn't stop the episode
-                print(f"  coverage check failed for {c['topic']!r}: {e}", flush=True)
+            except Exception as e:  # a failed lookup (e.g. the daily search quota) shouldn't stop the episode
+                print(f"  coverage check failed for {c['topic']!r}: {str(e)[:160]}", flush=True)
+                unchecked.append(c)
                 continue
             print(f"  {coverage.line(c['coverage'])}  <- {c['topic']}", flush=True)
             (taken if c["coverage"]["verdict"] == "taken" else checked).append(
                 c if c["coverage"]["verdict"] != "taken" else c["topic"])
-        if checked:
-            break
+        if checked or (unchecked and not taken):
+            break   # good candidates, or YouTube can't be reached: no point asking again
+    if not checked and unchecked:
+        # YouTube couldn't be checked (quota or outage): choose among the unchecked candidates,
+        # avoiding any that were found to be taken.
+        print("  WARNING: the YouTube check failed; choosing without it", flush=True)
+        checked = [c | {"coverage": {"verdict": "unchecked", "demand": 0, "pile": 0, "best": []}} for c in unchecked]
     if not checked and not hint:
         raise RuntimeError("Every proposed topic is already owned by a strong YouTube video: " + json.dumps(taken))
     if not checked:  # the owner asked for this topic: go ahead, but say so
