@@ -1,110 +1,81 @@
-"""How the channel's own videos are doing, from the YouTube Analytics API (free), fed back into
-topic picking, packaging and the outline so the channel learns from its own results.
+"""How the channel's own videos are doing, fed back into topic picking, packaging and the
+outline so the channel learns from its own results.
 
-Needs a one-time sign-in to the channel's Google account (the private repo's setup notes):
-YT_OAUTH_CLIENT_ID, YT_OAUTH_CLIENT_SECRET and YT_OAUTH_REFRESH_TOKEN, with the scopes
-yt-analytics.readonly and youtube.readonly. Without them this does nothing.
+Read through Zernio (the same ZERNIO_API_KEY that posts; YOUTUBE_ACCOUNT picks the channel when
+the Zernio account has several): the channel's YouTube posts with their views, and for the newest
+ones the retention curve, from which come the average share watched, the hook (share still
+watching at 30 seconds), the biggest drop and how retention compares with similar videos.
+If Zernio's analytics aren't available on the plan, this does nothing.
 
-refresh() writes STATE/channel-stats.json, once a run: per video, views, watch time, average
-view percentage, thumbnail impressions and click-through rate (where the API gives them), the
-traffic sources, and the retention curve's hook (share still watching at 30 seconds) and its
-biggest drop. brief() turns it into a few lines for the prompts.
+refresh() writes STATE/channel-stats.json, once a run; brief() turns it into lines for prompts.
 """
 import json
 import os
-import urllib.error
-import urllib.parse
-import urllib.request
+import re
 from datetime import date, timedelta
 
 from .config import STATE
 
-ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
-DATA = "https://www.googleapis.com/youtube/v3"
-DETAIL_VIDEOS = 8   # retention and traffic sources for the newest this many videos
+DETAIL_VIDEOS = 8   # retention curves for the newest this many videos
 
 
 def available() -> bool:
-    return all(os.getenv(k) for k in ("YT_OAUTH_CLIENT_ID", "YT_OAUTH_CLIENT_SECRET", "YT_OAUTH_REFRESH_TOKEN"))
+    return bool(os.getenv("ZERNIO_API_KEY"))
 
 
-def _token() -> str:
-    body = urllib.parse.urlencode({"client_id": os.environ["YT_OAUTH_CLIENT_ID"],
-                                   "client_secret": os.environ["YT_OAUTH_CLIENT_SECRET"],
-                                   "refresh_token": os.environ["YT_OAUTH_REFRESH_TOKEN"],
-                                   "grant_type": "refresh_token"}).encode()
-    with urllib.request.urlopen("https://oauth2.googleapis.com/token", data=body, timeout=60) as r:
-        return json.load(r)["access_token"]
-
-
-def _get(url: str, token: str, **params) -> dict:
-    req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
-
-
-def _rows(reply: dict) -> list:
-    names = [h["name"] for h in reply.get("columnHeaders", [])]
-    return [dict(zip(names, row)) for row in reply.get("rows", []) or []]
-
-
-def _secs(iso: str) -> int:
-    import re
-    m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso or "")
-    d, h, mi, s = (int(x or 0) for x in m.groups()) if m else (0, 0, 0, 0)
-    return ((d * 24 + h) * 60 + mi) * 60 + s
+def _video_id(url: str) -> str:
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})", url or "")
+    return m.group(1) if m else ""
 
 
 def refresh() -> dict:
     if not available():
         return {}
-    token = _token()
+    from . import zernio_post as z
+    key = os.environ["ZERNIO_API_KEY"]
+    account = z.youtube_account(key, (os.getenv("YOUTUBE_ACCOUNT") or "").strip())
     start, end = (date.today() - timedelta(days=365)).isoformat(), date.today().isoformat()
-    base = dict(ids="channel==MINE", startDate=start, endDate=end, dimensions="video", sort="-views", maxResults=50)
-    core = "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained"
-    try:   # thumbnail impressions and click-through rate, where the API offers them
-        rows = _rows(_get(ANALYTICS, token, metrics=core + ",videoThumbnailImpressions,videoThumbnailImpressionsClickRate", **base))
-    except urllib.error.HTTPError:
-        rows = _rows(_get(ANALYTICS, token, metrics=core, **base))
-    if not rows:
-        stats = {"updated": end, "videos": []}
-        _save(stats)
-        return stats
-    ids = [r["video"] for r in rows]
-    meta = {}
-    for i in range(0, len(ids), 50):
-        for v in _get(f"{DATA}/videos", token, part="snippet,contentDetails", id=",".join(ids[i:i + 50])).get("items", []):
-            meta[v["id"]] = {"title": v["snippet"]["title"], "published": v["snippet"]["publishedAt"][:10],
-                             "seconds": _secs(v["contentDetails"]["duration"])}
+    listing = z._call("GET", "/analytics", key, params={"platform": "youtube", "accountId": account["_id"],
+                                                         "fromDate": start, "toDate": end, "limit": 50,
+                                                         "sortBy": "date", "order": "desc"})
+    if listing.get("hasAnalyticsAccess") is False:
+        print("  Zernio: analytics aren't included on this plan; skipping", flush=True)
+        return {}
     videos = []
-    for r in rows:
-        m = meta.get(r["video"], {})
-        videos.append({"id": r["video"], "title": m.get("title", ""), "published": m.get("published", ""),
-                       "seconds": m.get("seconds", 0), "views": int(r.get("views", 0)),
-                       "avg_view_pct": round(float(r.get("averageViewPercentage", 0)), 1),
-                       "avg_view_seconds": int(r.get("averageViewDuration", 0)),
-                       "subs_gained": int(r.get("subscribersGained", 0)),
-                       "impressions": int(r["videoThumbnailImpressions"]) if "videoThumbnailImpressions" in r else None,
-                       "ctr": round(float(r["videoThumbnailImpressionsClickRate"]) * 100, 2)
-                       if "videoThumbnailImpressionsClickRate" in r else None})
-    for v in sorted(videos, key=lambda v: v["published"], reverse=True)[:DETAIL_VIDEOS]:
-        f = dict(ids="channel==MINE", startDate=start, endDate=end, filters=f"video=={v['id']}")
+    for p in listing.get("posts") or []:
+        vid = _video_id(p.get("platformPostUrl") or "")
+        if not vid:
+            continue
+        a = p.get("analytics") or {}
+        videos.append({"id": vid, "title": "", "published": (p.get("publishedAt") or "")[:10], "seconds": 0,
+                       "views": int(a.get("views") or 0), "likes": int(a.get("likes") or 0),
+                       "comments": int(a.get("comments") or 0), "impressions": a.get("impressions"),
+                       "avg_view_pct": None, "ctr": None})
+    for v in videos[:DETAIL_VIDEOS]:
         try:
-            curve = _rows(_get(ANALYTICS, token, metrics="audienceWatchRatio", dimensions="elapsedVideoTimeRatio", **f))
-            pts = [(float(c["elapsedVideoTimeRatio"]), float(c["audienceWatchRatio"])) for c in curve]
-            if pts and v["seconds"]:
-                at30 = min(pts, key=lambda p: abs(p[0] * v["seconds"] - 30))
-                v["still_watching_at_30s_pct"] = round(at30[1] * 100, 1)
-                drops = [(pts[k][0], pts[k - 1][1] - pts[k][1]) for k in range(2, len(pts))]   # skip the opening
-                worst = max(drops, key=lambda d: d[1], default=None)
-                if worst:
-                    v["biggest_drop_at"] = f"{int(worst[0] * v['seconds'] // 60)}:{int(worst[0] * v['seconds'] % 60):02d}"
-            src = _rows(_get(ANALYTICS, token, metrics="views", dimensions="insightTrafficSourceType", sort="-views", **f))
-            total = sum(int(s["views"]) for s in src) or 1
-            v["traffic"] = {s["insightTrafficSourceType"]: round(100 * int(s["views"]) / total) for s in src[:4]}
-        except urllib.error.HTTPError as e:
-            print(f"  analytics detail for {v['id']} skipped ({e.code})", flush=True)
-    stats = {"updated": end, "videos": videos}
+            r = z._call("GET", "/analytics/youtube/video-retention", key,
+                        params={"videoId": v["id"], "accountId": account["_id"], "fromDate": start})
+        except Exception as e:
+            print(f"  retention for {v['id']} skipped ({str(e)[:120]})", flush=True)
+            continue
+        v["title"], v["seconds"] = r.get("title") or "", int(r.get("durationSeconds") or 0)
+        pts = [(float(c.get("elapsedVideoTimeRatio") or 0), float(c.get("audienceWatchRatio") or 0),
+                c.get("relativeRetentionPerformance")) for c in r.get("retentionCurve") or []]
+        if not pts:
+            continue
+        v["avg_view_pct"] = round(100 * sum(p[1] for p in pts) / len(pts), 1)
+        rel = [p[2] for p in pts if p[2] is not None]
+        if rel:
+            v["vs_similar_videos"] = round(sum(rel) / len(rel), 2)   # 0 worst, 0.5 median, 1 best
+        if v["seconds"]:
+            at30 = min(pts, key=lambda p: abs(p[0] * v["seconds"] - 30))
+            v["still_watching_at_30s_pct"] = round(at30[1] * 100, 1)
+            drops = [(pts[k][0], pts[k - 1][1] - pts[k][1]) for k in range(2, len(pts))]   # skip the opening
+            worst = max(drops, key=lambda d: d[1], default=None)
+            if worst:
+                t = worst[0] * v["seconds"]
+                v["biggest_drop_at"] = f"{int(t // 60)}:{int(t % 60):02d}"
+    stats = {"updated": end, "source": "zernio", "videos": videos}
     _save(stats)
     return stats
 
@@ -121,11 +92,15 @@ def load() -> dict:
 
 def brief() -> str:
     """The channel's results as a few lines for a prompt ('' before there are any)."""
-    vids = [v for v in load().get("videos", []) if v.get("seconds", 0) >= 480 and v.get("views")]
+    vids = [v for v in load().get("videos", []) if v.get("views") and (v.get("seconds", 0) >= 480 or not v.get("seconds"))]
     if not vids:
         return ""
     def line(v):
-        parts = [f"\"{v['title']}\": {v['views']:,} views", f"{v['avg_view_pct']}% watched on average"]
+        parts = [f"\"{v.get('title') or v['id']}\": {v['views']:,} views"]
+        if v.get("avg_view_pct") is not None:
+            parts.append(f"{v['avg_view_pct']}% watched on average")
+        if v.get("vs_similar_videos") is not None:
+            parts.append(f"retention vs similar videos {v['vs_similar_videos']} (0.5 = median)")
         if v.get("ctr") is not None:
             parts.append(f"thumbnail CTR {v['ctr']}%")
         if v.get("still_watching_at_30s_pct") is not None:
@@ -136,7 +111,7 @@ def brief() -> str:
             parts.append("from " + ", ".join(f"{k.lower()} {p}%" for k, p in v["traffic"].items()))
         return "- " + "; ".join(parts)
     best = sorted(vids, key=lambda v: -v["views"])
-    out = ["How this channel's own long videos have done (YouTube Analytics; learn from it: repeat what the best did, "
+    out = ["How this channel's own long videos have done (learn from it: repeat what the best did, "
            "avoid what the weakest did):"] + [line(v) for v in best[:6]]
     if len(best) > 6:
         out += ["Weakest:"] + [line(v) for v in best[-3:]]

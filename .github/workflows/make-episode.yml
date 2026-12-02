@@ -51,9 +51,8 @@ env:
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}   # thumbnail images (Workers AI, optional)
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   GOOGLE_CLOUD_API_KEY: ${{ secrets.GOOGLE_CLOUD_API_KEY }}   # Cloud Vision thumbnail check, Google voice fallback (optional)
-  YT_OAUTH_CLIENT_ID: ${{ secrets.YT_OAUTH_CLIENT_ID }}       # YouTube Analytics: the channel's own results (optional)
-  YT_OAUTH_CLIENT_SECRET: ${{ secrets.YT_OAUTH_CLIENT_SECRET }}
-  YT_OAUTH_REFRESH_TOKEN: ${{ secrets.YT_OAUTH_REFRESH_TOKEN }}
+  ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}      # posting, and the channel's own results (analytics)
+  YOUTUBE_ACCOUNT: ${{ vars.YOUTUBE_ACCOUNT }}
   CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
   TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
   VOICE: ${{ vars.VOICE || 'en-US-BrianMultilingualNeural' }}
