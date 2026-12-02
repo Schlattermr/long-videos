@@ -5,6 +5,7 @@ uses, so the fact-check can trace each claim back to a source. Each stage saves 
 in the episode folder; a stage that already has its file is skipped.
 """
 import json
+import re
 
 from . import competition, coverage, llm
 from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
@@ -100,7 +101,12 @@ TITLE_RULES = (
     "'in 3 Years'). Never a number the viewer has to convert or work out: no '1,000 days' (say '3 years'), no "
     "'40 months', no percentages, ratios, rates or per-unit figures, no long exact figures ('$6.3 Billion', not "
     "'$6,317,000,000'). Digits for numbers above ten. One number only. Under 60 characters. The title options "
-    "follow the same rule, each with a different number or angle, and the thumbnail's number is the title's number.\n")
+    "follow the same rule, each with a different number or angle. Put the famous name in the first 40 characters "
+    "(a phone's home feed cuts there). At most two words in capitals.\n"
+    "- Thumbnail: the title and thumbnail are read together, so the thumbnail's words say what the title doesn't "
+    "(the stakes, the twist, a reaction: 'OWNERS PAID', 'TOO POPULAR'), at most 3 words and none of the "
+    "title's words. Its big number is the title's number, or another figure from the fact sheet.\n")
+# Title and thumbnail rules partly after yt-package in github.com/Jakeschincariol/youtube-agent-skill (MIT).
 
 # Story structures for the outline; an episode never reuses the last two episodes' structures.
 STRUCTURES = {
@@ -127,6 +133,23 @@ def _structures_allowed() -> dict:
 _SPELLED = r"(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|million|billion|trillion)"
 
 
+_FILLER = {"the", "a", "an", "of", "for", "to", "in", "on", "and", "or", "is", "are", "with", "your", "you", "my",
+           "i", "this", "that", "it", "how", "what", "why"}
+
+
+def thumb_problem(title: str, text: str) -> str:
+    """Why the thumbnail's words don't pair with the title ('' if they do)."""
+    tw = set(re.findall(r"[a-z0-9']+", title.lower())) - _FILLER
+    hw = set(re.findall(r"[a-z0-9']+", str(text).lower())) - _FILLER
+    if not hw:
+        return "it has no words"
+    if len(re.findall(r"[a-z0-9']+", str(text).lower())) > 3:
+        return "it has more than 3 words"
+    if tw & hw:
+        return f"it repeats the title's words ({', '.join(sorted(tw & hw))})"
+    return ""
+
+
 def title_problem(title: str) -> str:
     """Why a title breaks TITLE_RULES, or '' if it doesn't (the checks code can make)."""
     import re
@@ -140,6 +163,10 @@ def title_problem(title: str) -> str:
         return "it uses a percentage or a per-unit figure"
     if any(len(n.replace(",", "").split(".")[0]) > 6 for n in nums):
         return "it spells out a long exact figure instead of millions or billions"
+    if sum(1 for w in title.split() if len(w) > 2 and w.isupper()) > 2:
+        return "it has more than two words in capitals"
+    if not [w for w in re.findall(r"[a-z0-9']+", t)[:3] if w not in _FILLER]:
+        return "its first three words are filler: move the subject forward"
     for n, unit in re.findall(r"(\d[\d,]*)\s*(minutes|hours|days|weeks|months)\b", t):
         limit = {"minutes": 120, "hours": 72, "days": 14, "weeks": 8, "months": 24}[unit]
         if int(n.replace(",", "")) > limit:
@@ -293,8 +320,9 @@ def script(ep: Episode, theme: str = "") -> dict:
         user = (f"Topic: {topic['topic']}\nAngle: {topic.get('angle', '')}\n\nFact sheet:\n{facts}\n\n"
                 f"Plan an episode of about {words} spoken words (about {TARGET_MINUTES:.0f} minutes).\n"
                 "- The hook: the very first line, spoken in about five seconds (at most 14 words), the most surprising "
-                "moment, number or contradiction in the story, said so the viewer has to know more. No greeting, no channel "
-                "name, no 'in this video'.\n"
+                "moment, number or contradiction in the story, said so the viewer has to know more. It confirms what the "
+                "title promised (the viewer clicked for that), and the cold open leaves a question they can't answer yet "
+                "while showing the answer exists. No greeting, no channel name, no 'in this video'.\n"
                 "- Chapter 0 is the cold open (title 'Intro'): the hook, then the central question and why it matters, in "
                 "under 40 seconds.\n"
                 "- The structure: choose the one of these that tells this story best, and shape the chapters to it "
@@ -388,6 +416,16 @@ def fix_titles(out: dict, facts: str):
             out["title_options"][i - 1] = new
     opts = [t for t in out.get("title_options", []) if not title_problem(t) and t != out.get("title")]
     out["title_options"] = list(dict.fromkeys(opts))
+    th = out.setdefault("thumbnail", {})
+    why = thumb_problem(out.get("title", ""), th.get("text", ""))
+    if why:
+        new = llm.ask(SCRIPT_SYSTEM, f"Title: {out.get('title')}\nThumbnail words: {th.get('text', '')}\nThe thumbnail's words "
+                      f"don't work because {why}.\n{TITLE_RULES}\nFact sheet:\n{facts}\n\nReply with the new thumbnail "
+                      "words only (at most 3).", max_tokens=2000).strip().strip('"')
+        ok = not thumb_problem(out.get("title", ""), new)
+        print(f"  thumbnail words {'rewritten' if ok else 'still repeat the title; kept'}: {th.get('text')!r} -> {new!r}", flush=True)
+        if ok:
+            th["text"] = new
 
 
 def factcheck(ep: Episode) -> dict:

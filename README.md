@@ -10,3 +10,4 @@ Setup notes, settings and history are kept privately.
 - **Fonts:** Anton, Archivo Black, Bebas Neue, Caveat and Inter, all SIL Open Font License.
 - **Photos:** free-licensed images from Wikimedia Commons and Openverse, credited in each video's description.
 - **Writing pass:** the [humanizer](https://github.com/blader/humanizer) skill, MIT licence (`longform/prompts/humanizer.LICENSE`).
+- **Title and thumbnail rules:** partly after the [YouTube agent skill](https://github.com/Jakeschincariol/youtube-agent-skill) (yt-package and yt-script), MIT licence.
