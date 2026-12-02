@@ -217,6 +217,44 @@ def render_scene(ep: Episode, seg: dict, out: Path) -> Path:
     return raw
 
 
+def thumbnail_props(ep: Episode, shot: dict) -> dict:
+    """A thumbnail idea's scene ("shot": set, camera, cast with poses, props) as Segment props:
+    one still shot, everyone already in their pose."""
+    script = ep.load("script.json")
+    cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items()}
+    look = looks.look_for(ep.slug, script)
+    actors = []
+    for a in shot.get("cast", []):
+        if a.get("id") not in cast:
+            continue
+        spec = {"id": a["id"], "mark": a.get("mark", "center"), "poses": [[0, a.get("pose", "stand")]]}
+        for k in ("holds", "face"):
+            if a.get(k) is not None:
+                spec[k] = a[k]
+        actors.append(spec)
+    cam = dict(shot.get("camera") or {})
+    cam["move"] = "still"
+    if cam.get("subject") not in cast:
+        cam["subject"] = actors[0]["id"] if actors else None
+    set_name = shot.get("set", "office")
+    return {"cast": cast, "duration": 2.0, "paper": [], "enter": False, "exit": False,
+            "shots": [{"start": 0, "end": 2.0, "set": set_name, "opts": looks.dress(shot.get("opts", {}), set_name, ep.slug, look),
+                       "camera": cam, "actors": actors, "props": shot.get("props", [])}],
+            "look": {k: look[k] for k in ("grade", "tint", "tintK", "vignette") if look.get(k)}, "shadows": True}
+
+
+def render_still(ep: Episode, shot: dict, out: Path) -> Path:
+    """One frame (1.5 seconds in, when the poses have settled) of a thumbnail scene, 1920x1080 PNG."""
+    pj = out.with_suffix(".props.json")
+    pj.write_text(json.dumps(thumbnail_props(ep, shot)))
+    cmd = ["npx", "remotion", "still", str(remotion_bundle(ep.dir / "build")), "Segment", str(out), f"--props={pj}",
+           "--frame=45", "--gl=swangle", "--log=error"]
+    if headless_shell():
+        cmd.append(f"--browser-executable={headless_shell()}")
+    subprocess.run(cmd, cwd=REMOTION, check=True, timeout=600)
+    return out
+
+
 # ---------------------------------------------------------------- board segments (HyperFrames)
 
 def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:

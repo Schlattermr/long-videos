@@ -21,6 +21,11 @@ on:
       machines:
         description: "How many machines render at once (1-12)"
         default: "8"
+      part:
+        description: "plan = the first night (topic to outline and thumbnails, saved privately); make = the second night (finishes the planned episode, or makes a whole one if none is planned); all = everything in one run"
+        type: choice
+        options: [all, plan, make]
+        default: all
       post:
         description: "Post to YouTube through Zernio: auto (the AUTO_POST variable decides), schedule (next POST_TIME after the review window), now, or no"
         type: choice
@@ -57,6 +62,7 @@ jobs:
     outputs:
       slug: ${{ steps.prep.outputs.slug }}
       shards: ${{ steps.prep.outputs.shards }}
+      go: ${{ steps.prep.outputs.go }}
     steps:
       - uses: actions/checkout@v4
       - name: Check the private repository token
@@ -85,12 +91,39 @@ jobs:
         env:
           TOPIC: ${{ inputs.topic }}
           MACHINES: ${{ inputs.machines || '8' }}
+          PART: ${{ inputs.part }}
         run: |
+          PART="${PART:-all}"
           SLUG="$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}"
+          if [ "$PART" = "make" ] && [ -f private/work/next ]; then
+            SLUG="$(cat private/work/next)"
+            mkdir -p episodes && cp -r "private/work/$SLUG" "episodes/$SLUG"
+            echo "Finishing the episode planned on the first night: $SLUG"
+          elif [ "$PART" = "make" ]; then
+            echo "::warning::No planned episode found in the private repository; making a whole episode in this run"
+          fi
           echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
-          python -u -m longform prepare --slug "$SLUG" --topic "$TOPIC" --shards "$MACHINES"
-          echo "shards=$(python -c "import json;print(json.dumps(list(range(len(json.load(open('episodes/$SLUG/shards.json')))))))")" >> "$GITHUB_OUTPUT"
+          if [ "$PART" = "plan" ]; then
+            python -u -m longform plan --slug "$SLUG" --topic "$TOPIC"
+            # Keep the plan privately for the second night; replace an earlier plan that was never made.
+            cd private
+            [ -f work/next ] && git rm -r -q --ignore-unmatch "work/$(cat work/next)"
+            mkdir -p work && cp -r "../episodes/$SLUG" "work/$SLUG" && echo "$SLUG" > work/next
+            git config user.name "github-actions[bot]"
+            git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+            git add -A work
+            git commit -q -m "Planned episode $SLUG"
+            git pull --rebase -q && git push -q
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            echo "shards=[0]" >> "$GITHUB_OUTPUT"   # unused (render is skipped), but keeps the matrix valid
+            echo "Planned. Read private/work/$SLUG/plan.md; the 'make' run finishes it."
+          else
+            python -u -m longform prepare --slug "$SLUG" --topic "$TOPIC" --shards "$MACHINES"
+            echo "shards=$(python -c "import json;print(json.dumps(list(range(len(json.load(open('episodes/$SLUG/shards.json')))))))")" >> "$GITHUB_OUTPUT"
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v4
+        if: steps.prep.outputs.go == 'true'
         with:
           name: prepared
           path: |
@@ -100,6 +133,7 @@ jobs:
 
   render:
     needs: prepare
+    if: needs.prepare.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -147,6 +181,7 @@ jobs:
 
   finish:
     needs: [prepare, render]
+    if: needs.prepare.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -190,14 +225,16 @@ jobs:
           TITLE="$(python -c "import json;print(json.load(open('$D/meta.json'))['title'])")"
           {
             echo "**Title** (chosen first, then the runners-up):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in [m['title']]+m['title_options']))"
-            echo; echo "**Other thumbnail ideas** (the chosen one is thumbnail.png):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in m.get('thumbnail_options', [])) or '- none')"
+            echo; echo "**Thumbnails:** thumbnail.png is posted with the video. thumbnail-2.png and thumbnail-3.png are the runners-up: in YouTube Studio open the video, click the thumbnail, choose **Test & Compare**, and add them, so YouTube shows each to viewers and keeps the one with the most watch time."
+            echo; echo "**Other thumbnail ideas** (not rendered):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in m.get('thumbnail_options', [])) or '- none')"
             echo; echo "**Description** (paste into YouTube):"; echo '```'; cat "$D/description.txt"; echo '```'
             echo; echo "Upload captions.srt as English subtitles, and tick 'Altered or synthetic content' (AI voice)."
             if [ -f "episodes/$SLUG/usage.json" ]; then echo; echo "**Claude usage:**"; echo '```'; python -c "import json;print(json.dumps(json.load(open('episodes/$SLUG/usage.json'))['by_stage'], indent=1))"; echo '```'; fi
           } > notes.md
           # A draft: on a public repository only people with write access (you) can see it, so the
           # video stays private until it goes live on YouTube.
-          gh release create "episode-$SLUG" "$D/episode.mp4" "$D/thumbnail.png" "$D/captions.srt" "$D/description.txt" "$D/script.md" "$D/meta.json" \
+          EXTRA=$(ls "$D"/thumbnail-2.png "$D"/thumbnail-3.png 2>/dev/null || true)
+          gh release create "episode-$SLUG" "$D/episode.mp4" "$D/thumbnail.png" $EXTRA "$D/captions.srt" "$D/description.txt" "$D/script.md" "$D/meta.json" \
             --draft --title "$TITLE" --notes-file notes.md
           # The episode history (for the next episode's topic, look and structure) goes to the
           # private repository, so titles aren't public before they air.
@@ -205,6 +242,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898+github-actions[bot]@users.noreply.github.com"
           git add state/episodes.json
+          # The first night's plan is done with.
+          if [ -d "work/$SLUG" ]; then git rm -r -q "work/$SLUG"; [ "$(cat work/next 2>/dev/null)" = "$SLUG" ] && git rm -q work/next; fi
           git commit -q -m "Episode made: $TITLE" || true
           git pull --rebase -q && git push -q || echo "::warning::Could not record the episode in the private repository (it was still published)"
       - name: Post to YouTube (Zernio)

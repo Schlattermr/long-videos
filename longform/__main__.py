@@ -1,7 +1,9 @@
 """python -m longform make [--topic "..."] [--slug ...]   the whole episode, resuming where it stopped
 python -m longform render <slug>                          voice, photos, clips, assembly and package only
                                                           (for a script written or edited by hand)
+python -m longform plan [--topic ...] --slug S             the first night: topic to outline and packaging
 python -m longform prepare [--topic ...] --slug S --shards N   everything up to the render, and shards.json
+                                                               (picks up after plan when its files are there)
 python -m longform render-shard <slug> <k>                     render one machine's share of the segments
 python -m longform finish <slug>                               join the segments, mix, package
 python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck voice
@@ -75,6 +77,10 @@ def main(argv=None):
     mk.add_argument("--theme", default="")
     rd = sub.add_parser("render")
     rd.add_argument("slug")
+    pl = sub.add_parser("plan")   # the first night: topic, competition, research, outline, packaging
+    pl.add_argument("--topic", default="")
+    pl.add_argument("--slug", required=True)
+    pl.add_argument("--theme", default="")
     pr = sub.add_parser("prepare")
     pr.add_argument("--topic", default="")
     pr.add_argument("--slug", required=True)
@@ -105,6 +111,22 @@ def main(argv=None):
         save_usage(ep)
     elif a.cmd == "render":
         produce(Episode(a.slug))
+    elif a.cmd == "plan":
+        ep = Episode(a.slug)
+        write.pick_topic(ep, a.topic)
+        competition.gather(ep)
+        write.research(ep)
+        sc = write.script(ep, a.theme, outline_only=True)
+        save_usage(ep)
+        topic = ep.load("topic.json")
+        th = sc.get("thumbnail", {})
+        ep.path("plan.md").write_text("\n".join([
+            f"# {sc.get('title', '')}", "", f"**Topic:** {topic.get('topic', '')}", f"**Angle:** {topic.get('angle', '')}",
+            f"**Structure:** {sc.get('structure', '')}", f"**Hook:** {sc.get('hook', '')}",
+            f"**Thumbnail:** {th.get('number', '')} {th.get('text', '')}", "", "## Chapters", ""]
+            + [f"{i}. **{c.get('title', '')}**: {c.get('summary', '')}" for i, c in enumerate(sc.get("chapters", []))]
+            + ["", "## Other titles", ""] + [f"- {t}" for t in sc.get("title_options", [])]) + "\n")
+        print(f"Planned: {sc.get('title')}", flush=True)
     elif a.cmd == "prepare":
         from . import segments
         ep = Episode(a.slug)

@@ -13,7 +13,8 @@ web=True lets Claude search and read the web (research for the news and Joshua P
 videos): Claude Code's WebSearch/WebFetch tools, or the API's server-side web_search and
 web_fetch tools.
 
-Two model tiers: CLAUDE_MODEL writes and fact-checks; CLAUDE_MODEL_LIGHT (Haiku, about 20x
+Three model tiers: CLAUDE_MODEL_PLAN (Opus) for the outline, packaging and thumbnail pick
+(ask(..., plan=True)); CLAUDE_MODEL writes and fact-checks; CLAUDE_MODEL_LIGHT (Haiku, about 20x
 cheaper on the API) does the simple calls, like choosing photos (ask(..., light=True)).
 """
 import json
@@ -22,7 +23,7 @@ import re
 import shutil
 import subprocess
 
-from .config import CLAUDE_EFFORT, CLAUDE_MODEL, CLAUDE_MODEL_LIGHT, LLM_BACKEND
+from .config import CLAUDE_EFFORT, CLAUDE_MODEL, CLAUDE_MODEL_LIGHT, CLAUDE_MODEL_PLAN, LLM_BACKEND
 
 _client = None
 _cc_failures = 0  # consecutive Claude Code failures this run
@@ -52,6 +53,13 @@ def _get_client():
 # Server-side web tools for the API (dynamic filtering versions, for current Sonnet/Opus).
 WEB_TOOLS = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 15},
              {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 10}]
+
+
+_PLAN = {"on": False}   # set by ask(plan=True) for the length of one call
+
+
+def _model(light: bool) -> str:
+    return CLAUDE_MODEL_LIGHT if light else (CLAUDE_MODEL_PLAN if _PLAN["on"] else CLAUDE_MODEL)
 
 
 def _api_web(system: str, user, max_tokens: int) -> str:
@@ -89,11 +97,11 @@ def _api(system: str, user, max_tokens: int, light: bool, web: bool = False) -> 
         # time limit. "fallbacks": if a safety classifier declines (rare for this content), the
         # API retries on a fallback model in the same call.
         with _get_client().beta.messages.stream(
-                model=CLAUDE_MODEL, max_tokens=max_tokens, system=system,
+                model=_model(False), max_tokens=max_tokens, system=system,
                 messages=[{"role": "user", "content": user}], output_config={"effort": CLAUDE_EFFORT},
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default") as stream:
             msg = stream.get_final_message()
-    _note("api", CLAUDE_MODEL_LIGHT if light else CLAUDE_MODEL, msg.usage)
+    _note("api", _model(light), msg.usage)
     if msg.stop_reason == "refusal":
         raise RuntimeError(f"Claude declined: {getattr(msg.stop_details, 'explanation', '') or 'no reason given'}")
     if msg.stop_reason == "max_tokens":
@@ -113,7 +121,7 @@ def _claude_code(system: str, user, max_tokens: int, light: bool, web: bool = Fa
     # Claude Code prefers an API key when one is set; leave it out so the plan is used.
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     cmd = [_claude_bin(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--model", CLAUDE_MODEL_LIGHT if light else CLAUDE_MODEL, "--system-prompt", system,
+           "--model", _model(light), "--system-prompt", system,
            "--tools", "WebSearch,WebFetch" if web else "", "--no-session-persistence"]
     if web:
         cmd += ["--allowedTools", "WebSearch,WebFetch"]
@@ -130,7 +138,7 @@ def _claude_code(system: str, user, max_tokens: int, light: bool, web: bool = Fa
         detail = ((result or {}).get("result") or "; ".join((result or {}).get("errors") or [])
                   or (r.stderr or r.stdout)[-600:] or f"exit code {r.returncode}")
         raise RuntimeError(f"Claude Code: {detail}")
-    _note("claude-code", CLAUDE_MODEL_LIGHT if light else CLAUDE_MODEL, result.get("usage") or {}, result.get("total_cost_usd"))
+    _note("claude-code", _model(light), result.get("usage") or {}, result.get("total_cost_usd"))
     return result.get("result") or ""
 
 
@@ -150,7 +158,16 @@ def _backends() -> list:
     return order
 
 
-def ask(system: str, user, max_tokens: int = 4000, light: bool = False, web: bool = False) -> str:
+def ask(system: str, user, max_tokens: int = 4000, light: bool = False, web: bool = False, plan: bool = False) -> str:
+    """plan=True: the planning model (Opus) instead of the writing model."""
+    _PLAN["on"] = plan and not light and not web
+    try:
+        return _ask(system, user, max_tokens, light, web)
+    finally:
+        _PLAN["on"] = False
+
+
+def _ask(system: str, user, max_tokens: int, light: bool, web: bool) -> str:
     """`user` is a string, or a list of content blocks (text and images, see image_block).
     light=True: the cheaper model, for simple jobs. web=True: Claude may search and read the web."""
     global _cc_failures
@@ -198,13 +215,13 @@ def image_block(path, max_side: int = 512) -> dict:
                                         "data": base64.b64encode(buf.getvalue()).decode()}}
 
 
-def ask_json(system: str, user, max_tokens: int = 8000, light: bool = False, web: bool = False):
+def ask_json(system: str, user, max_tokens: int = 8000, light: bool = False, web: bool = False, plan: bool = False):
     """Ask for JSON, retrying once. The token budget has a floor so thinking plus the reply
     isn't truncated."""
     max_tokens = max(max_tokens, 16000)
     last = None
     for attempt in (1, 2):
-        text = ask(system, user, max_tokens, light, web)
+        text = ask(system, user, max_tokens, light, web, plan)
         try:
             return parse_json(text)
         except Exception as e:

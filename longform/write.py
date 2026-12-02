@@ -303,7 +303,7 @@ EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence le
        "- Spell numbers the way a narrator says them ('five point nine billion dollars').\n")
 
 
-def script(ep: Episode, theme: str = "") -> dict:
+def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     """Written in two steps so long episodes (12-16 minutes) stay coherent: an outline (cast,
     chapters, which facts go where, how long each runs), then each chapter on its own, with the
     end of the previous chapter for continuity. Saved after every chapter, so a failed run resumes."""
@@ -348,7 +348,7 @@ def script(ep: Episode, theme: str = "") -> dict:
                 '"ending":"how the last chapter pays off the hook and the final image",'
                 '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
                 '"facts":["f1"],"sets":["office","street"]}]}')
-        out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000)
+        out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True)
         if out.get("structure") not in allowed:
             print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
         packaging(ep, out, facts)
@@ -364,6 +364,8 @@ def script(ep: Episode, theme: str = "") -> dict:
         if theme:
             out["theme_name"] = theme
         ep.save("script.json", out)
+    if outline_only:   # the first night stops here (the outline and packaging are saved)
+        return out
     outline = {k: v for k, v in out.items() if k not in ("chapters",)} | {
         "chapters": [{k: v for k, v in ch.items() if k != "beats"} for ch in out["chapters"]]}
     for ci, ch in enumerate(out["chapters"]):
@@ -402,6 +404,14 @@ def script(ep: Episode, theme: str = "") -> dict:
     return out
 
 
+def _thumb_desc(t: dict) -> str:
+    if t.get("kind") == "scene" and t.get("shot"):
+        sh = t["shot"]
+        who = ", ".join(f"{a.get('id')} {a.get('pose', '')}" for a in sh.get("cast", []))
+        return f"3D scene: {sh.get('set', '')}, {(sh.get('camera') or {}).get('preset', '')} shot, {who}"
+    return f"photo: {t.get('photo_query', '')}"
+
+
 PACKAGING_SYSTEM = ("You package documentaries for YouTube: the title and thumbnail a viewer sees in search and in their "
                     "feed. You write for curiosity (a gap the viewer has to close), emotion (stakes, a villain, a twist, "
                     "disbelief) and click-through, in the channel's voice: concrete and sharp, never hype, never a "
@@ -420,9 +430,21 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
                              f"Write {n} different titles and {n} different thumbnails. Vary the angle: the money, the "
                              "villain or the mistake, the twist, the human cost, the open question. A thumbnail is a real "
                              "photo (found on Wikimedia Commons by photo_query) darkened on one side, with one big number "
-                             "and up to 3 huge words. Reply with JSON: {\"titles\":[\"...\"],\"thumbnails\":[{\"text\":\"up "
-                             "to 3 words\",\"number\":\"short, like $5B\",\"photo_query\":\"what the photo shows, findable "
-                             "on Wikimedia Commons\",\"idea\":\"why it makes people click\"}]}", max_tokens=16000)
+                             "and up to 3 huge words. Most thumbnails should be a SCENE: one still frame rendered in the "
+                             "episode's own low-poly 3D style (the sets, poses, props and cast below), composed like a "
+                             "poster: one or two figures, big in frame, in a pose that reads clearly in a still (slump, "
+                             "shocked, shrug, point, arms_up, sit_slump, crossed), with the prop that tells the story, the "
+                             "camera medium or low (close cuts the figure off), and the words on the other side. The figures are faceless, so the pose and the prop "
+                             "carry the feeling. Use a PHOTO only when a real photo is stronger (a famous building, "
+                             "product or document).\n\n" + VISUALS + "\n\nCast (use these ids): " +
+                             json.dumps(out.get("cast", {}), ensure_ascii=False) + "\n\n"
+                             "Reply with JSON: {\"titles\":[\"...\"],\"thumbnails\":[{\"kind\":\"scene|photo\","
+                             "\"text\":\"up to 3 words\",\"number\":\"short, like $5B\",\"side\":\"left|right: where the "
+                             "words go\",\"shot\":{\"set\":\"...\",\"opts\":{},\"camera\":{\"preset\":\"close|medium|low|"
+                             "two_shot|wide\",\"subject\":\"cast id\",\"other\":\"cast id\"},\"cast\":[{\"id\":\"...\","
+                             "\"mark\":\"...\",\"pose\":\"...\",\"holds\":\"optional\"}],\"props\":[]},"
+                             "\"photo_query\":\"for a photo: what it shows, findable on Wikimedia Commons\","
+                             "\"idea\":\"why it makes people click\"}]}", max_tokens=24000, plan=True)
     except Exception as e:
         print(f"  packaging skipped ({str(e)[:120]})", flush=True)
         return
@@ -435,11 +457,11 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     try:
         pick = llm.ask_json(PACKAGING_SYSTEM, f"{rivals}\nTitles:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(good)) +
                             "\n\nThumbnails:\n" + "\n".join(f"{i}. {t.get('number', '')} {t['text']} (photo: "
-                                                           f"{t.get('photo_query', '')}; {t.get('idea', '')})" for i, t in enumerate(thumbs)) +
+                                                           f"{_thumb_desc(t)}; {t.get('idea', '')})" for i, t in enumerate(thumbs)) +
                             "\n\nRank them for click-through next to the competing videos above: which title and thumbnail, "
                             "seen together, make a viewer most need to click? The thumbnail must say what the title doesn't. "
                             'Reply with JSON: {"titles":[indexes, best first],"thumbnails":[indexes, best first],"why":"one sentence"}',
-                            max_tokens=8000)
+                            max_tokens=8000, plan=True)
     except Exception as e:
         print(f"  packaging: ranking failed ({str(e)[:120]}); keeping candidate order", flush=True)
         pick = {}
@@ -450,8 +472,10 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     title = ranked_titles[0]
     paired = [t for t in ranked_thumbs if not thumb_problem(title, t["text"])] or ranked_thumbs
     keep = {k: v for k, v in (out.get("thumbnail") or {}).items() if k in ("color", "side")}
+    if paired[0].get("side"):
+        keep.pop("side", None)
     out["title"], out["title_options"] = title, ranked_titles[1:4]
-    out["thumbnail"] = {k: paired[0].get(k, "") for k in ("text", "number", "photo_query")} | keep
+    out["thumbnail"] = {k: paired[0][k] for k in ("kind", "text", "number", "photo_query", "shot", "side") if paired[0].get(k)} | keep
     out["packaging"] = {"titles": ranked_titles, "thumbnails": paired, "rejected_titles":
                         [[t, title_problem(t)] for t in titles if title_problem(t)], "why": pick.get("why", "")}
     print(f"  packaging: {len(good)}/{len(titles)} titles and {len(thumbs)} thumbnails; chose {title!r} with "

@@ -54,27 +54,46 @@ def _best_thumb_photo(files: list, sc: dict, th: dict):
         return files[0]
 
 
-def thumbnail(ep: Episode, theme: dict) -> str:
-    """1280x720: the strongest photo, darkened on one side, with 2-4 huge words and the number."""
-    sc = ep.load("script.json")
-    th = sc.get("thumbnail", {})
-    accent = theme.get("vars", {}).get("accent", "#e8b04a")
-    if re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("color", ""))):   # chosen to stand out from the competitors
-        accent = th["color"]
-    right = th.get("side") == "right"   # words on the right, shade from the right
+MAX_RENDERED = 4   # thumbnail ideas rendered per episode; the best three are kept
+
+
+def _photo_background(ep: Episode, sc: dict, th: dict):
     files = []
     for c in photos.search(th.get("photo_query") or sc["title"], n=4):
         f = photos.download(c, ep.dir / "media")
         if f:
             files.append(f)
-    src = _best_thumb_photo(files, sc, th) if len(files) > 1 else (files[0] if files else None)
+    return _best_thumb_photo(files, sc, th) if len(files) > 1 else (files[0] if files else None)
+
+
+def _background(ep: Episode, sc: dict, th: dict, i: int):
+    """The picture under the words: the idea's 3D scene, rendered, or a real photo."""
+    if th.get("kind") == "scene" and th.get("shot"):
+        try:
+            from . import segments
+            return segments.render_still(ep, th["shot"], ep.path("final", f"thumb-scene-{i}.png"))
+        except Exception as e:
+            print(f"  thumbnail scene {i} failed to render ({str(e)[:120]}); using a photo", flush=True)
+    src = _photo_background(ep, sc, th)
     if not src:   # reuse the first photo of the episode
         idx = ep.load("media/index.json") if ep.has("media/index.json") else {}
         first = next((v for v in idx.values() if v), None)
         src = ep.dir / first["file"] if first else None
-    img = Image.new("RGB", (1280, 720), theme.get("vars", {}).get("bg", "#111"))
+    return src
+
+
+def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.Image:
+    """1280x720: the picture, darkened on the words' side, the number in the accent colour and up
+    to 3 huge words. A rendered scene (subject centred by the camera) is cropped off-centre, so
+    the subject sits on the side away from the words."""
+    right = th.get("side") == "right"
+    img = Image.new("RGB", (1280, 720), bg)
     if src:
         im = Image.open(src).convert("RGB")
+        if th.get("kind") == "scene" and im.size == (1920, 1080):
+            w, h = 1440, 810   # subject at about 65% across (35% with the words on the right)
+            x0 = int(min(1920 - w, max(0, 960 - (0.35 if right else 0.65) * w)))
+            im = im.crop((x0, 70, x0 + w, 70 + h))   # a little above centre: keeps the head in frame
         s = max(1280 / im.width, 720 / im.height)
         im = im.resize((round(im.width * s), round(im.height * s)))
         x = (im.width - 1280) // 2
@@ -84,7 +103,7 @@ def thumbnail(ep: Episode, theme: dict) -> str:
         shade.putpixel((x, 0), int(220 * max(0, 1 - (1279 - x if right else x) / 820)))
     img.paste(Image.new("RGB", (1280, 720), (0, 0, 0)), (0, 0), shade.resize((1280, 720)))
     d = ImageDraw.Draw(img)
-    words = (th.get("text") or sc["title"]).upper()
+    words = (th.get("text") or title).upper()
     lines = textwrap.wrap(words, 12)[:3]
     size = 150 if max(len(x) for x in lines) <= 9 else 118
     f = ImageFont.truetype(str(FONTS / "Anton-Regular.ttf"), size)
@@ -98,9 +117,63 @@ def thumbnail(ep: Episode, theme: dict) -> str:
         d.text((1224 - d.textlength(line, font=f) if right else 56, y), line, font=f, fill="white",
                stroke_width=6, stroke_fill="black")
         y += int(size * 1.02)
-    out = ep.path("final", "thumbnail.png")
-    img.save(out)
-    return str(out)
+    return img
+
+
+def _rank(ep: Episode, sc: dict, files: list) -> list:
+    """Claude (the planning model) compares the finished thumbnails with the competitors' and
+    ranks them for click-through. Returns the files, best first."""
+    from . import llm
+    if len(files) < 2 or not llm.available():
+        return files
+    comp = sorted((ep.dir / "competition").glob("thumb-*.jpg"))[:3] if (ep.dir / "competition").exists() else []
+    blocks = [{"type": "text", "text": f"Our video's title: {sc['title']}\nOur thumbnail candidates:"}]
+    for i, f in enumerate(files, 1):
+        blocks += [{"type": "text", "text": f"Candidate {i}"}, llm.image_block(f, max_side=768)]
+    if comp:
+        blocks.append({"type": "text", "text": "The thumbnails of the videos already on this story, which ours appears next to:"})
+        blocks += [llm.image_block(f, max_side=512) for f in comp]
+    blocks.append({"type": "text", "text": (
+        "Judge them as a viewer scrolling on a phone, where a thumbnail is about 360 pixels wide: which makes them most "
+        "need to click, next to the competitors? Look for a subject readable at a glance, a feeling (curiosity, disbelief, "
+        "stakes), words and number legible and not covering the subject, and contrast with the competitors. Rank all of "
+        'them. Reply with JSON {"order":[candidate numbers, best first],"why":"one sentence"}.')})
+    try:
+        ans = llm.ask_json("You are a YouTube packaging expert judging thumbnails for click-through.", blocks, plan=True)
+        order = [int(i) - 1 for i in ans.get("order", []) if str(i).isdigit() and 0 < int(i) <= len(files)]
+        ranked = [files[i] for i in dict.fromkeys(order)] + [f for i, f in enumerate(files) if i not in order]
+        print(f"  thumbnails ranked: {ans.get('why', '')}", flush=True)
+        return ranked
+    except Exception as e:
+        print(f"  thumbnail ranking failed ({str(e)[:100]}); keeping the packaging order", flush=True)
+        return files
+
+
+def thumbnail(ep: Episode, theme: dict) -> list:
+    """The episode's thumbnails, best first: final/thumbnail.png, thumbnail-2.png, thumbnail-3.png
+    (the extra two for YouTube's Test & Compare). Several of packaging's ranked ideas are rendered
+    (3D scene or photo), finished with the words, then ranked by Claude against the competition."""
+    sc = ep.load("script.json")
+    chosen = sc.get("thumbnail", {})
+    ideas = [chosen] + [t for t in (sc.get("packaging") or {}).get("thumbnails", [])[1:] if isinstance(t, dict)]
+    default = theme.get("vars", {}).get("accent", "#e8b04a")
+    files = []
+    for i, th in enumerate(ideas[:MAX_RENDERED], 1):
+        th = dict(th)
+        for k in ("color", "side"):   # the competition study's colour and side unless the idea set its own
+            th.setdefault(k, chosen.get(k))
+        accent = th["color"] if re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("color", ""))) else default
+        img = compose(_background(ep, sc, th, i), th, sc["title"], accent, theme.get("vars", {}).get("bg", "#111"))
+        f = ep.path("final", f"thumb-candidate-{i}.png")
+        img.save(f)
+        files.append(f)
+    ranked = _rank(ep, sc, files)
+    out = []
+    for n, f in enumerate(ranked[:3], 1):
+        dest = ep.path("final", "thumbnail.png" if n == 1 else f"thumbnail-{n}.png")
+        Image.open(f).save(dest)
+        out.append(str(dest))
+    return out
 
 
 def description(ep: Episode, music_credit: str) -> str:
@@ -195,14 +268,15 @@ def script_md(ep: Episode) -> str:
 
 def package(ep: Episode, theme: dict, built: dict) -> dict:
     sc = ep.load("script.json")
-    thumb = thumbnail(ep, theme)
+    thumbs = thumbnail(ep, theme)
+    thumb = thumbs[0]
     desc = description(ep, built.get("music_credit", ""))
     script_md(ep)
     pk = sc.get("packaging") or {}
     meta = {"title": sc["title"], "title_options": (pk.get("titles") or [])[1:10] or sc.get("title_options", []),
-            "thumbnail_options": [f"{t.get('number', '')} {t.get('text', '')}".strip() for t in (pk.get("thumbnails") or [])[1:10]],
+            "thumbnail_options": [f"{t.get('number', '')} {t.get('text', '')}".strip() for t in (pk.get("thumbnails") or [])[MAX_RENDERED:10]],
             "tags": sc.get("tags", []),
-            "seconds": built["seconds"], "video": built["file"], "thumbnail": thumb,
+            "seconds": built["seconds"], "video": built["file"], "thumbnail": thumb, "thumbnails": thumbs,
             "captions": str(ep.dir / "final" / "captions.srt"), "description": desc,
             "altered_or_synthetic": True}
     ep.save("final/meta.json", meta)

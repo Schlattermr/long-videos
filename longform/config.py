@@ -11,6 +11,9 @@ MUSIC = ROOT / "assets" / "music"
 # Claude: the writer and fact-checker, and a cheaper model for simple jobs (choosing photos).
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
 CLAUDE_MODEL_LIGHT = os.getenv("CLAUDE_MODEL_LIGHT", "claude-haiku-5-5")
+# The few calls where judgment matters most: the outline (angle, structure, hook), packaging
+# (titles and thumbnails) and the thumbnail pick. Opus costs about twice Sonnet per token.
+CLAUDE_MODEL_PLAN = os.getenv("CLAUDE_MODEL_PLAN", "claude-opus-5-5")
 CLAUDE_EFFORT = os.getenv("CLAUDE_EFFORT", "high")
 LLM_BACKEND = (os.getenv("LLM_BACKEND") or "auto").strip().lower()
 
