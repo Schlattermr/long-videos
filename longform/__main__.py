@@ -69,7 +69,7 @@ def produce(ep: Episode) -> dict:
 
 
 def refresh_stats():
-    """The channel's own results from YouTube Analytics, once a run (when it's set up)."""
+    """The channel's own results (through Zernio), once a run."""
     try:
         if channel_stats.available():
             n = len(channel_stats.refresh().get("videos", []))
