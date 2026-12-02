@@ -1,5 +1,6 @@
 """Everything that goes up with the video: thumbnail, description (with chapters, sources and
 credits), titles and tags, in final/."""
+import hashlib
 import json
 import os
 import re
@@ -136,24 +137,56 @@ def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.I
     d = ImageDraw.Draw(img)
     font = str(FONTS / "Anton-Regular.ttf")
     margin, y = 48, 40
+    style = STYLES.get(th.get("style") or "yellow_block", STYLES["yellow_block"])
+    yellow = os.getenv("THUMB_YELLOW", "#FFD400")
+    col = lambda c: {"yellow": yellow, "accent": accent}.get(c, c)
     if th.get("number"):
         fn = ImageFont.truetype(font, 210)
         x = 1280 - margin - d.textlength(th["number"], font=fn) if right else margin
-        d.text((x, y), th["number"], font=fn, fill="white", stroke_width=9, stroke_fill="black")
+        d.text((x, y), th["number"], font=fn, fill=col(style["number"]), stroke_width=9, stroke_fill="black")
         y += 255
     words = (th.get("text") or title).upper()
     lines = textwrap.wrap(words, 12)[:3]
     size = 120 if max(len(x) for x in lines) <= 9 else 96
+    if not style["block"]:
+        size = int(size * 1.12)   # bare words get a little bigger to hold their own
     f = ImageFont.truetype(font, size)
-    ink = _ink(accent)
-    for line in lines:
+    for n, line in enumerate(lines):
         w = d.textlength(line, font=f)
         x = 1280 - margin - w if right else margin
         top, bottom = d.textbbox((x, y), line, font=f)[1], d.textbbox((x, y), line, font=f)[3]
-        d.rectangle((x - 18, top - 14, x + w + 18, bottom + 16), fill=accent)
-        d.text((x, y), line, font=f, fill=ink)
-        y = bottom + 30
+        fill = col(style["words"][min(n, len(style["words"]) - 1)])
+        if style["block"]:
+            block = col(style["block"])
+            d.rectangle((x - 18, top - 14, x + w + 18, bottom + 16), fill=block)
+            d.text((x, y), line, font=f, fill=_ink(block) if fill == "ink" else fill)
+            y = bottom + 30
+        elif len(lines) == 1 and len(style["words"]) > 1 and " " in line:
+            # one line, two colours: the last word in the second colour
+            head, last = line.rsplit(" ", 1)
+            d.text((x, y), head + " ", font=f, fill=col(style["words"][0]), stroke_width=8, stroke_fill="black")
+            d.text((x + d.textlength(head + " ", font=f), y), last, font=f, fill=col(style["words"][1]),
+                   stroke_width=8, stroke_fill="black")
+            y = bottom + 22
+        else:
+            d.text((x, y), line, font=f, fill=fill, stroke_width=8, stroke_fill="black")
+            y = bottom + 22
     return img
+
+
+# How the words and number look. Yellow leads, with variety: each episode's candidates rotate
+# through THUMB_STYLES (most of them yellow), so the ranking picks the strongest and the channel
+# doesn't look stamped. "ink" = black or white, whichever reads on the block.
+STYLES = {
+    "yellow_block": {"block": "yellow", "words": ["ink"], "number": "white"},
+    "yellow_text": {"block": None, "words": ["yellow"], "number": "white"},
+    "white_then_yellow": {"block": None, "words": ["white", "yellow"], "number": "yellow"},
+    "yellow_number": {"block": None, "words": ["white"], "number": "yellow"},
+    "red_block": {"block": "#E3201B", "words": ["white"], "number": "yellow"},
+    "white_block": {"block": "#FFFFFF", "words": ["ink"], "number": "yellow"},
+}
+ROTATION = [x.strip() for x in os.getenv("THUMB_STYLES", "yellow_text,yellow_block,white_then_yellow,red_block,"
+                                                          "yellow_number,white_block").split(",") if x.strip() in STYLES]
 
 
 def _rank(ep: Episode, sc: dict, files: list) -> list:
@@ -196,18 +229,14 @@ def thumbnail(ep: Episode, theme: dict) -> list:
     sc = ep.load("script.json")
     chosen = sc.get("thumbnail", {})
     ideas = [chosen] + [t for t in (sc.get("packaging") or {}).get("thumbnails", [])[1:] if isinstance(t, dict)]
-    # The channel's colour: yellow blocks with black words (THUMB_COLOR, a hex colour; "auto" lets
-    # each idea or the competition study choose, as before).
-    brand = os.getenv("THUMB_COLOR", "#FFD400").strip()
-    default = theme.get("vars", {}).get("accent", "#e8b04a") if brand.lower() == "auto" else brand
+    accent = theme.get("vars", {}).get("accent", "#e8b04a")
+    start = int(hashlib.sha1(ep.slug.encode()).hexdigest(), 16) % len(ROTATION)   # each episode starts elsewhere
     files, flagged, checked = [], [], 0
     for i, th in enumerate(ideas[:MAX_RENDERED], 1):
         th = dict(th)
         for k in ("color", "side"):   # the competition study's colour and side unless the idea set its own
             th.setdefault(k, chosen.get(k))
-        accent = default
-        if brand.lower() == "auto" and re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("color", ""))):
-            accent = th["color"]
+        th.setdefault("style", ROTATION[(start + i - 1) % len(ROTATION)])
         bg = _background(ep, sc, th, i)
         img = compose(bg, th, sc["title"], accent, theme.get("vars", {}).get("bg", "#111"))
         f = ep.path("final", f"thumb-candidate-{i}.png")
