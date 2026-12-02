@@ -196,13 +196,18 @@ def thumbnail(ep: Episode, theme: dict) -> list:
     sc = ep.load("script.json")
     chosen = sc.get("thumbnail", {})
     ideas = [chosen] + [t for t in (sc.get("packaging") or {}).get("thumbnails", [])[1:] if isinstance(t, dict)]
-    default = theme.get("vars", {}).get("accent", "#e8b04a")
+    # The channel's colour: yellow blocks with black words (THUMB_COLOR, a hex colour; "auto" lets
+    # each idea or the competition study choose, as before).
+    brand = os.getenv("THUMB_COLOR", "#FFD400").strip()
+    default = theme.get("vars", {}).get("accent", "#e8b04a") if brand.lower() == "auto" else brand
     files, flagged, checked = [], [], 0
     for i, th in enumerate(ideas[:MAX_RENDERED], 1):
         th = dict(th)
         for k in ("color", "side"):   # the competition study's colour and side unless the idea set its own
             th.setdefault(k, chosen.get(k))
-        accent = th["color"] if re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("color", ""))) else default
+        accent = default
+        if brand.lower() == "auto" and re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("color", ""))):
+            accent = th["color"]
         bg = _background(ep, sc, th, i)
         img = compose(bg, th, sc["title"], accent, theme.get("vars", {}).get("bg", "#111"))
         f = ep.path("final", f"thumb-candidate-{i}.png")
