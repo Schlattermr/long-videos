@@ -1,0 +1,223 @@
+[
+ {
+  "file": "documentary/Americana.mp3",
+  "title": "Americana",
+  "folder": "documentary",
+  "feel": "Epic, Uplifting",
+  "bpm": "104",
+  "instruments": "Cellos, Bass Clarinet, Alto Flute, English Horn, Clarinet, French Horns, Trombones, Tubas, Percussion, Celesta, Violins, Basses",
+  "length": "00:03:22",
+  "notes": "Starts out simply on the plains with cellos and winds, becomes disrupted bit a bit and piles on the grandiose with a lot of brass!",
+  "sound": "slow cellos and winds that build to a proud, epic swell; triumph, journeys, history",
+  "energy": "high",
+  "facts": {
+   "intro_db": -2.9,
+   "build_db": -0.2,
+   "range_lu": 7.9
+  }
+ },
+ {
+  "file": "documentary/Bittersweet.mp3",
+  "title": "Bittersweet",
+  "folder": "documentary",
+  "feel": "Calming, Relaxed, Somber",
+  "bpm": "73",
+  "instruments": "Synth, Cello, Piano, Choir",
+  "length": "00:03:22",
+  "notes": "Ok, I might be crying a little bit. But it is understandable...",
+  "sound": "soft piano, cello and synth pads, gentle and a little sad; loss, quiet human moments in history",
+  "energy": "low",
+  "facts": {
+   "intro_db": -3.9,
+   "build_db": 0.7,
+   "range_lu": 5.5
+  }
+ },
+ {
+  "file": "documentary/Blue Paint.mp3",
+  "title": "Blue Paint",
+  "folder": "documentary",
+  "feel": "Calming, Relaxed, Somber",
+  "bpm": "64",
+  "instruments": "Piano",
+  "length": "00:02:11",
+  "notes": "Calm piano solo centered around a repeating Ab motive. 20 seconds before end the motive expands slightly with an added harmony.",
+  "sound": "calm solo piano, reflective and a little sad; loss, quiet endings",
+  "energy": "low",
+  "facts": {
+   "intro_db": -5.0,
+   "build_db": 0.8,
+   "range_lu": 7.2
+  }
+ },
+ {
+  "file": "documentary/Envision.mp3",
+  "title": "Envision",
+  "folder": "documentary",
+  "feel": "Calming, Grooving, Mysterious",
+  "bpm": "99",
+  "instruments": "Synths, Guitar",
+  "length": "00:01:25",
+  "notes": "There is a mystery that is unfolding, unraveling, being solved, confounding, being thought about, being copied, demanding attention, delighting, comforting, and feeding the dog treats that look like sausages and get your",
+  "sound": "calm synths and guitar with a soft groove, a mystery unfolding; curious true stories",
+  "energy": "medium",
+  "facts": {
+   "intro_db": -1.7,
+   "build_db": 0.2,
+   "range_lu": 1.5
+  }
+ },
+ {
+  "file": "documentary/Immersed.mp3",
+  "title": "Immersed",
+  "folder": "documentary",
+  "feel": "Calming, Mystical, Relaxed, Somber",
+  "bpm": "64",
+  "instruments": "Piano, Strings",
+  "length": "00:04:09",
+  "notes": "Minimal and somewhat droney in parts, this has a beautiful calmness about it. You can use it to sell anti-depressants or high performance automobile parts.",
+  "sound": "minimal droning piano and strings, still and calm; serious or somber true stories",
+  "energy": "low",
+  "facts": {
+   "intro_db": -4.5,
+   "build_db": 1.6,
+   "range_lu": 8.2
+  }
+ },
+ {
+  "file": "documentary/Sincerely.mp3",
+  "title": "Sincerely",
+  "folder": "documentary",
+  "feel": "Calming, Grooving, Relaxed",
+  "bpm": "72",
+  "instruments": "Synths, Percussion",
+  "length": "00:06:15",
+  "notes": "Talk wistfully about the past. Talk hopefully about the future.",
+  "sound": "gentle synths and soft beat, wistful; nostalgia, looking back, hopeful",
+  "energy": "medium",
+  "facts": {
+   "intro_db": -1.9,
+   "build_db": 0.8,
+   "range_lu": 4.2
+  }
+ },
+ {
+  "file": "documentary/The Forest and the Trees.mp3",
+  "title": "The Forest and the Trees",
+  "folder": "documentary",
+  "feel": "Bright, Relaxed",
+  "bpm": "89",
+  "instruments": "Clarinet, Trombones, Glockenspiel, Flute",
+  "length": "00:01:34",
+  "notes": "A peaceful exploration of the interplay between woodwinds weaving through a melody, underscored by soft brass chords. The music evokes scenes of nature, acceptance, and quietude.",
+  "sound": "peaceful woodwinds and glockenspiel, curious and gentle; discovery, nature, invention",
+  "energy": "low",
+  "facts": {
+   "intro_db": -4.7,
+   "build_db": 0.8,
+   "range_lu": 4.3
+  }
+ },
+ {
+  "file": "tense/Crypto.mp3",
+  "title": "Crypto",
+  "folder": "tense",
+  "feel": "Dark, Eerie, Unnerving, Suspenseful",
+  "bpm": "80",
+  "instruments": "Flute, Percussion, Synths",
+  "length": "00:03:24",
+  "notes": "Very moody little piece with some melodic interest. Tension could be high grade or low grade depending on your context.",
+  "sound": "dark synths and flute, unnerving tension; creepy or ominous stories",
+  "energy": "medium",
+  "facts": {
+   "intro_db": -1.6,
+   "build_db": 0.3,
+   "range_lu": 1.5
+  }
+ },
+ {
+  "file": "tense/Investigations.mp3",
+  "title": "Investigations",
+  "folder": "tense",
+  "feel": "Humorous, Mysterious",
+  "bpm": "94",
+  "instruments": "Pizzicato Strings, English Horn, Bassoon, Marimba, Glockenspiel, Cowbells",
+  "length": "00:01:34",
+  "notes": "Sort of a loafing comedic piece for all of your amusing scenes with dialog that does not need to move the story. Also reasonable for scenes with no dialog.",
+  "sound": "loafing comedic mystery, light and curious; something odd is going on",
+  "energy": "medium",
+  "facts": {
+   "intro_db": -3.3,
+   "build_db": 1.2,
+   "range_lu": 4.5
+  }
+ },
+ {
+  "file": "tense/Lost Frontier.mp3",
+  "title": "Lost Frontier",
+  "folder": "tense",
+  "feel": "Eerie, Mysterious, Somber, Suspenseful",
+  "bpm": null,
+  "instruments": "Violins, Cellos, Basses, Choir, French Horn, Percussion",
+  "length": "00:04:25",
+  "notes": "Flautando (flute-tone) violins provide a bed for this slow-moving piece.",
+  "sound": "slow airy strings, eerie and somber; unsettling, heavy, uneasy endings",
+  "energy": "low",
+  "facts": {
+   "intro_db": -7.0,
+   "build_db": 2.0,
+   "range_lu": 5.1
+  }
+ },
+ {
+  "file": "tense/Not As It Seems.mp3",
+  "title": "Not As It Seems",
+  "folder": "tense",
+  "feel": "Eerie, Mystical, Suspenseful",
+  "bpm": "167",
+  "instruments": "Oboe, Harp, Horns, Tuba, Percussion",
+  "length": "00:01:41",
+  "notes": "A quizzical harp and bell introduction transports you to a mysterious land of magic as bouncing horns and pounding bass drums signify peril. In the last twenty seconds an orchestra takes over and the intensity rises, lea",
+  "sound": "quizzical harp and bells, mysterious; twists, secrets, nothing is what it seems",
+  "energy": "medium",
+  "facts": {
+   "intro_db": -2.9,
+   "build_db": -1.7,
+   "range_lu": 9.8
+  }
+ },
+ {
+  "file": "tense/Phantom from Space.mp3",
+  "title": "Phantom from Space",
+  "folder": "tense",
+  "feel": "Eerie, Mysterious",
+  "bpm": "109",
+  "instruments": "Piano, Percussion, Synth",
+  "length": "00:02:36",
+  "notes": "I need to be careful about naming these things. Could be neo-retro sci-fi - could be straight up paranormal!",
+  "sound": "eerie piano and synth, retro sci-fi mystery; strange, unexplained events",
+  "energy": "medium",
+  "facts": {
+   "intro_db": -2.6,
+   "build_db": -0.8,
+   "range_lu": 3.0
+  }
+ },
+ {
+  "file": "tense/Unanswered Questions.mp3",
+  "title": "Unanswered Questions",
+  "folder": "tense",
+  "feel": "Grooving, Suspenseful",
+  "bpm": "84",
+  "instruments": "Kora",
+  "length": "00:02:46",
+  "notes": "The solid beat and dark melody reverberate, giving the simplicity of this single-instrument piece the feeling of mounting tension and unease. Useful for a documentary showing pain, poverty, or imprisonment.",
+  "sound": "solid beat with a dark kora melody, brooding; tension, suspicion, unresolved conflict",
+  "energy": "medium",
+  "facts": {
+   "intro_db": -0.7,
+   "build_db": 0.6,
+   "range_lu": 3.1
+  }
+ }
+]

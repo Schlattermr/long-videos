@@ -1,0 +1,12 @@
+# long-videos
+
+Code for an automated long-form video pipeline: a Python pipeline that writes, voices and assembles 16:9 documentaries, with scenes rendered by [Remotion](https://www.remotion.dev) (React + Three.js) and [HyperFrames](https://github.com/heygen-com/hyperframes). It runs on GitHub Actions.
+
+Setup notes, settings and history are kept privately.
+
+## Credits
+
+- **Music:** Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0, credited in each video's description.
+- **Fonts:** Anton, Archivo Black, Bebas Neue, Caveat and Inter, all SIL Open Font License.
+- **Photos:** free-licensed images from Wikimedia Commons and Openverse, credited in each video's description.
+- **Writing pass:** the [humanizer](https://github.com/blader/humanizer) skill, MIT licence (`longform/prompts/humanizer.LICENSE`).

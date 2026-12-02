@@ -1,0 +1,245 @@
+name: Make episode
+
+# Makes one long-form episode and puts it in a draft GitHub Release for review, and with posting
+# on (the "post" input, or AUTO_POST=true) schedules it on YouTube through Zernio.
+# Settings, the episode history and the notes live in the private repository
+# (<this repository>-private), checked out into private/ with the PRIVATE_REPO_TOKEN secret.
+# After each run, "Clean up runs" saves its logs there and deletes the run here.
+#
+# Three stages: prepare (script, voice, photos, timeline, and a split of the segments into
+# groups), render (one machine per group, all at once), finish (join, mix, package, publish).
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "What the episode is about (blank = Claude picks a topic in the niche)"
+        default: ""
+      minutes:
+        description: "Target spoken length in minutes (12-16; 8+ allows mid-roll ads)"
+        default: "14"
+      machines:
+        description: "How many machines render at once (1-12)"
+        default: "8"
+      post:
+        description: "Post to YouTube through Zernio: auto (the AUTO_POST variable decides), schedule (next POST_TIME after the review window), now, or no"
+        type: choice
+        options: [auto, schedule, now, "no"]
+        default: auto
+
+permissions:
+  contents: write
+  actions: write   # to delete this run's artifacts at the end (they hold the episode's audio and video)
+
+concurrency:
+  group: make-episode
+  cancel-in-progress: false
+
+env:
+  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+  AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+  AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+  OPENVERSE_CLIENT_ID: ${{ secrets.OPENVERSE_CLIENT_ID }}
+  OPENVERSE_CLIENT_SECRET: ${{ secrets.OPENVERSE_CLIENT_SECRET }}
+  YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}   # topic check against YouTube (optional)
+  CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+  TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
+  VOICE: ${{ vars.VOICE || 'en-US-BrianMultilingualNeural' }}
+  TARGET_MINUTES: ${{ inputs.minutes || vars.TARGET_MINUTES || '14' }}
+  REMOTION_CONCURRENCY: "3"
+  STATE_DIR: ${{ github.workspace }}/private/state
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      slug: ${{ steps.prep.outputs.slug }}
+      shards: ${{ steps.prep.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the private repository token
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          [ -n "$PRIVATE_REPO_TOKEN" ] || { echo "::error::Add the PRIVATE_REPO_TOKEN secret: a fine-grained token with Contents read and write on ${{ github.repository }}-private"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}-private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+      - name: Load the private settings
+        run: grep -E '^[A-Z_]+=' private/settings.env >> "$GITHUB_ENV" || true
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - name: Install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q -r requirements.txt
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then npm install -g @anthropic-ai/claude-code > /dev/null; fi
+      - name: Script, voice, photos, timeline
+        id: prep
+        env:
+          TOPIC: ${{ inputs.topic }}
+          MACHINES: ${{ inputs.machines || '8' }}
+        run: |
+          SLUG="$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}"
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
+          python -u -m longform prepare --slug "$SLUG" --topic "$TOPIC" --shards "$MACHINES"
+          echo "shards=$(python -c "import json;print(json.dumps(list(range(len(json.load(open('episodes/$SLUG/shards.json')))))))")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prepared
+          path: |
+            episodes/
+            !episodes/**/media/candidates/**
+          retention-days: 3
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.prepare.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}-private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+      - name: Load the private settings
+        run: grep -E '^[A-Z_]+=' private/settings.env >> "$GITHUB_ENV" || true
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            remotion/package-lock.json
+      - uses: actions/download-artifact@v4
+        with: {name: prepared, path: episodes}
+      - name: Install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q -r requirements.txt
+          HYPERFRAMES_SKIP_SKILLS=1 npm ci --no-audit --no-fund
+          (cd remotion && npm ci --no-audit --no-fund)
+          # Chrome's headless shell: HyperFrames captures ~4x faster with it.
+          npx -y @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/.cache/puppeteer" > /dev/null
+      - name: Render this machine's segments
+        run: python -u -m longform render-shard "${{ needs.prepare.outputs.slug }}" "${{ matrix.shard }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: segments-${{ matrix.shard }}
+          path: |
+            episodes/*/segments/*.mp4
+            episodes/*/segments/*.sig
+            !episodes/*/segments/*.raw.mp4
+          retention-days: 3
+
+  finish:
+    needs: [prepare, render]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}-private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+      - name: Load the private settings
+        run: grep -E '^[A-Z_]+=' private/settings.env >> "$GITHUB_ENV" || true
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            remotion/package-lock.json
+      - uses: actions/download-artifact@v4
+        with: {name: prepared, path: episodes}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "segments-*", path: "episodes/${{ needs.prepare.outputs.slug }}/segments", merge-multiple: true}
+      - name: Install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q -r requirements.txt
+          # Only needed if a segment is missing and must be rendered here.
+          HYPERFRAMES_SKIP_SKILLS=1 npm ci --no-audit --no-fund
+          (cd remotion && npm ci --no-audit --no-fund)
+          npx -y @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/.cache/puppeteer" > /dev/null
+      - name: Join, mix, package
+        run: python -u -m longform finish "${{ needs.prepare.outputs.slug }}"
+      - name: Publish for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLUG: ${{ needs.prepare.outputs.slug }}
+        run: |
+          D="episodes/$SLUG/final"
+          TITLE="$(python -c "import json;print(json.load(open('$D/meta.json'))['title'])")"
+          {
+            echo "**Title options:**"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in [m['title']]+m['title_options']))"
+            echo; echo "**Description** (paste into YouTube):"; echo '```'; cat "$D/description.txt"; echo '```'
+            echo; echo "Upload captions.srt as English subtitles, and tick 'Altered or synthetic content' (AI voice)."
+            if [ -f "episodes/$SLUG/usage.json" ]; then echo; echo "**Claude usage:**"; echo '```'; python -c "import json;print(json.dumps(json.load(open('episodes/$SLUG/usage.json'))['by_stage'], indent=1))"; echo '```'; fi
+          } > notes.md
+          # A draft: on a public repository only people with write access (you) can see it, so the
+          # video stays private until it goes live on YouTube.
+          gh release create "episode-$SLUG" "$D/episode.mp4" "$D/thumbnail.png" "$D/captions.srt" "$D/description.txt" "$D/script.md" "$D/meta.json" \
+            --draft --title "$TITLE" --notes-file notes.md
+          # The episode history (for the next episode's topic, look and structure) goes to the
+          # private repository, so titles aren't public before they air.
+          cd private
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git add state/episodes.json
+          git commit -q -m "Episode made: $TITLE" || true
+          git pull --rebase -q && git push -q || echo "::warning::Could not record the episode in the private repository (it was still published)"
+      - name: Post to YouTube (Zernio)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLUG: ${{ needs.prepare.outputs.slug }}
+          MODE: ${{ inputs.post || 'auto' }}
+          AUTO_POST: ${{ vars.AUTO_POST }}
+          ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
+          POST_TIME: ${{ vars.POST_TIME || '15:00' }}
+          POST_DAY: ${{ vars.POST_DAY }}
+          POST_TIMEZONE: ${{ vars.POST_TIMEZONE || 'America/Chicago' }}
+          REVIEW_HOURS: ${{ vars.REVIEW_HOURS || '18' }}
+          YOUTUBE_ACCOUNT: ${{ vars.YOUTUBE_ACCOUNT }}
+          YOUTUBE_VISIBILITY: ${{ vars.YOUTUBE_VISIBILITY || 'public' }}
+          YOUTUBE_PLAYLIST: ${{ vars.YOUTUBE_PLAYLIST }}
+        run: |
+          if [ "$MODE" = "no" ] || { [ "$MODE" = "auto" ] && [ "$AUTO_POST" != "true" ]; }; then
+            echo "Posting is off for this run (post=$MODE, AUTO_POST=${AUTO_POST:-unset}). Post it later with 'Post episode (Zernio)'."
+            exit 0
+          fi
+          if [ -z "$ZERNIO_API_KEY" ]; then echo "::error::Posting is on but the ZERNIO_API_KEY secret is missing"; exit 1; fi
+          if [ "$MODE" = "now" ]; then export POST_AT=now; else export POST_AT="$POST_TIME"; fi
+          export EPISODE_DIR="episodes/$SLUG/final"
+          python -u -m longform.zernio_post
+          gh release upload "episode-$SLUG" "$EPISODE_DIR/zernio-post.json" --clobber
+          WHEN=$(python -c "import json;print(json.load(open('$EPISODE_DIR/zernio-post.json'))['scheduledFor'])")
+          { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube (Zernio):** scheduled for $WHEN. To stop it, cancel the post in Zernio's dashboard before then."; } > notes2.md
+          gh release edit "episode-$SLUG" --notes-file notes2.md
+      # On a public repository, logged-in GitHub users can download a run's artifacts (here the
+      # narration, photos and rendered segments) until they expire, so remove them now.
+      - name: Delete this run's artifacts
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?per_page=100" --jq '.artifacts[].id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" && echo "deleted artifact $id"
+          done

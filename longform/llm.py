@@ -1,0 +1,220 @@
+"""Claude calls for the whole pipeline, through your Claude subscription or the API.
+
+Two ways to reach Claude, tried in this order (LLM_BACKEND=auto, the default):
+1. Claude Code ("claude -p"), signed in with your Pro/Max subscription through the
+   CLAUDE_CODE_OAUTH_TOKEN secret (made once with `claude setup-token`). Uses your plan's
+   usage, no API bill. Runs with no tools and our own system prompt: a plain Claude call.
+2. The API, with ANTHROPIC_API_KEY. Used when there's no subscription token, and as the
+   fallback when a Claude Code call fails (e.g. your plan's usage limit is reached); after
+   two failures in a row the rest of the run sticks to the API.
+LLM_BACKEND=api or claude-code forces one.
+
+web=True lets Claude search and read the web (research for the news and Joshua Project
+videos): Claude Code's WebSearch/WebFetch tools, or the API's server-side web_search and
+web_fetch tools.
+
+Two model tiers: CLAUDE_MODEL writes and fact-checks; CLAUDE_MODEL_LIGHT (Haiku, about 20x
+cheaper on the API) does the simple calls, like choosing photos (ask(..., light=True)).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+
+from .config import CLAUDE_EFFORT, CLAUDE_MODEL, CLAUDE_MODEL_LIGHT, LLM_BACKEND
+
+_client = None
+_cc_failures = 0  # consecutive Claude Code failures this run
+# Every call's token use this run (see record_usage); __main__ saves it as the episode's usage.json.
+USAGE = []
+STAGE = {"name": ""}
+
+
+def _note(backend: str, model: str, usage, cost=None, web_requests=0):
+    u = usage if isinstance(usage, dict) else (usage.model_dump() if hasattr(usage, "model_dump") else {})
+    USAGE.append({"stage": STAGE["name"], "backend": backend, "model": model,
+                  "input": (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
+                  "output": u.get("output_tokens") or 0,
+                  "web_searches": (u.get("server_tool_use") or {}).get("web_search_requests", 0) or web_requests,
+                  "cost_usd": cost})
+
+
+def _get_client():
+    global _client
+    if _client is None:
+        import anthropic
+
+        _client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
+    return _client
+
+
+# Server-side web tools for the API (dynamic filtering versions, for current Sonnet/Opus).
+WEB_TOOLS = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 15},
+             {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 10}]
+
+
+def _api_web(system: str, user, max_tokens: int) -> str:
+    """One answer with web search and fetch: the server runs the searches; a paused turn
+    (pause_turn) is resumed a few times. The reply is the text after the last tool result."""
+    messages = [{"role": "user", "content": user}]
+    for _ in range(6):
+        with _get_client().beta.messages.stream(
+                model=CLAUDE_MODEL, max_tokens=max(max_tokens, 32000), system=system, messages=messages,
+                tools=WEB_TOOLS, output_config={"effort": CLAUDE_EFFORT},
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default") as stream:
+            msg = stream.get_final_message()
+        _note("api", CLAUDE_MODEL, msg.usage)
+        if msg.stop_reason == "refusal":
+            raise RuntimeError(f"Claude declined: {getattr(msg.stop_details, 'explanation', '') or 'no reason given'}")
+        if msg.stop_reason != "pause_turn":
+            break
+        messages = [{"role": "user", "content": user}, {"role": "assistant", "content": msg.content}]
+    blocks = list(msg.content)
+    last_tool = max((i for i, b in enumerate(blocks) if getattr(b, "type", "").endswith("_tool_result")), default=-1)
+    return "".join(b.text for b in blocks[last_tool + 1:] if getattr(b, "type", "") == "text")
+
+
+def _api(system: str, user, max_tokens: int, light: bool, web: bool = False) -> str:
+    if web:
+        return _api_web(system, user, max_tokens)
+    if light:
+        # Haiku: no server-side fallback (it doesn't take one); low effort is plenty here.
+        with _get_client().messages.stream(
+                model=CLAUDE_MODEL_LIGHT, max_tokens=max_tokens, system=system,
+                messages=[{"role": "user", "content": user}], output_config={"effort": "low"}) as stream:
+            msg = stream.get_final_message()
+    else:
+        # Streamed: long replies (a chapter of a script) would trip the SDK's non-streaming
+        # time limit. "fallbacks": if a safety classifier declines (rare for this content), the
+        # API retries on a fallback model in the same call.
+        with _get_client().beta.messages.stream(
+                model=CLAUDE_MODEL, max_tokens=max_tokens, system=system,
+                messages=[{"role": "user", "content": user}], output_config={"effort": CLAUDE_EFFORT},
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default") as stream:
+            msg = stream.get_final_message()
+    _note("api", CLAUDE_MODEL_LIGHT if light else CLAUDE_MODEL, msg.usage)
+    if msg.stop_reason == "refusal":
+        raise RuntimeError(f"Claude declined: {getattr(msg.stop_details, 'explanation', '') or 'no reason given'}")
+    if msg.stop_reason == "max_tokens":
+        print(f"Warning: Claude's reply hit the max_tokens limit ({max_tokens}) and was cut off", flush=True)
+    return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+
+
+def _claude_bin():
+    return shutil.which("claude")
+
+
+def _claude_code(system: str, user, max_tokens: int, light: bool, web: bool = False) -> str:
+    """One prompt through Claude Code on the subscription: no tools (or only WebSearch and
+    WebFetch with web=True), our system prompt, the message (text and images) sent as stream-json."""
+    blocks = user if isinstance(user, list) else [{"type": "text", "text": user}]
+    message = json.dumps({"type": "user", "message": {"role": "user", "content": blocks}})
+    # Claude Code prefers an API key when one is set; leave it out so the plan is used.
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    cmd = [_claude_bin(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+           "--model", CLAUDE_MODEL_LIGHT if light else CLAUDE_MODEL, "--system-prompt", system,
+           "--tools", "WebSearch,WebFetch" if web else "", "--no-session-persistence"]
+    if web:
+        cmd += ["--allowedTools", "WebSearch,WebFetch"]
+    r = subprocess.run(cmd, input=message + "\n", capture_output=True, text=True, env=env, timeout=1200)
+    result = None
+    for line in r.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("type") == "result":
+            result = event
+    if not result or result.get("is_error") or result.get("subtype") not in (None, "success"):
+        detail = ((result or {}).get("result") or "; ".join((result or {}).get("errors") or [])
+                  or (r.stderr or r.stdout)[-600:] or f"exit code {r.returncode}")
+        raise RuntimeError(f"Claude Code: {detail}")
+    _note("claude-code", CLAUDE_MODEL_LIGHT if light else CLAUDE_MODEL, result.get("usage") or {}, result.get("total_cost_usd"))
+    return result.get("result") or ""
+
+
+def _backends() -> list:
+    """[(name, function)] in the order to try them."""
+    have_cc = bool(os.getenv("CLAUDE_CODE_OAUTH_TOKEN")) and bool(_claude_bin())
+    have_api = bool(os.getenv("ANTHROPIC_API_KEY"))
+    if LLM_BACKEND == "api":
+        return [("API", _api)]
+    if LLM_BACKEND in ("claude-code", "claude_code", "subscription"):
+        return [("Claude Code", _claude_code)]
+    order = []
+    if have_cc and _cc_failures < 2:
+        order.append(("Claude Code", _claude_code))
+    if have_api or not order:
+        order.append(("API", _api))
+    return order
+
+
+def ask(system: str, user, max_tokens: int = 4000, light: bool = False, web: bool = False) -> str:
+    """`user` is a string, or a list of content blocks (text and images, see image_block).
+    light=True: the cheaper model, for simple jobs. web=True: Claude may search and read the web."""
+    global _cc_failures
+    errors = []
+    for name, fn in _backends():
+        try:
+            text = fn(system, user, max_tokens, light, web) if web else fn(system, user, max_tokens, light)
+            if name == "Claude Code":
+                _cc_failures = 0
+            return text
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+            if name == "Claude Code":
+                _cc_failures += 1
+                print(f"Claude Code call failed ({str(e)[:300]}); trying the API", flush=True)
+    raise RuntimeError("; ".join(errors) or "No way to reach Claude: set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY")
+
+
+def parse_json(text: str):
+    text = text.strip()
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.M).strip()
+    # Fall back to the first JSON object/array if the model added prose.
+    if not text.startswith(("{", "[")):
+        m = re.search(r"[\[{].*[\]}]", text, flags=re.S)
+        if m:
+            text = m.group(0)
+    # raw_decode stops at the end of the first JSON value, so a note after it doesn't break
+    # the parse. strict=False tolerates raw newlines inside strings.
+    return json.JSONDecoder(strict=False).raw_decode(text)[0]
+
+
+def image_block(path, max_side: int = 512) -> dict:
+    """An image content block for ask()/ask_json(): the picture shrunk to max_side px as JPEG
+    (enough to judge what's in it, and cheap: roughly (w*h)/750 tokens)."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    im = Image.open(path).convert("RGB")
+    im.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=80)
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.b64encode(buf.getvalue()).decode()}}
+
+
+def ask_json(system: str, user, max_tokens: int = 8000, light: bool = False, web: bool = False):
+    """Ask for JSON, retrying once. The token budget has a floor so thinking plus the reply
+    isn't truncated."""
+    max_tokens = max(max_tokens, 16000)
+    last = None
+    for attempt in (1, 2):
+        text = ask(system, user, max_tokens, light, web)
+        try:
+            return parse_json(text)
+        except Exception as e:
+            last = e
+            print(f"JSON parse failed (attempt {attempt}): {e}\nRaw reply, first 500 chars: {text[:500]!r}", flush=True)
+    raise last
+
+
+def available() -> bool:
+    """Whether any way to reach Claude is configured (LLM_BACKEND=none turns Claude off)."""
+    if LLM_BACKEND == "none":
+        return False
+    return bool(os.getenv("ANTHROPIC_API_KEY")) or (bool(os.getenv("CLAUDE_CODE_OAUTH_TOKEN")) and bool(_claude_bin()))

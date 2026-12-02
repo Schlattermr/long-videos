@@ -1,0 +1,318 @@
+<!doctype html>
+<!--
+  A board segment: the investigation board the camera travels across. longform/segments.py
+  fills in __DATA__: {duration, print (optional: the last 3D frame, taped on first),
+  beats: [{start, end, items: [{type, at, ...}]}]}. Each beat gets its own area of the board;
+  the camera moves to it as the beat starts and items appear at their times (seconds from the
+  start of the segment, already resolved from the words they land on).
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<script src="assets/gsap.min.js"></script>
+<style>
+  @font-face { font-family: "Inter"; src: url("assets/fonts/Inter-Variable.ttf"); font-weight: 100 900; }
+  @font-face { font-family: "Anton"; src: url("assets/fonts/Anton-Regular.ttf"); }
+  @font-face { font-family: "Caveat"; src: url("assets/fonts/Caveat-Bold.woff2"); }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #2a1d12; }
+  #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: url(assets/cork.jpg); background-size: 160px; }
+  #world { position: absolute; left: 0; top: 0; width: 20000px; height: 2000px; transform-origin: 0 0; background: url(assets/cork.jpg); background-size: 512px; }
+  .item { position: absolute; transform-origin: 50% 50%; }
+  .paper { background: url(assets/paper.jpg); background-size: 400px; }
+  .photo { filter: drop-shadow(0 18px 22px rgba(0,0,0,.5)); }
+  .hand { font-family: Caveat; color: #1d1b19; line-height: 1.08; padding-right: .25em; }
+  .tape { position: absolute; width: 150px; height: 46px; background: rgba(240,230,190,.72); box-shadow: 0 2px 4px rgba(0,0,0,.15); }
+  .stamp { font-family: Anton; color: #c1272d; border: 10px solid #c1272d; padding: 0 30px; letter-spacing: .06em; white-space: nowrap; background: rgba(255,250,240,.35); }
+  .sticky { background: #ffe066; padding: 34px 40px; filter: drop-shadow(0 14px 14px rgba(0,0,0,.35)); }
+  svg.ink { position: absolute; overflow: visible; pointer-events: none; }
+  svg.ink path, svg.ink polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.5) 100%); }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DURATION__" data-width="1920" data-height="1080">
+  <div id="stage" class="clip" data-start="0" data-duration="__DURATION__" style="position:absolute;inset:0">
+    <div id="world"></div>
+    <div class="vig"></div>
+  </div>
+</div>
+<script>
+const DATA = __DATA__;
+const D = DATA.duration;
+const world = document.getElementById("world");
+// the episode's board surface (cork, a wooden desk, a chalkboard, a blueprint), and the ink
+// for things written straight onto it
+const SURF = DATA.surface || "cork", SURF_INK = DATA.surface_ink || "#1d1b19";
+world.style.backgroundImage = `url(assets/${SURF}.jpg)`;
+document.getElementById("root").style.backgroundImage = `url(assets/${SURF}.jpg)`;
+const tl = gsap.timeline({ paused: true });
+let seed = 99; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const RED = "#c1272d", BLUE = "#1f4fa8", INK = "#1d1b19";
+const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const fmt = (v, d = 0) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+function torn(amp = 1.4, n = 28) {
+  const pts = [], j = () => (rnd() * amp).toFixed(2);
+  for (let i = 0; i < n; i++) pts.push(`${(i / n * 100).toFixed(2)}% ${j()}%`);
+  for (let i = 0; i < n; i++) pts.push(`${100 - j()}% ${(i / n * 100).toFixed(2)}%`);
+  for (let i = 0; i < n; i++) pts.push(`${(100 - i / n * 100).toFixed(2)}% ${100 - j()}%`);
+  for (let i = 0; i < n; i++) pts.push(`${j()}% ${(100 - i / n * 100).toFixed(2)}%`);
+  return `polygon(${pts.join(",")})`;
+}
+function add(html, x, y, w, h, rot, cls = "item") {
+  const d = document.createElement("div"); d.className = cls; d.innerHTML = html;
+  Object.assign(d.style, { left: x + "px", top: y + "px", width: w ? w + "px" : "auto", height: h ? h + "px" : "auto", transform: `rotate(${rot}deg)` });
+  world.appendChild(d); return d;
+}
+function hide(el, at) { tl.set(el, { opacity: 0 }, 0); }
+function slap(el, at, rot) {
+  hide(el, at);
+  tl.fromTo(el, { opacity: 0, scale: 1.25, rotation: rot - 8, y: -40 }, { opacity: 1, scale: 1, rotation: rot, y: 0, duration: .42, ease: "back.out(1.4)" }, at);
+}
+function write(el, at, dur) {
+  tl.set(el, { opacity: 0 }, 0); tl.set(el, { opacity: 1 }, at);
+  tl.fromTo(el, { clipPath: "inset(-20% 100% -20% 0)" }, { clipPath: "inset(-20% 0% -20% 0)", duration: dur, ease: "none" }, at);
+}
+function note(text, x, y, size, rot, at, color = INK, maxw = 0) {
+  const el = add(`<div class="hand" style="font-size:${size}px;color:${color};${maxw ? `white-space:normal;width:${maxw}px` : "white-space:nowrap"}">${esc(text)}</div>`, x, y, 0, 0, rot);
+  write(el, at, Math.min(1.4, .25 + String(text).length * .035)); return el;
+}
+function ink(d, x, y, w, h, color, width, at, dur = .5) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  el.setAttribute("class", "ink"); el.setAttribute("width", w); el.setAttribute("height", h);
+  el.style.left = x + "px"; el.style.top = y + "px";
+  el.innerHTML = `<path d="${d}" stroke="${color}" stroke-width="${width}" pathLength="100" stroke-dasharray="100 120" stroke-dashoffset="110"/>`;
+  world.appendChild(el);
+  tl.to(el.querySelector("path"), { strokeDashoffset: 0, duration: dur, ease: "power1.inOut" }, at);
+  return el;
+}
+function tape(el, w) { const t = document.createElement("div"); t.className = "tape"; t.style.cssText += `left:${w / 2 - 75}px;top:-18px;transform:rotate(${(rnd() - .5) * 10}deg)`; el.appendChild(t); }
+function paperBox(inner, x, y, w, h, rot, at, bg = "") {
+  const el = add(`<div class="paper" style="position:absolute;inset:0;clip-path:${torn(1, 20)};${bg}"></div><div style="position:relative">${inner}</div>`, x, y, w, h, rot, "item photo");
+  slap(el, at, rot); return el;
+}
+
+// ---- item renderers: each takes the item, its box {x, y, w, h} and returns nothing
+const R = {
+  photo(it, b) {
+    const rot = it.rot ?? (rnd() - .5) * 7;
+    const el = add(`<div class="paper" style="position:absolute;inset:0;clip-path:${torn()}"></div>
+      <img src="${it.src}" style="position:absolute;inset:20px;width:calc(100% - 40px);height:calc(100% - 40px);object-fit:cover;filter:sepia(.18) contrast(1.05);clip-path:${torn(.8)}">`,
+      b.x, b.y, b.w, b.h, rot, "item photo");
+    tape(el, b.w); slap(el, it.at, rot);
+    tl.fromTo(el.querySelector("img"), { scale: 1 }, { scale: 1.09, duration: 9, ease: "none" }, it.at);
+    if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14, 54, rot * .6, it.at + .5, SURF_INK);
+    if (it.credit) { const c = add(`<div style="font:500 16px Inter;color:rgba(255,255,255,.75);white-space:nowrap">${esc(it.credit)}</div>`, b.x + 20, b.y + b.h - 34, 0, 0, rot); tl.set(c, { opacity: 0 }, 0); tl.set(c, { opacity: 1 }, it.at + .3); }
+  },
+  note(it, b) { note(it.text, b.x, b.y, it.size ?? 76, it.rot ?? -2, it.at, it.color === "red" ? RED : it.color === "blue" ? BLUE : SURF_INK, b.w); },
+  stamp(it, b) {
+    const el = add(`<div class="stamp" style="font-size:${it.size ?? 120}px">${esc(it.text)}</div>`, b.x, b.y, 0, 0, it.rot ?? -12);
+    hide(el); tl.fromTo(el, { opacity: 0, scale: 2.2 }, { opacity: .92, scale: 1, duration: .18, ease: "power4.in" }, it.at);
+  },
+  sticky(it, b) {
+    const el = add(`<div class="hand" style="font-size:62px;white-space:normal">${esc(it.text)}</div>${it.by ? `<div class="hand" style="font-size:38px;margin-top:12px;color:#5a4a2a">&mdash; ${esc(it.by)}</div>` : ""}`,
+      b.x, b.y, b.w, 0, it.rot ?? 4, "item sticky");
+    slap(el, it.at, it.rot ?? 4);
+  },
+  quote(it, b) { R.sticky({ ...it, text: `“${it.text}”` }, b); },
+  number(it, b) {
+    const el = paperBox(`<div style="text-align:center;padding-top:50px;font-family:Anton;font-size:${it.size ?? 150}px;color:${INK}" class="num">${esc(it.prefix ?? "")}0</div>
+      ${it.label ? `<div class="hand" style="text-align:center;font-size:58px;margin-top:6px">${esc(it.label)}</div>` : ""}`, b.x, b.y, b.w, b.h, it.rot ?? 2, it.at);
+    const n = el.querySelector(".num"), o = { v: it.from ?? 0 };
+    const show = () => n.textContent = (it.prefix ?? "") + fmt(o.v, it.decimals ?? 0) + (it.suffix ?? "");
+    show(); tl.to(o, { v: it.value, duration: it.dur ?? 1.6, ease: "power2.out", onUpdate: show }, it.at + .2);
+  },
+  dots(it, b) {
+    const el = paperBox(`<canvas width="${b.w - 60}" height="${b.h - 80}" style="position:absolute;left:30px;top:40px"></canvas>`, b.x, b.y, b.w, b.h, -1.5, it.at,
+      "background:#f6f3ea;background-image:linear-gradient(#c9d7e8 2px,transparent 2px),linear-gradient(90deg,#c9d7e8 2px,transparent 2px);background-size:46px 46px");
+    const cv = el.querySelector("canvas"), g = cv.getContext("2d"), n = Math.min(it.count, 12000);
+    let s2 = 7; const r2 = () => ((s2 = (s2 * 16807) % 2147483647) / 2147483647);
+    const dots = []; for (let i = 0; i < n; i++) dots.push([10 + r2() * (cv.width - 20), 10 + r2() * (cv.height - 20), r2()]);
+    const keep = Math.max(0, Math.min(n, it.to ?? n)); for (let i = 0; i < keep; i++) dots[i][2] = 2;
+    const st = { grow: 0, close: 0 };
+    const draw = () => { g.clearRect(0, 0, cv.width, cv.height); g.fillStyle = INK; const shown = Math.floor(st.grow * n);
+      for (let i = 0; i < n; i++) { if (i >= shown && dots[i][2] < 2) continue; if (dots[i][2] < st.close) continue; if (st.grow < .99 && dots[i][2] === 2 && i >= shown) continue; g.fillRect(dots[i][0], dots[i][1], 4, 4); } };
+    tl.to(st, { grow: 1, duration: it.grow ?? 2, ease: "power1.in", onUpdate: draw }, it.at + .2);
+    const label = note(it.label ?? `${fmt(it.count)}`, b.x + 20, b.y + b.h + 20, 96, -3, it.at + .4, RED);
+    if (it.to !== undefined && it.to < it.count) {
+      const at2 = it.close_at ?? it.at + (it.grow ?? 2) + .6;
+      tl.to(st, { close: 1, duration: it.close ?? 2, ease: "power2.in", onUpdate: draw }, at2);
+      tl.to(label, { opacity: 0, duration: .3 }, at2 + (it.close ?? 2) - .3);
+      if (keep <= 3) for (let i = 0; i < keep; i++) {
+        const [dx, dy] = dots[i];
+        ink("M60,70 C10,20 120,-10 150,40 C175,90 90,130 40,95", b.x + 30 + dx - 95, b.y + 40 + dy - 75, 200, 160, RED, 7, at2 + (it.close ?? 2) + .1, .45);
+      }
+      if (it.final_note) note(it.final_note, b.x + 40 + dots[0][0] + 80, b.y + 40 + dots[0][1] - 40, 70, -4, at2 + (it.close ?? 2) + .4, RED);
+    }
+    draw();
+  },
+  chart(it, b) {
+    const el = paperBox(`<div class="hand" style="position:absolute;left:40px;top:24px;font-size:56px">${esc(it.title ?? "")}</div>`, b.x, b.y, b.w, b.h, -1, it.at,
+      "background:#f6f3ea;background-image:linear-gradient(#c9d7e8 2px,transparent 2px),linear-gradient(90deg,#c9d7e8 2px,transparent 2px);background-size:46px 46px");
+    const pts = it.points, vals = pts.map(p => +p[1]), hi = Math.max(...vals) * 1.1, lo = Math.min(0, ...vals);
+    const nums = pts.map(p => parseFloat(p[0])), numeric = nums.every(n => !isNaN(n));
+    const W = b.w - 160, H = b.h - 230, X0 = 80, Y0 = 120;
+    const px = i => X0 + (pts.length < 2 ? W / 2 : numeric ? (nums[i] - nums[0]) / (nums[nums.length - 1] - nums[0] || 1) * W : i * W / (pts.length - 1));
+    const py = v => Y0 + H - (v - lo) / (hi - lo || 1) * H;
+    const d = pts.map((p, i) => (i ? "L" : "M") + px(i).toFixed(1) + "," + py(+p[1]).toFixed(1)).join(" ");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "ink"); svg.setAttribute("width", b.w); svg.setAttribute("height", b.h); svg.style.left = "0"; svg.style.top = "0";
+    svg.innerHTML = `<path d="${d}" stroke="${RED}" stroke-width="9" pathLength="100" stroke-dasharray="100 120" stroke-dashoffset="110"/>`;
+    el.appendChild(svg);
+    const draw = Math.min(2.4, (it.dur ?? 2.2));
+    tl.to(svg.querySelector("path"), { strokeDashoffset: 0, duration: draw, ease: "power1.inOut" }, it.at + .4);
+    pts.forEach((p, i) => {
+      const at = it.at + .4 + draw * (px(i) - X0) / (W || 1);
+      const lab = document.createElement("div"); lab.className = "hand"; lab.style.cssText = `position:absolute;left:${px(i) - 60}px;top:${Y0 + H + 16}px;width:120px;text-align:center;font-size:40px`;
+      lab.textContent = p[0]; el.appendChild(lab); tl.set(lab, { opacity: 0 }, 0); tl.set(lab, { opacity: 1 }, at);
+      if (i === pts.length - 1 || i === it.highlight || (pts.length <= 6)) {
+        const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${px(i) - 120}px;top:${py(+p[1]) - 70}px;width:240px;text-align:center;font-size:52px;color:${i === pts.length - 1 || i === it.highlight ? RED : INK}`;
+        v.textContent = (it.prefix ?? "") + fmt(p[1], it.decimals ?? 0) + (it.suffix ?? ""); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
+      }
+    });
+  },
+  timeline(it, b) {
+    const el = paperBox("", b.x, b.y, b.w, b.h, 1, it.at);
+    const ev = it.events, n = ev.length, X0 = 90, W = b.w - 180, Y = b.h / 2;
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    line.setAttribute("class", "ink"); line.setAttribute("width", b.w); line.setAttribute("height", b.h); line.style.left = "0"; line.style.top = "0";
+    line.innerHTML = `<path d="M${X0},${Y} L${X0 + W},${Y}" stroke="${INK}" stroke-width="6" pathLength="100" stroke-dasharray="100 120" stroke-dashoffset="110"/>`;
+    el.appendChild(line); tl.to(line.querySelector("path"), { strokeDashoffset: 0, duration: .8 }, it.at + .3);
+    ev.forEach((e, i) => {
+      const x = X0 + (n === 1 ? W / 2 : i * W / (n - 1)), up = i % 2 === 0, focus = it.focus === i, at = (e[2] ?? it.at + .6 + i * .5);
+      const c = document.createElement("div"); c.style.cssText = `position:absolute;left:${x - 14}px;top:${Y - 14}px;width:28px;height:28px;border-radius:50%;background:${focus ? RED : INK}`;
+      const y = document.createElement("div"); y.style.cssText = `position:absolute;left:${x - 160}px;width:320px;text-align:center;top:${up ? Y - 130 : Y + 30}px;font-family:Anton;font-size:${focus ? 78 : 62}px;color:${focus ? RED : INK}`; y.textContent = e[0];
+      const t = document.createElement("div"); t.className = "hand"; t.style.cssText = `position:absolute;left:${x - 170}px;width:340px;text-align:center;top:${up ? Y - 200 : Y + 115}px;font-size:40px;white-space:normal`; t.textContent = e[1];
+      [c, y, t].forEach(z => { el.appendChild(z); tl.set(z, { opacity: 0 }, 0); tl.set(z, { opacity: 1 }, at); });
+    });
+  },
+  list(it, b) {
+    const el = paperBox(`${it.title ? `<div class="hand" style="font-size:60px;padding:30px 0 0 60px;color:#5a4a2a">${esc(it.title)}</div>` : ""}`, b.x, b.y, b.w, b.h, 2, it.at,
+      "background:#fbf8ef;background-image:linear-gradient(#e4b9b9 2px,transparent 2px);background-size:100% 96px;background-position:0 70px");
+    (it.items ?? []).forEach((row, i) => {
+      const text = row.text ?? row, at = row.at ?? it.at + .5 + i * .8, cross = row.mark === "cross", y = b.y + (it.title ? 120 : 60) + i * 100;
+      note(text, b.x + 110, y, 58, 2, at, cross ? RED : INK);
+      if (cross) ink("M0,30 C120,10 260,50 380,20 C500,0 560,40 620,30", b.x + 110, y + 26, 640, 60, RED, 8, at + .9, .5);
+      else if (row.mark !== "none") ink("M5,30 L25,52 L60,5", b.x + 40, y + 6, 70, 60, "#2b8a3e", 7, at + .6, .3);
+    });
+  },
+  compare(it, b) {
+    ["left", "right"].forEach((side, i) => {
+      const s = it[side], w = b.w / 2 - 40;
+      const el = paperBox(`<div class="hand" style="text-align:center;font-size:52px;padding-top:30px;color:${i ? RED : "#5a4a2a"}">${esc(s.label)}</div>
+        <div class="num" style="text-align:center;font-family:Anton;font-size:${String(s.value).length > 7 ? 110 : 150}px;color:${i ? RED : INK}">${esc(s.value)}</div>
+        ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + 80), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
+      if (typeof s.value === "number") { const n = el.querySelector(".num"), o = { v: 0 }; const show = () => n.textContent = (s.prefix ?? "") + fmt(o.v, s.decimals ?? 0) + (s.suffix ?? ""); show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
+    });
+    note("vs", b.x + b.w / 2 - 40, b.y + b.h / 2 - 60, 90, 0, it.at + .5, SURF_INK);
+  },
+  chapter(it, b) {
+    paperBox(`<div style="font-family:Anton;font-size:200px;color:${RED};padding:20px 0 0 70px;line-height:1">${String(it.number).padStart(2, "0")}</div>
+      <div style="font-family:Anton;font-size:${String(it.title).length > 22 ? 96 : 120}px;color:${INK};padding:10px 70px 40px;line-height:1.02;text-transform:uppercase">${esc(it.title)}</div>`, b.x, b.y, b.w, 0, -1.5, it.at);
+  },
+  title(it, b) {
+    paperBox(`<div style="font-family:Inter;font-weight:700;letter-spacing:.4em;font-size:28px;color:${RED};text-transform:uppercase;text-align:center;padding-top:50px">${esc(it.kicker ?? "")}</div>
+      <div style="font-family:Anton;font-size:130px;color:${INK};text-transform:uppercase;text-align:center;line-height:1.02;padding:10px 60px 50px">${esc(it.title)}</div>`, b.x, b.y, b.w, 0, -1, it.at);
+  },
+  strike(it, b, cluster) {
+    const target = cluster.boxes[it.target ?? cluster.boxes.length - 2];
+    if (!target) return;
+    ink(`M0,30 L${target.w},24`, target.x - 10, target.y + (target.h ? target.h / 2 - 30 : 20), target.w + 20, 60, RED, 9, it.at, .45);
+    if (it.text) note(it.text, target.x + target.w * .5, target.y + (target.h || 90) + 10, 72, -6, it.at + .5, RED);
+  },
+};
+
+// ---- layout: each beat is a cluster on the board; items are boxed within it
+const SIZES = { photo: [900, 600], number: [880, 420], dots: [1200, 760], chart: [1250, 820], timeline: [1500, 620], list: [820, 0],
+                compare: [1400, 520], chapter: [1300, 0], title: [1500, 0], sticky: [560, 0], quote: [600, 0], note: [620, 0], stamp: [500, 0], strike: [0, 0] };
+const CAM = [];
+let X = 300;
+const clusters = [];
+if (DATA.print) {
+  const el = add(`<div class="paper" style="position:absolute;inset:0;clip-path:${torn(.6)}"></div><img src="${DATA.print}" style="position:absolute;inset:18px;width:calc(100% - 36px);height:calc(100% - 36px);object-fit:cover">`, X, 300, 1000, 580, -3, "item photo");
+  tape(el, 1000);
+  tl.fromTo(el, { rotation: 0 }, { rotation: -3, duration: .9, ease: "power2.inOut" }, .05);
+  CAM.push([0, X + 500, 590, 1.86, 0], [.9, X + 700, 620, .9, 0]);
+  X += 1250;
+}
+for (const beat of DATA.beats) {
+  const items = beat.items ?? [];
+  const boxes = [];
+  // big items stack in a column on the left; small ones (notes, stickies, stamps) go beside them
+  let colX = X, colY = 180, sideX = 0, sideY = 220, maxW = 0;
+  const big = items.filter(i => !["note", "sticky", "quote", "stamp", "strike"].includes(i.type));
+  for (const it of items) {
+    const [w, h] = it.w ? [it.w, it.h ?? 0] : SIZES[it.type] ?? [800, 0];
+    let box;
+    if (it.type === "stamp") { const ref = boxes.filter(Boolean).slice(-1)[0] ?? { x: X, y: 300, w: 600, h: 300 }; box = { x: ref.x + ref.w * .35, y: ref.y + (ref.h || 200) * .35, w, h }; }
+    else if (it.type === "strike") box = { x: 0, y: 0, w: 0, h: 0 };
+    else if (["note", "sticky", "quote"].includes(it.type) && big.length) { sideX = sideX || X + Math.max(...big.map(i => (i.w ?? SIZES[i.type]?.[0] ?? 800))) + 70; box = { x: sideX, y: sideY, w, h }; sideY += (it.type === "note" ? 150 : 380); }
+    else { box = { x: colX, y: colY, w, h }; colY += (h || 300) + 160; maxW = Math.max(maxW, w); }
+    boxes.push(box);
+  }
+  const right = Math.max(X + maxW, ...boxes.map(b => b.x + b.w));
+  const bottom = Math.max(900, ...boxes.map(b => b.y + (b.h || 300)));
+  const cx = (X + right) / 2, cy = Math.min(1100, (180 + bottom) / 2 + 40), zoom = Math.min(1.1, 1800 / (right - X + 120), 1000 / (bottom - 140));
+  clusters.push({ beat, items, boxes, cx, cy, zoom });
+  X = right + 500;
+}
+// red string pinned between one piece of evidence and the next, pulled tight as the next lands
+function string(a, b, at) {
+  const x1 = a.x + a.w / 2, y1 = a.y + (a.h || 120) * .85, x2 = b.x + b.w / 2, y2 = b.y + 20;
+  const sag = 60 + Math.abs(x2 - x1) * .08, mx = (x1 + x2) / 2, my = Math.max(y1, y2) + sag;
+  const left = Math.min(x1, x2) - 20, top = Math.min(y1, y2) - 20;
+  ink(`M${x1 - left},${y1 - top} Q${mx - left},${my - top} ${x2 - left},${y2 - top}`, left, top, Math.abs(x2 - x1) + 40, Math.max(y1, y2) - top + sag + 40, "#b3262c", 4, at, .45);
+  for (const [px, py] of [[x1, y1], [x2, y2]]) {
+    const pin = add(`<div style="width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ff6b6b,#9b1c1c);box-shadow:0 3px 4px rgba(0,0,0,.4)"></div>`, px - 11, py - 11, 0, 0, 0);
+    tl.set(pin, { opacity: 0 }, 0); tl.set(pin, { opacity: 1 }, at);
+  }
+}
+let prev = CAM.length ? CAM[CAM.length - 1] : null;
+clusters.forEach((c, k) => {
+  c.items.forEach((it, i) => (R[it.type] || R.note)(it, c.boxes[i], c));
+  const solid = c.items.map((it, i) => [it, c.boxes[i]]).filter(([it, b]) => !["stamp", "strike"].includes(it.type) && b.w > 0);
+  solid.forEach(([it, b], i) => { if (i) string(solid[i - 1][1], b, it.at + .25); });
+  // don't arrive at an empty patch of board: wait until just before the first item appears
+  const first = Math.min(...c.items.map(it => it.at ?? c.beat.start));
+  const t0 = Math.min(Math.max(c.beat.start, first - .6, k === 0 && DATA.print ? .9 : 0), Math.max(c.beat.start, c.beat.end - 1));
+  const arrive = [t0 + (prev ? (c.beat.whip ? .22 : .42) : 0), c.cx, c.cy, c.zoom * .96, k % 2 ? .5 : -.5];
+  if (prev) CAM.push([t0, ...prev.slice(1)]);   // hold, then a quick move as the beat starts
+  CAM.push(arrive);
+  prev = [Math.max(arrive[0] + .1, c.beat.end), c.cx + 40, c.cy + 10, c.zoom * 1.03, 0];
+  CAM.push(prev);
+});
+CAM.sort((a, b) => a[0] - b[0]);
+if (!CAM.length) CAM.push([0, 960, 540, 1, 0]);
+if (CAM[0][0] > 0) CAM.unshift([0, ...CAM[0].slice(1)]);
+
+const cam = { t: 0 };
+const lerp = (a, b, u) => a + (b - a) * u, ez = u => u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+function camAt(t) {
+  let i = CAM.findIndex(k => k[0] > t); if (i < 0) i = CAM.length;
+  const a = CAM[Math.max(0, i - 1)], b = CAM[Math.min(CAM.length - 1, i)];
+  const span = b[0] - a[0], move = span <= 0 ? 0 : ez(Math.min(1, Math.max(0, (t - a[0]) / span)));
+  return [lerp(a[1], b[1], move), lerp(a[2], b[2], move), lerp(a[3], b[3], move), lerp(a[4], b[4], move)];
+}
+const stage = document.getElementById("stage");
+function applyCam(t) {
+  const [x, y, z, r] = camAt(t), [x0, y0, z0] = camAt(Math.max(0, t - 1 / 30));
+  const hx = Math.sin(t * .7) * 9 + Math.sin(t * 1.9) * 3, hy = Math.cos(t * .6) * 7;
+  world.style.transform = `translate(960px,540px) rotate(${r}deg) scale(${z}) translate(${-x + hx}px,${-y + hy}px)`;
+  // motion blur while the camera travels; a whip out of the board into the next scene
+  const speed = Math.hypot(x - x0, y - y0) * z + Math.abs(z - z0) * 900;
+  const whip = DATA.exit_whip ? Math.pow(Math.max(0, 1 - (D - t) / .22), 2) : 0;
+  const blur = Math.min(14, speed * .35) + whip * 22;
+  stage.style.filter = blur > .4 ? `blur(${blur.toFixed(1)}px)` : "none";
+  stage.style.transform = whip ? `translateX(${-260 * whip}px) scale(${1 + whip * .06})` : "none";
+}
+tl.to(cam, { t: D, duration: D, ease: "none", onUpdate: () => applyCam(cam.t) }, 0);
+tl.set({}, {}, D);
+applyCam(0);
+window.__timelines = window.__timelines || {};
+window.__timelines.main = tl;
+tl.seek(0);
+</script>
+</body>
+</html>

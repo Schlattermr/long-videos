@@ -1,0 +1,420 @@
+"""The Claude stages: topic -> research (a sourced fact sheet) -> script -> fact-check.
+
+The script is written only from the fact sheet, and every factual beat names the facts it
+uses, so the fact-check can trace each claim back to a source. Each stage saves its JSON
+in the episode folder; a stage that already has its file is skipped.
+"""
+import json
+
+from . import competition, coverage, llm
+from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
+from .episode import Episode, beat_id, ensure_ids
+
+VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, or a moment on
+the investigation board (photos, handwriting, stamps, numbers). Use scenes for what people did
+(meetings, decisions, reactions, places) and the board for evidence (real photos of real people
+and places, numbers, charts, dates, quotes). Aim for about 55% scenes and 45% board, mostly in
+runs of 2-5 beats of the same kind (consecutive beats of one kind become one continuous segment).
+
+Keep the screen moving: in every scene beat give the people something to do: 1-3 pose changes
+on the words that carry the meaning, a walk in or out, a turn to face someone, a laugh. Walks
+around furniture are routed automatically. Beats over ~6.5 s get a second camera angle
+automatically ("one_angle": true to keep one). Background life (passers-by, shoppers, traders,
+traffic) is added by the set.
+
+Timing: anything with "on": "word" happens as the narrator says that word (use a distinctive
+word from that beat's "say"); "at": 0.5 is half way through the beat.
+
+SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "subject": "id", "other": "id", "move": M},
+        "cast": [{"id": "castId", "mark": MARK, "pose": POSE, "face": "camera" | "otherId",
+                  "then": [{"on": "word", "pose": POSE}], "walk": {"to": MARK, "on": "word", "seconds": 2},
+                  "laugh": {"on": "word"}}],
+        "paper": [OVERLAY], "continue": true (optional: same shot continues from the previous beat, no cut)}
+  SET and its MARKs (every set also has left, center, right, back_left, back_right):
+    office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), store (counter, aisle),
+    aisle (far), street, storefront (door), warehouse (forklift), factory (line), trading_floor (desk),
+    home (sofa, tv), city (aerial skyline, no people), map_room (corner; a floor of tiny stores, opts.lit),
+    courtroom (judge, stand, table_l, table_r), vault (table; cash stacks, opts.stacks), keynote (stage, stage_l, stage_r),
+    restaurant (table, counter, booth), airport (gate, window; planes take off), bank (teller, vault), car_lot (cars, office),
+    data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane)
+  opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
+    wall screen: boardroom, keynote, trading_floor, office), ticker (trading_floor), products (list of hex colours),
+    lit / stacks (0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. stores going dark)
+  POSE: stand, walk, point, pitch, crossed, laugh, slump, arms_up, head_in_hands, shrug, hands_hips, sit, sit_slump,
+    phone, type, present, wave, think, shocked, handshake
+  A cast member can hold something: "holds": "phone" | "briefcase" | "newspaper" | "coffee" | "cash" | "folder".
+  "props": [{"type": TYPE, "at": MARK, "dx": 0, "dz": 0.5, "y": 0.8 (on a table), "rot": 0, "scale": 1, "color": "#hex",
+    "label": "text (newspaper headline, sign)"}] puts things in the scene that the story is about. TYPE: laptop, phone,
+    phone_old, briefcase, cash, money_bag, gold_bars, piggy_bank, cart, boxes, crate, newspaper, coffee, burger, dvd_stack,
+    tv, trophy, easel (label "up" or "down": a chart arrow), servers, car, plane, sign
+  camera preset: wide, medium (subject), close (subject), two_shot (subject + other), over_shoulder (subject seen over
+    other's shoulder), low (subject), high; move: push (default), pull, pan_left, pan_right, orbit, crane_up, crane_down, still
+  OVERLAY (paper over the 3D): {"type": "label", "text": "Dallas, Texas — 2000", "place": "bottom_left"}
+    | {"type": "tag", "value": 50000000, "prefix": "$", "text": "Netflix's asking price", "place": "top"}
+    | {"type": "counter", "from": 9094, "value": 1, "text": "stores left"} | {"type": "stamp", "text": "REJECTED"}
+    | {"type": "sticky", "text": "a real quote, word for word", "by": "who said it"}
+    | {"type": "checklist", "text": "optional title", "items": [{"text": "...", "on": "word", "mark": "tick" | "cross"}]}
+    each with "on"/"at", "place" (top, top_left, top_right, bottom, bottom_left, bottom_right, left, right, center)
+    and "until": "beat" (default) | "next" | "segment" | a number of beats
+
+BOARD: {"kind": "board", "items": [ITEM, ...]}  1-3 items per beat
+  ITEM: {"type": "photo", "query": "Wikimedia Commons search: a real named person, building, product or place",
+          "alt_queries": ["broader"], "caption": "handwritten under it"}
+    | {"type": "note", "text": "handwriting", "color": "red" | "blue"}
+    | {"type": "stamp", "text": "BANKRUPT"} | {"type": "sticky", "text": "quote", "by": "who"}
+    | {"type": "number", "value": 6.1, "prefix": "$", "suffix": "B", "decimals": 1, "label": "revenue in 2004"}
+    | {"type": "dots", "count": 9094, "to": 1, "label": "9,094 stores", "close_on": "word", "final_note": "1 left. Bend, Oregon."}
+    | {"type": "chart", "title": "...", "points": [["1985", 1], ["2004", 9094]], "prefix": "", "suffix": ""}
+    | {"type": "timeline", "events": [["1985", "first store"], ["2010", "bankrupt"]], "focus": 1}
+    | {"type": "list", "title": "...", "items": [{"text": "...", "on": "word", "mark": "tick" | "cross" | "none"}]}
+    | {"type": "compare", "left": {"label": "1994", "value": "$8.4B"}, "right": {"label": "2011", "value": "$320M"}}
+    | {"type": "strike", "text": "not quite."} (crosses out the previous note in the same beat)
+    | {"type": "chapter", "number": 2, "title": "..."} | {"type": "title", "kicker": "A business documentary", "title": "..."}
+  Numbers, charts, quotes and dates must come from the fact sheet.
+
+LOOK: optionally "look" at the top of the script: midnight, sunset, noir, teal_orange, retro, clean, neon or newsroom
+  (a colour grade, wall and floor palette and board surface for the whole episode). Leave it out to get one picked.
+  Sets are dressed differently every episode automatically; still vary which sets you use from story to story.
+
+CAST: the episode's recurring people, as faceless low-poly figures recognised by colours and silhouette:
+  "cast": {"id": {"name": "Real Name", "role": "...", "look": {"skin": "#hex", "shirt": "#hex", "pants": "#hex",
+    "hair": "#hex", "hairStyle": "short|curly|bald|side|long|bun", "glasses": bool, "beard": bool, "tie": "#hex",
+    "jacket": "#hex", "skirt": bool, "height": 0.95-1.08}}}
+  Give each main person one signature colour and keep it. Unnamed people (an investor, a customer) are fine too."""
+
+
+def _done() -> list:
+    p = STATE / "episodes.json"
+    return json.loads(p.read_text()) if p.exists() else []
+
+
+def _done_topics() -> list:
+    return [e["topic"] for e in _done()]
+
+
+# Every title is a famous name plus one number the viewer understands at a glance.
+TITLE_RULES = (
+    "- Titles: the famous name (brand, company or person) plus ONE number a viewer understands at a glance, "
+    "true to the fact sheet. Use money in millions or billions ('$5 Billion'), a count of things people can "
+    "picture ('9,000 Stores', '3 Brothers'), or a time in the unit people think in ('in One Night', 'in 48 Hours', "
+    "'in 3 Years'). Never a number the viewer has to convert or work out: no '1,000 days' (say '3 years'), no "
+    "'40 months', no percentages, ratios, rates or per-unit figures, no long exact figures ('$6.3 Billion', not "
+    "'$6,317,000,000'). Digits for numbers above ten. One number only. Under 60 characters. The title options "
+    "follow the same rule, each with a different number or angle, and the thumbnail's number is the title's number.\n")
+
+# Story structures for the outline; an episode never reuses the last two episodes' structures.
+STRUCTURES = {
+    "chronological": "rise, peak, the turn, and where it ended up, told in time order",
+    "flashback": "open on the moment it all went wrong (or right), go back to the start, and arrive at that moment "
+                 "again in the last chapters with the viewer now knowing why",
+    "rivalry": "two companies or people side by side: chapters are rounds of the fight, each won by one side, "
+               "ending on who won and why",
+    "breakdown": "how the money really works: each chapter opens one part of the machine (where the money comes "
+                 "from, what it costs, the trick nobody notices), each told through a real story, building to the "
+                 "most surprising part",
+    "one_decision": "built around one decision: the pressure that led to it, the room where it was made, the road "
+                    "not taken, and what it cost or won",
+    "investigation": "open on a number or fact that doesn't add up, then chapters follow the evidence on the board "
+                     "like an investigation, until the explanation lands",
+}
+
+
+def _structures_allowed() -> dict:
+    recent = {e.get("structure") for e in _done()[-2:]}
+    return {k: v for k, v in STRUCTURES.items() if k not in recent}
+
+
+_SPELLED = r"(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|million|billion|trillion)"
+
+
+def title_problem(title: str) -> str:
+    """Why a title breaks TITLE_RULES, or '' if it doesn't (the checks code can make)."""
+    import re
+    t = title.lower()
+    nums = re.findall(r"\d[\d,.]*", t)
+    if not nums and not re.search(rf"\b{_SPELLED}\b", t):
+        return "it has no number"
+    if len(title) > 60:
+        return "it is over 60 characters"
+    if "%" in t or re.search(r"\bper(cent)?\b", t):
+        return "it uses a percentage or a per-unit figure"
+    if any(len(n.replace(",", "").split(".")[0]) > 6 for n in nums):
+        return "it spells out a long exact figure instead of millions or billions"
+    for n, unit in re.findall(r"(\d[\d,]*)\s*(minutes|hours|days|weeks|months)\b", t):
+        limit = {"minutes": 120, "hours": 72, "days": 14, "weeks": 8, "months": 24}[unit]
+        if int(n.replace(",", "")) > limit:
+            return f"'{n} {unit}' makes the viewer convert; use a bigger unit"
+    return ""
+
+
+def review_coverage(result: dict, topic: str, angle: str = "") -> dict:
+    """Keep only the strong videos that really tell this story (a search also returns product
+    reviews, challenges, reactions and other stories) and redo the verdict (coverage.same_story)."""
+    if result["verdict"] == "open" or not result["best"]:
+        return result
+    vids = [f"{i}. {b['title']} ({b['channel']}, {b['views']:,} views, {b['date'][:4]})" for i, b in enumerate(result["best"])]
+    ans = llm.ask_json("You judge whether YouTube videos cover a documentary topic.",
+                       f"Story: {topic}\n{angle}\n\nVideos from a YouTube search for it:\n" + "\n".join(vids) +
+                       "\n\nWhich of these tell this same story, so a viewer who watched it wouldn't need ours? A video "
+                       "on the same company or event counts even from another angle; a product review, an eating "
+                       "challenge, a reaction, a news clip about something else, or a different story doesn't.\n"
+                       'Reply with JSON: {"same":[indexes]}', light=True)
+    return coverage.same_story(result, [i for i in ans.get("same", []) if isinstance(i, int)])
+
+
+def pick_topic(ep: Episode, hint: str = "") -> dict:
+    """Claude proposes candidates; each is searched on YouTube (coverage.py) and a topic a strong
+    video already owns is never picked. Without a YouTube key, Claude picks on its own as before."""
+    llm.STAGE["name"] = "pick_topic"
+    if ep.has("topic.json"):
+        return ep.load("topic.json")
+    done = _done_topics()
+    system = ("You are the head of development for a faceless YouTube documentary channel. Niche: " + NICHE +
+              ". You pick topics that get clicked by a broad audience and keep them watching for 10+ minutes.")
+    brief = (f"{'The owner asked for: ' + hint + chr(10) if hint else ''}"
+             f"Already made (don't repeat or closely overlap): {json.dumps(done)}\n\n"
+             "Favour: something the viewer already knows and uses (a brand, an industry, a league), a surprising 'how "
+             "it really makes money' or 'why only three companies control...', a big number, a clear villain or mistake, "
+             "a fresh angle on a famous story (a comeback, the part nobody tells), enough documented facts and "
+             "free-licensed photos to fill the episode. Avoid: obscure companies or scandals few people have heard of, "
+             "narrow industries with no everyday link, and straight retellings of collapses that have been covered many "
+             "times (Blockbuster, Enron, WeWork). Avoid: giving financial, legal or medical advice; living private "
+             "individuals; anything that is mainly about violence or death.\n"
+             "Favour stories with one big, easy-to-picture number (money, stores, people, a short time span); the "
+             "title will be built around it.\n"
+             "Every automated channel asks for this week's trending story, so those are flooded with copies. Look for "
+             "stories with lasting demand that no strong long-form video has told yet: a less obvious story about a "
+             "famous brand, the part of a famous story nobody covers, a story that needs real digging (court filings, "
+             "annual reports, old newspapers). A news hook is a bonus, not the reason.\n")
+    cand = ('{"topic":"...","angle":"the one-sentence story","why":"...","score":1-10,'
+            '"search":"what a viewer would type into YouTube to find this story","working_title":"...","news_hook":"or empty"}')
+    if not coverage.available():
+        ans = llm.ask_json(system, brief + "Search the web, then propose 6 topics and choose the best.\n"
+                           'Reply with JSON: {"candidates":[' + cand + '],"pick":{"topic":"...","angle":"...",'
+                           '"working_title":"...","news_hook":"or empty"}}', web=True)
+        topic = ans["pick"] | {"candidates": ans.get("candidates", [])}
+        ep.save("topic.json", topic)
+        return topic
+    checked, taken = [], []
+    for attempt in range(2):
+        avoid = (f"These were checked on YouTube and are already owned by a strong video; don't propose them or close "
+                 f"variants: {json.dumps(taken)}\n" if taken else "")
+        ans = llm.ask_json(system, brief + avoid + "Search the web, then propose 8 topics.\n"
+                           'Reply with JSON: {"candidates":[' + cand + ']}', web=True)
+        for c in ans.get("candidates", []):
+            try:
+                c["coverage"] = review_coverage(coverage.check(c.get("search") or c["topic"]), c["topic"], c.get("angle", ""))
+            except Exception as e:  # a failed lookup shouldn't stop the episode
+                print(f"  coverage check failed for {c['topic']!r}: {e}", flush=True)
+                continue
+            print(f"  {coverage.line(c['coverage'])}  <- {c['topic']}", flush=True)
+            (taken if c["coverage"]["verdict"] == "taken" else checked).append(
+                c if c["coverage"]["verdict"] != "taken" else c["topic"])
+        if checked:
+            break
+    if not checked and not hint:
+        raise RuntimeError("Every proposed topic is already owned by a strong YouTube video: " + json.dumps(taken))
+    if not checked:  # the owner asked for this topic: go ahead, but say so
+        print("  WARNING: every angle on the requested topic is already owned by a strong video", flush=True)
+        checked = [c for c in ans.get("candidates", []) if "coverage" in c]
+    ans = llm.ask_json(system, brief + "These candidates were searched on YouTube. 'coverage' says how well each is "
+                       "already told: open (nothing strong in 5 years), contested (a good video exists: only choose it "
+                       "with an angle clearly different from the best one listed), demand (the most views any video on "
+                       "that search got), pile (recent low-view copies). Prefer open topics with high demand.\n"
+                       + json.dumps(checked, ensure_ascii=False) +
+                       '\nReply with JSON: {"pick":{"topic":"...","angle":"...","working_title":"...","news_hook":"or empty",'
+                       '"why":"why this one, against its coverage"}}')
+    pick = ans["pick"]
+    chosen = next((c for c in checked if c["topic"] == pick.get("topic")), None)
+    if chosen is None:  # Claude reworded it: fall back to its closest candidate by name
+        chosen = max(checked, key=lambda c: len(set(c["topic"].lower().split()) & set(pick.get("topic", "").lower().split())))
+    topic = pick | {"coverage": chosen["coverage"], "candidates": checked, "rejected_taken": taken}
+    ep.save("topic.json", topic)
+    return topic
+
+
+def research(ep: Episode) -> dict:
+    llm.STAGE["name"] = "research"
+    if ep.has("research.json"):
+        return ep.load("research.json")
+    topic = ep.load("topic.json")
+    system = ("You are a documentary researcher. You only record facts you found in a source during this "
+              "research, with that source's URL. Prefer primary sources (company filings, court records, "
+              "official statistics) and major outlets. Never estimate or round in a way the source doesn't.")
+    user = (f"Topic: {topic['topic']}\nAngle: {topic.get('angle', '')}\n\n"
+            f"Research it thoroughly on the web and build the fact sheet a {TARGET_MINUTES:.0f}-minute documentary needs: the full story "
+            "in order, the key numbers (revenue, stores, prices, dates), at least one numeric series that can be charted "
+            "(5-12 points), real quotes with who said them, and the turning points.\n"
+            'Reply with JSON: {"summary":"...","facts":[{"id":"f1","claim":"one checkable statement",'
+            '"source":"outlet or document","url":"...","date":"of the source"}],'
+            '"series":[{"name":"...","unit":"...","points":[["label",number]],"source":"...","url":"..."}],'
+            '"quotes":[{"text":"word for word","who":"...","year":"...","source":"...","url":"..."}],'
+            '"timeline":[["year","event"]],"photo_ideas":["things that exist on Wikimedia Commons"],'
+            '"open_questions":["what you could not confirm"]}  Aim for 40-70 facts.\n'
+            + competition.brief(ep, for_research=True))
+    sheet = llm.ask_json(system, user, max_tokens=32000, web=True)
+    ep.save("research.json", sheet)
+    return sheet
+
+
+SCRIPT_SYSTEM = ("You are an expert faceless YouTube scriptwriter. You write complete scripts for a faceless documentary "
+                 "channel about business and money: a powerful hook in the first five seconds, engaging storytelling, "
+                 "scene-by-scene visual directions, on-screen text, editing instructions, and a compelling ending. The voice is "
+                 "a calm, sharp storyteller: concrete, specific, a little wry, never hype. You tell what happened and why; "
+                 "you never give financial advice. Every episode must feel written for its own story: no stock phrases "
+                 "('in today's video', 'let's dive in', 'buckle up', 'but here's the thing', 'little did they know'), "
+                 "no recap filler, no fake suspense. You only state facts that are in the fact sheet.")
+# Editing instructions per beat, which the renderer follows (segments.py / render.py).
+EDIT = ('- Editing instructions: give a beat an "edit" when the cut matters: {"transition": "whip" (a fast whip pan '
+        'into this beat: a change of place or a big turn) | "cut" (a hard cut, the default), "music": "drop" (the music '
+        'cuts out under this beat: a shock or a sober fact) | "swell" (the music lifts: a triumph or a reveal), '
+        '"pause": 0.6 (seconds of silence after this beat, to let a line land; use rarely)}.\n')
+EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence length, land key facts in short "
+       "sentences ('Blockbuster said no.'), use contrast and the occasional real question, and put commas and "
+       "full stops where a narrator would breathe or pause for effect. No dashes, no parentheses, no abbreviations.\n"
+       "- Spell numbers the way a narrator says them ('five point nine billion dollars').\n")
+
+
+def script(ep: Episode, theme: str = "") -> dict:
+    """Written in two steps so long episodes (12-16 minutes) stay coherent: an outline (cast,
+    chapters, which facts go where, how long each runs), then each chapter on its own, with the
+    end of the previous chapter for continuity. Saved after every chapter, so a failed run resumes."""
+    llm.STAGE["name"] = "script"
+    if ep.has("script.json") and not ep.load("script.json").get("_writing"):
+        return ep.load("script.json")
+    topic, sheet = ep.load("topic.json"), ep.load("research.json")
+    words = int(TARGET_MINUTES * WORDS_PER_MINUTE)
+    facts = json.dumps(sheet, ensure_ascii=False)
+    if ep.has("script.json"):
+        out = ep.load("script.json")
+    else:
+        allowed = _structures_allowed()
+        recent_titles = [e["title"] for e in _done()[-5:]]
+        user = (f"Topic: {topic['topic']}\nAngle: {topic.get('angle', '')}\n\nFact sheet:\n{facts}\n\n"
+                f"Plan an episode of about {words} spoken words (about {TARGET_MINUTES:.0f} minutes).\n"
+                "- The hook: the very first line, spoken in about five seconds (at most 14 words), the most surprising "
+                "moment, number or contradiction in the story, said so the viewer has to know more. No greeting, no channel "
+                "name, no 'in this video'.\n"
+                "- Chapter 0 is the cold open (title 'Intro'): the hook, then the central question and why it matters, in "
+                "under 40 seconds.\n"
+                "- The structure: choose the one of these that tells this story best, and shape the chapters to it "
+                "(the recent episodes used the others, so every episode feels different):\n"
+                + "".join(f"  {k}: {v}\n" for k, v in allowed.items())
+                + "- Then 5-8 chapters of engaging storytelling in that structure: real people, stakes and turns, building to "
+                "the decisive moment. Each chapter ends on an open question or a turn that pulls into the next.\n"
+                "- A compelling ending: pay off the hook's question, say what it means, and close on one striking final "
+                "image or line that stays with the viewer. No 'thanks for watching', no request to subscribe.\n"
+                "- Give each chapter its share of the words, the facts it uses, and the places it happens in (from the "
+                "SETs below), so the episode moves through different places and looks.\n"
+                + TITLE_RULES
+                + (f"  Recent titles (don't reuse their wording): {json.dumps(recent_titles, ensure_ascii=False)}\n" if recent_titles else "")
+                + competition.brief(ep)
+                + f"\n{VISUALS}\n\n"
+                'Reply with JSON: {"structure":"' + "|".join(allowed) + '",'
+                '"title":"final YouTube title","title_options":["3 alternatives"],'
+                '"thumbnail":{"text":"2-4 punchy words","number":"the title\'s number, short, like $5B","photo_query":"...",'
+                '"color":"optional #hex accent for the number","side":"optional left|right: where the words go"},'
+                '"description_hook":"2 sentences for the top of the description","tags":["10-15 tags"],'
+                '"music_mood":"documentary|tense","look":"optional","cast":{...},"hook":"the five-second first line",'
+                '"ending":"how the last chapter pays off the hook and the final image",'
+                '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
+                '"facts":["f1"],"sets":["office","street"]}]}')
+        out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000)
+        if out.get("structure") not in allowed:
+            print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
+        fix_titles(out, facts)
+        advice = (ep.load("competition.json") if ep.has("competition.json") else {}).get("thumbnail") or {}
+        th = out.setdefault("thumbnail", {})
+        for k in ("color", "side"):   # the thumbnail designer's pick, unless the outline chose
+            if advice.get(k) and not th.get(k):
+                th[k] = advice[k]
+        for ch in out["chapters"]:
+            ch["beats"] = []
+        out["_writing"] = True
+        if theme:
+            out["theme_name"] = theme
+        ep.save("script.json", out)
+    outline = {k: v for k, v in out.items() if k not in ("chapters",)} | {
+        "chapters": [{k: v for k, v in ch.items() if k != "beats"} for ch in out["chapters"]]}
+    for ci, ch in enumerate(out["chapters"]):
+        if ch.get("beats"):
+            continue
+        before = out["chapters"][ci - 1]["beats"][-3:] if ci else []
+        last = ci == len(out["chapters"]) - 1
+        first = ("Start with the chapter card beat (\"say\": \"\", \"hold\": 2.2, a board 'chapter' item with "
+                 f"number {ci}). " if ci else
+                 f"The first beat is the hook, word for word: \"{out.get('hook', '')}\", with the strongest visual of the "
+                 "episode (a scene with a fast camera move, or a stamp or number slamming onto the board). "
+                 "End with the title beat (\"say\": \"\", \"hold\": 3.5, a board 'title' item). ")
+        if last:
+            first += f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). "
+        user = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"
+                + (f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
+                + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words. {first}"
+                "Beats are 1-3 sentences (4-12 seconds spoken), each with the shot that fits that line. Act out what people "
+                "did in scenes (poses changing on the words that matter), and put evidence on the board. Use only the "
+                "cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n"
+                'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}')
+        ch["beats"] = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000)["beats"]
+        spoken = [b for b in ch["beats"] if b.get("say", "").strip()]
+        if ci == 0 and spoken and len(spoken[0]["say"].split()) > 16:
+            # the hook must be speakable in about five seconds
+            short = llm.ask(SCRIPT_SYSTEM, "Rewrite this opening line of a YouTube documentary as a hook spoken in about five "
+                            f"seconds, at most 14 words, keeping its most surprising fact:\n{spoken[0]['say']}\n"
+                            "Reply with the line only.", max_tokens=2000).strip().strip('"')
+            if short and len(short.split()) <= 16:
+                spoken[0]["say"] = short
+        print(f"  chapter {ci}: {len(ch['beats'])} beats, {sum(len(b.get('say', '').split()) for b in ch['beats'])} words", flush=True)
+        ep.save("script.json", out)
+    out.pop("_writing", None)
+    ensure_ids(out)
+    ep.save("script.json", out)
+    return out
+
+
+def fix_titles(out: dict, facts: str):
+    """Rewrite the title (and drop options) that break the title rules: one rewrite try each."""
+    for i, t in enumerate([out.get("title", "")] + list(out.get("title_options", []))):
+        why = title_problem(t)
+        if not why:
+            continue
+        new = llm.ask(SCRIPT_SYSTEM, f"This YouTube title breaks the channel's rules because {why}:\n{t}\n\n{TITLE_RULES}\n"
+                      f"Fact sheet:\n{facts}\n\nReply with the rewritten title only.", max_tokens=2000).strip().strip('"')
+        ok = not title_problem(new)
+        print(f"  title {'rewritten' if ok else 'still breaks the rules'}: {t!r} -> {new!r}", flush=True)
+        if i == 0:
+            out["title"] = new if ok or not t else t
+        elif ok:
+            out["title_options"][i - 1] = new
+    opts = [t for t in out.get("title_options", []) if not title_problem(t) and t != out.get("title")]
+    out["title_options"] = list(dict.fromkeys(opts))
+
+
+def factcheck(ep: Episode) -> dict:
+    llm.STAGE["name"] = "factcheck"
+    """Checks every factual beat against the sources and applies the fixes. Saves the report."""
+    if ep.has("factcheck.json"):
+        return ep.load("factcheck.json")
+    sc, sheet = ep.load("script.json"), ep.load("research.json")
+    beats = [{"id": beat_id(ci, bi, b), "say": b.get("say", ""), "shot": b.get("shot"), "facts": b.get("facts", [])}
+             for ci, bi, b in ep.beats()]
+    system = ("You are a strict fact-checker for a documentary. Check claims against the cited sources and the web. "
+              "A claim that is unsupported, exaggerated, or wrong in a number, date or name must be fixed. Opinions and "
+              "framing are fine if fair. Quotes must be word for word.")
+    user = (f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nScript beats:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
+            "Check every beat (narration, and the numbers, dates and quotes in its shot). Reply with JSON: "
+            '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{corrected shot} or null}],'
+            '"verdict":"pass|fixed"}')
+    report = llm.ask_json(system, user, max_tokens=32000, web=True)
+    fixes = {i["id"]: i for i in report.get("issues", [])}
+    for ci, ch in enumerate(sc["chapters"]):
+        for bi, b in enumerate(ch["beats"]):
+            fix = fixes.get(beat_id(ci, bi, b))
+            if fix:
+                if fix.get("say"):
+                    b["say"] = fix["say"]
+                if fix.get("shot"):
+                    b["shot"] = fix["shot"]
+    ep.save("script.json", sc)
+    ep.save("factcheck.json", report)
+    return report

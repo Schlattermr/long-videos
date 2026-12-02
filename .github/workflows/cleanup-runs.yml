@@ -1,0 +1,48 @@
+name: Clean up runs
+
+# On a public repository anyone can read a run's logs, which show the topic, the title and the
+# research. When a run of these workflows finishes (or fails), save its logs to the private
+# repository (logs/), then delete the run here: logs, inputs and anything left with it.
+
+on:
+  workflow_run:
+    workflows: ["Make episode", "Post episode (Zernio)"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}-private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+      - name: Save the logs privately, then delete the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          STARTED: ${{ github.event.workflow_run.run_started_at }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+        run: |
+          mkdir -p private/logs
+          NAME="$(echo "${STARTED:0:10}-$WORKFLOW-$RUN_ID-$CONCLUSION" | tr ' ()' '-__' | tr -s '-').zip"
+          if gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/logs" > "private/logs/$NAME"; then
+            cd private
+            git config user.name "github-actions[bot]"
+            git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+            git add logs
+            git commit -q -m "Logs of run $RUN_ID ($CONCLUSION)"
+            git pull --rebase -q && git push -q
+            cd ..
+            echo "Saved the logs to the private repository"
+          else
+            echo "::warning::Could not download the logs; deleting the run anyway"
+          fi
+          gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$RUN_ID" && echo "Deleted run $RUN_ID"

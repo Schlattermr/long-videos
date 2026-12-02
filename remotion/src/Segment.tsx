@@ -1,0 +1,244 @@
+import React from 'react';
+import * as THREE from 'three';
+import {AbsoluteFill, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {ThreeCanvas} from '@remotion/three';
+import {useThree} from '@react-three/fiber';
+import {LowPerson, Look, Pose} from './lowpoly/Person';
+import {Cam, SETS, SetOpts, V3} from './lowpoly/Sets';
+import {Extras} from './lowpoly/Extras';
+import {Prop, PropSpec} from './lowpoly/Variety';
+import {Checklist, Hand, PaperCard, Stamp, Sticky} from './Paper';
+
+// One scene segment of an episode: consecutive low-poly shots, written by longform/segments.py.
+// All times are seconds from the start of the segment; Python has already turned "on this
+// word" into times.
+
+export type ActorSpec = {
+	id: string; mark?: string; pos?: [number, number]; face?: string | number;
+	poses?: [number, Pose][]; walk?: {to: string; start: number; end: number}; laugh?: [number, number]; holds?: string;
+};
+export type PaperSpec = {
+	type: 'label' | 'tag' | 'stamp' | 'sticky' | 'checklist' | 'counter' | 'title'; at: number; until?: number; kicker?: string;
+	place?: 'top' | 'top_left' | 'top_right' | 'bottom' | 'bottom_left' | 'bottom_right' | 'left' | 'right' | 'center';
+	text?: string; sub?: string; by?: string; value?: number; from?: number; prefix?: string; suffix?: string; decimals?: number;
+	items?: {text: string; at: number; mark?: 'tick' | 'cross'}[]; rot?: number;
+};
+export type ShotSpec = {
+	start: number; end: number; set: string; opts?: SetOpts;
+	camera?: {preset?: string; subject?: string; other?: string; move?: string};
+	actors?: ActorSpec[]; paper?: PaperSpec[];
+	props?: (Omit<PropSpec, 'pos'> & {pos?: [number, number]; at?: string; dx?: number; dz?: number})[];
+	whip_in?: boolean;  // the script's editing note: a whip pan into this shot
+};
+// enter / exit: a whip-pan into the segment's first frame / out of its last (cuts between places).
+// look: the episode's colour grade (a CSS filter on the picture) and a light tint in the 3D.
+export type LookSpec = {grade?: string; tint?: string; tintK?: number; vignette?: string};
+export type SegmentProps = {cast: Record<string, Look>; shots: ShotSpec[]; paper?: PaperSpec[]; duration: number; enter?: boolean; exit?: boolean; look?: LookSpec; shadows?: boolean};
+
+const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = (x: number) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
+const lerp3 = (a: V3, b: V3, u: number): V3 => [lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u)];
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+const Rig: React.FC<{cam: Cam}> = ({cam}) => {
+	const {camera} = useThree();
+	React.useLayoutEffect(() => {
+		const c = camera as THREE.PerspectiveCamera;
+		c.position.set(...cam.pos); c.fov = cam.fov; c.near = .05; c.far = 200; c.updateProjectionMatrix(); c.lookAt(...cam.look);
+	}, [camera, cam]);
+	return null;
+};
+
+const useFont = (family: string, file: string) => {
+	const [h] = React.useState(() => delayRender(family));
+	React.useEffect(() => { new FontFace(family, `url(${staticFile(file)})`).load().then((f) => { document.fonts.add(f); continueRender(h); }); }, [family, file, h]);
+};
+
+// Where an actor stands at time t (marks, or walking between them) and which way they face.
+const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Record<string, [number, number]>) => {
+	const marks = SETS[shot.set]?.marks ?? SETS.office.marks;
+	const m = a.pos ? [a.pos[0], a.pos[1], 0] : marks[a.mark ?? 'center'] ?? marks.center;
+	let x = m[0], z = m[1], rot = m[2];
+	let walking = false;
+	if (a.walk) {
+		const to = marks[a.walk.to] ?? marks.center;
+		// To or from a mark behind furniture: go around it, through the set's clear lane.
+		const lane = SETS[shot.set]?.walkway;
+		const pts: [number, number][] = [[m[0], m[1]]];
+		if (lane !== undefined && (m[1] < -1.2 || to[1] < -1.2)) pts.push([lane, m[1]], [lane, to[1]]);
+		pts.push([to[0], to[1]]);
+		const lens = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+		const total = lens.reduce((q, w) => q + w, 0) || 1;
+		const u = clamp((t - a.walk.start) / Math.max(.1, a.walk.end - a.walk.start));
+		let d = ease(u) * total, k = 0;
+		while (k < lens.length - 1 && d > lens[k]) { d -= lens[k]; k++; }
+		const f = lens[k] ? d / lens[k] : 1;
+		x = lerp(pts[k][0], pts[k + 1][0], f); z = lerp(pts[k][1], pts[k + 1][1], f);
+		walking = u > 0 && u < 1;
+		if (walking) rot = Math.atan2(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
+		else if (u >= 1) rot = to[2];
+	}
+	if (!walking && a.face !== undefined) {
+		if (typeof a.face === 'number') rot = a.face;
+		else if (a.face === 'camera' && cam) rot = Math.atan2(cam[0] - x, cam[2] - z);
+		else if (all[a.face]) rot = Math.atan2(all[a.face][0] - x, all[a.face][1] - z);
+	}
+	return {x, z, rot, walking};
+};
+
+// Cameras are placed in front of the subject (the way they face), so a close-up never
+// shows the back of someone's head; a two-shot looks across the line between two people
+// from the side the set's wide camera is on.
+const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>): Cam => {
+	const set = SETS[shot.set] ?? SETS.office;
+	const c = shot.camera ?? {};
+	const subj = c.subject && spots[c.subject] ? spots[c.subject] : null;
+	const other = c.other && spots[c.other] ? spots[c.other] : null;
+	let base: Cam = set.wide;
+	const S: V3 | null = subj ? [subj[0], 0, subj[1]] : null;
+	const r = c.subject && rots[c.subject] !== undefined ? rots[c.subject] : 0;
+	const front = (d: number, side: number, y: number): V3 => [Math.sin(r) * d + Math.cos(r) * side, y, Math.cos(r) * d - Math.sin(r) * side];
+	switch (c.preset) {
+		case 'medium': if (S) base = {pos: add(S, front(3.0, .7, 1.55)), look: add(S, [0, 1.15, 0]), fov: 36}; break;
+		case 'close': if (S) base = {pos: add(S, front(2.1, .45, 1.55)), look: add(S, [0, 1.38, 0]), fov: 34}; break;
+		case 'low': if (S) base = {pos: add(S, front(2.7, .8, .95)), look: add(S, [0, 1.4, 0]), fov: 38}; break;
+		case 'two_shot': if (S && other) {
+			const mid: V3 = [(S[0] + other[0]) / 2, 0, (S[2] + other[1]) / 2]; const d = Math.hypot(S[0] - other[0], S[2] - other[1]) || 1;
+			let nx = -(other[1] - S[2]) / d, nz = (other[0] - S[0]) / d;   // perpendicular to the line between them
+			if (nx * (set.wide.pos[0] - mid[0]) + nz * (set.wide.pos[2] - mid[2]) < 0) { nx = -nx; nz = -nz; }
+			const dist = 2.4 + d * 1.1;
+			base = {pos: [mid[0] + nx * dist, 1.55, mid[2] + nz * dist], look: add(mid, [0, 1.15, 0]), fov: 36};
+		} break;
+		case 'over_shoulder': if (S && other) {
+			const dx = S[0] - other[0], dz = S[2] - other[1], n = Math.hypot(dx, dz) || 1;
+			base = {pos: [other[0] - dx / n * 1.35 + dz / n * .6, 1.75, other[1] - dz / n * 1.35 - dx / n * .6], look: add(S, [0, 1.3, 0]), fov: 36};
+		} break;
+		case 'high': base = set.high ?? {pos: add(set.wide.pos, [0, 4, 1]), look: set.wide.look, fov: set.wide.fov}; break;
+		default: break;
+	}
+	const u = ease((t - shot.start) / Math.max(.1, shot.end - shot.start));
+	const P = base.pos, L = base.look;
+	const moved = move(c.move, P, L, u, base);
+	// a slight handheld drift, and never outside the room or under the floor
+	const hx = Math.sin(t * .8) * .035 + Math.sin(t * 2.3) * .01, hy = Math.cos(t * .7) * .025;
+	let pos: V3 = [moved.pos[0] + hx, moved.pos[1] + hy, moved.pos[2]];
+	const bnd = set.bounds;
+	if (bnd) pos = [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, pos[0])), Math.min(bnd[4] - .25, Math.max(.35, pos[1])), Math.min(bnd[3], Math.max(bnd[2] + .3, pos[2]))];
+	else pos[1] = Math.max(.35, pos[1]);
+	return {...moved, pos, look: [moved.look[0] + hx * .6, moved.look[1] + hy * .6, moved.look[2]]};
+};
+
+const move = (m: string | undefined, P: V3, L: V3, u: number, base: Cam): Cam => {
+	switch (m ?? 'push') {
+		case 'still': return base;
+		case 'pull': return {...base, pos: lerp3(lerp3(P, L, .16), P, u)};
+		case 'pan_left': return {...base, pos: add(P, [lerp(.9, -.9, u), 0, 0]), look: add(L, [lerp(.6, -.6, u), 0, 0])};
+		case 'pan_right': return {...base, pos: add(P, [lerp(-.9, .9, u), 0, 0]), look: add(L, [lerp(-.6, .6, u), 0, 0])};
+		case 'crane_up': return {...base, pos: add(P, [0, lerp(-.7, .9, u), 0])};
+		case 'crane_down': return {...base, pos: add(P, [0, lerp(.9, -.5, u), 0])};
+		case 'orbit': {
+			const a = lerp(-.3, .3, u), dx = P[0] - L[0], dz = P[2] - L[2];
+			return {...base, pos: [L[0] + dx * Math.cos(a) - dz * Math.sin(a), P[1], L[2] + dx * Math.sin(a) + dz * Math.cos(a)]};
+		}
+		default: return {...base, pos: lerp3(P, L, .22 * u)};  // a steady push in
+	}
+};
+
+const PLACES: Record<string, React.CSSProperties> = {
+	top: {left: 0, right: 0, top: 60, display: 'flex', justifyContent: 'center'},
+	top_left: {left: 80, top: 60}, top_right: {right: 80, top: 60},
+	bottom: {left: 0, right: 0, bottom: 70, display: 'flex', justifyContent: 'center'},
+	bottom_left: {left: 80, bottom: 70}, bottom_right: {right: 80, bottom: 70},
+	left: {left: 80, top: 360}, right: {right: 80, top: 320}, center: {left: 0, right: 0, top: 380, display: 'flex', justifyContent: 'center'},
+};
+const fmt = (v: number, d = 0) => v.toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+// While a big number counts up, show it in round steps ($740,000,000, not $739,999,719).
+const roundTo = (v: number, target: number) => { const step = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.abs(target) || 1)) - 2)); return v === target ? v : Math.round(v / step) * step; };
+
+const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> = ({p, t, i, closeShot}) => {
+	const u = t - p.at;
+	if (u < 0 || (p.until !== undefined && t > p.until + .3)) return null;
+	const out = p.until !== undefined ? clamp(1 - (t - p.until) / .3) : 1;
+	const rot = p.rot ?? [-2, 2, -1, 3, -3][i % 5];
+	// In close and medium shots the top centre is someone's head: move top-centre paper to the corner.
+	const where = (p.place ?? 'top') === 'top' && closeShot ? 'top_right' : (p.place ?? 'top');
+	const box: React.CSSProperties = {position: 'absolute', opacity: out, ...(PLACES[where] ?? PLACES.top)};
+	let inner: React.ReactNode = null;
+	if (p.type === 'label') inner = (
+		<PaperCard u={u} rot={rot} seed={i + 3}><Hand u={u - .25} size={64}>{p.text}</Hand>{p.sub ? <Hand u={u - .7} size={40} color="#5a4a2a">{p.sub}</Hand> : null}</PaperCard>);
+	else if (p.type === 'tag' || p.type === 'counter') {
+		const from = p.from ?? 0, to = p.value ?? 0;
+		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - p.at - .3) : 1.8));
+		inner = (
+			<PaperCard u={u} rot={rot} seed={i + 5}>
+				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{(p.prefix ?? '') + fmt(p.decimals ? v : roundTo(v, to), p.decimals ?? 0) + (p.suffix ?? '')}</div>
+				{p.text ? <Hand u={u - .4} size={46} style={{textAlign: 'center'}}>{p.text}</Hand> : null}
+			</PaperCard>);
+	} else if (p.type === 'stamp') inner = <Stamp u={u} size={96} rot={p.rot ?? -12} text={p.text ?? 'NO'} />;
+	else if (p.type === 'sticky') inner = (
+		<Sticky u={u} w={560} rot={rot}><Hand u={u - .2} size={54} dur={1} style={{whiteSpace: 'normal'}}>{p.text}</Hand>
+			{p.by ? <div style={{fontFamily: 'Caveat', fontSize: 32, color: '#5a4a2a', marginTop: 10, opacity: clamp((u - 1) / .4)}}>&mdash; {p.by}</div> : null}</Sticky>);
+	else if (p.type === 'checklist') inner = <Checklist u={u} t={t} items={p.items ?? []} rot={rot} title={p.text} />;
+	else if (p.type === 'title') inner = (
+		<PaperCard u={u} w={1320} rot={p.rot ?? -1} seed={21}>
+			<div style={{fontFamily: 'Inter', fontWeight: 700, letterSpacing: '.4em', fontSize: 22, color: '#c1272d', textTransform: 'uppercase', textAlign: 'center'}}>{p.kicker ?? ''}</div>
+			<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textTransform: 'uppercase', textAlign: 'center', lineHeight: 1.05}}>{p.text}</div>
+		</PaperCard>);
+	return <div style={box}>{inner}</div>;
+};
+
+export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter = false, exit = false, look = {}, shadows = true}) => {
+	const frame = useCurrentFrame();
+	const {fps} = useVideoConfig();
+	useFont('Anton', 'fonts/Anton-Regular.ttf');
+	useFont('Inter', 'fonts/Inter-Variable.ttf');
+	useFont('Caveat', 'fonts/Caveat-Bold.woff2');
+	const t = frame / fps;
+	const shot = shots.find((s) => t >= s.start && t < s.end) ?? shots[shots.length - 1];
+	if (!shot) return null;
+	const set = SETS[shot.set] ?? SETS.office;
+	const Scene = set.C;
+	const actors = shot.actors ?? [];
+	// positions without facing first (facing depends on others and on the camera)
+	const spots: Record<string, [number, number]> = {};
+	for (const a of actors) { const p = place(shot, a, t, null, {}); spots[a.id] = [p.x, p.z]; }
+	const rots: Record<string, number> = {};
+	for (const a of actors) rots[a.id] = place(shot, a.face === 'camera' ? {...a, face: undefined} : a, t, null, spots).rot;
+	const cam = cameraFor(shot, t, spots, rots);
+	// Whip pans where the place changes (between shots in different sets, and into or out of
+	// the segment): the picture streaks sideways and blurs for ~0.2 s either side of the cut.
+	const W = .22, idx = shots.indexOf(shot);
+	const prevSet = idx > 0 ? shots[idx - 1].set : null, nextSet = idx + 1 < shots.length ? shots[idx + 1].set : null;
+	const into = (idx === 0 ? enter : prevSet !== shot.set || shot.whip_in) ? clamp(1 - (t - shot.start) / W) : 0;
+	const outof = (idx === shots.length - 1 ? exit : nextSet !== shot.set || shots[idx + 1]?.whip_in) ? clamp(1 - (shot.end - t) / W) : 0;
+	const whip = Math.pow(into, 2) * -1 + Math.pow(outof, 2);
+	return (
+		<AbsoluteFill style={{background: '#101420', transform: `translateX(${whip * -260}px) scale(${1 + Math.abs(whip) * .06})`, filter: [look.grade, whip ? `blur(${Math.abs(whip) * 22}px)` : ''].filter(Boolean).join(' ') || undefined}}>
+			<ThreeCanvas width={1920} height={1080} dpr={0.75} shadows={shadows} gl={{antialias: true, toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace}}>
+				<Rig cam={cam} />
+				<Scene o={shot.opts ?? {}} t={t - shot.start} />
+				{look.tint ? <hemisphereLight args={[look.tint, look.tint, look.tintK ?? .25]} /> : null}
+				{(shot.props ?? []).map((p, i) => {
+					const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
+					const pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
+					return <Prop key={`p${i}`} p={{...p, pos}} t={t} />;
+				})}
+				{actors.filter((a) => cast[a.id]).map((a, i) => {
+					const p = place(shot, a, t, cam.pos, spots);
+					const poses = a.poses?.length ? a.poses : [[shot.start, 'stand']] as [number, Pose][];
+					let k = 0; while (k + 1 < poses.length && t >= poses[k + 1][0]) k++;
+					const pose: Pose = p.walking ? 'walk' : poses[k][1];
+					const from: Pose = k ? poses[k - 1][1] : pose;
+					const laughing = !!a.laugh && t >= a.laugh[0] && t < a.laugh[1];
+					const subject = shot.camera?.subject === a.id || actors.length === 1;
+					return <LowPerson key={a.id} look={cast[a.id]} pose={pose} from={from} blend={ease((t - poses[k][0]) / .45)}
+						t={t + i * 1.3} pos={[p.x, 0, p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} />;
+				})}
+				<Extras set={shot.set} t={t} cast={Object.values(spots)} />
+			</ThreeCanvas>
+			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />
+			{[...paper, ...(shot.paper ?? [])].map((p, i) => <Paper key={i} p={p} t={t} i={i} closeShot={['close', 'medium', 'low'].includes(shot.camera?.preset ?? '')} />)}
+		</AbsoluteFill>
+	);
+};

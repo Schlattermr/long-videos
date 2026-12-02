@@ -1,0 +1,76 @@
+"""An episode is a folder: episodes/<slug>/. Every stage writes its result there, so a run that
+fails can be started again and picks up at the first stage that hasn't finished.
+
+  topic.json      what the episode is about and why it should work
+  research.json   the sourced fact sheet
+  script.json     chapters -> beats (narration + the visual for each), titles, thumbnail
+  audio/          narration per beat, and timing.json
+  media/          downloaded photos and their credits
+  clips/          one MP4 per beat
+  final/          episode.mp4, thumbnail.png, description.txt, captions.srt, meta.json
+"""
+import json
+import re
+from pathlib import Path
+
+from .config import EPISODES
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "episode"
+
+
+class Episode:
+    def __init__(self, slug: str):
+        self.slug = slug
+        self.dir = EPISODES / slug
+        self.dir.mkdir(parents=True, exist_ok=True)
+
+    def path(self, *parts) -> Path:
+        p = self.dir.joinpath(*parts)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def has(self, name: str) -> bool:
+        return (self.dir / name).exists()
+
+    def load(self, name: str):
+        return json.loads((self.dir / name).read_text())
+
+    def save(self, name: str, data) -> Path:
+        p = self.path(name)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+        tmp.replace(p)
+        return p
+
+    def beats(self):
+        """[(chapter_index, beat_index, beat)] in order, from script.json. Every beat carries a
+        stable "id" (given here the first time), so inserting or removing a beat later doesn't
+        shift the others' voice, photo or clip."""
+        script = self.load("script.json")
+        if ensure_ids(script):
+            self.save("script.json", script)
+        return [(ci, bi, b) for ci, ch in enumerate(script["chapters"]) for bi, b in enumerate(ch["beats"])]
+
+
+def ensure_ids(script: dict) -> bool:
+    taken = {b["id"] for ch in script["chapters"] for b in ch["beats"] if b.get("id")}
+    changed = False
+    for ci, ch in enumerate(script["chapters"]):
+        for bi, b in enumerate(ch["beats"]):
+            if not b.get("id"):
+                bid, n = f"c{ci:02d}b{bi:03d}", 0
+                while bid in taken:
+                    n += 1
+                    bid = f"c{ci:02d}b{bi:03d}x{n}"
+                b["id"] = bid
+                taken.add(bid)
+                changed = True
+    return changed
+
+
+def beat_id(ci: int, bi: int, beat: dict | None = None) -> str:
+    if beat and beat.get("id"):
+        return beat["id"]
+    return f"c{ci:02d}b{bi:03d}"

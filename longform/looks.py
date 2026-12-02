@@ -1,0 +1,61 @@
+"""Each episode gets its own look, so episodes don't all feel the same with only the story
+changed: a colour grade and light tint over the 3D, a wall and floor palette the sets draw
+from, and a board surface. Sets are also dressed differently per episode (a variant seed per
+set: which plants, pictures, shelves and lamps, and where).
+
+The script may name a look ("look": "noir"); otherwise one is picked per episode, never the
+same as the previous episode's.
+"""
+import hashlib
+import json
+
+from .config import STATE
+
+LOOKS = {
+    "midnight":    {"grade": "saturate(1.05) contrast(1.05)", "tint": "#3a4a8a", "tintK": .2, "vignette": "rgba(5,10,30,.5)",
+                    "walls": ["#3a4466", "#4a5070", "#2e3a55", "#56506e"], "floors": ["#22283a", "#2b2f3d"], "board": "slate"},
+    "sunset":      {"grade": "sepia(.15) saturate(1.15)", "tint": "#ff9a5a", "tintK": .22, "vignette": "rgba(40,15,0,.45)",
+                    "walls": ["#c9875a", "#d9a06b", "#b86b4a", "#e0b48a"], "floors": ["#6b4a33", "#7a5c44"], "board": "desk"},
+    "noir":        {"grade": "grayscale(.5) contrast(1.06) brightness(1.12)", "tint": "#c0c6d4", "tintK": .25, "vignette": "rgba(0,0,0,.5)",
+                    "walls": ["#7a7a82", "#8a8a90", "#6a6a72"], "floors": ["#3a3a40", "#46464c"], "board": "cork"},
+    "teal_orange": {"grade": "saturate(1.2) hue-rotate(-6deg)", "tint": "#2a9d8f", "tintK": .18, "vignette": "rgba(0,25,30,.45)",
+                    "walls": ["#2f6f73", "#e09a5a", "#3a7f7a", "#d98a4a"], "floors": ["#3a3530", "#2a3a3a"], "board": "blueprint"},
+    "retro":       {"grade": "sepia(.3) saturate(1.1) contrast(.95)", "tint": "#e9c46a", "tintK": .2, "vignette": "rgba(40,25,5,.45)",
+                    "walls": ["#c9a24a", "#8a5a3a", "#6b8a5a", "#c96a4a"], "floors": ["#5a4030", "#6b5040"], "board": "cork"},
+    "clean":       {"grade": "", "tint": "", "tintK": 0, "vignette": "rgba(0,0,0,.35)",
+                    "walls": ["#e9e4da", "#d9dee6", "#e6e0d0", "#cfd8dc"], "floors": ["#9aa7b3", "#b8b0a0"], "board": "desk"},
+    "neon":        {"grade": "saturate(1.35) contrast(1.08)", "tint": "#b04aff", "tintK": .22, "vignette": "rgba(20,0,35,.55)",
+                    "walls": ["#2a1f44", "#1f2a44", "#3a1f3a"], "floors": ["#15121f", "#1a1a2a"], "board": "slate"},
+    "newsroom":    {"grade": "contrast(1.05) saturate(.9)", "tint": "#cfe0ff", "tintK": .15, "vignette": "rgba(0,10,25,.45)",
+                    "walls": ["#8a96a8", "#a8b0bc", "#6a7688"], "floors": ["#4a5260", "#3a4250"], "board": "cork"},
+}
+# what's written straight onto each board surface (paper items stay dark ink)
+SURFACE_INK = {"cork": "#1d1b19", "desk": "#f4efe6", "slate": "#f0ece0", "blueprint": "#e6f0ff"}
+
+
+def _h(*parts) -> int:
+    return int(hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:8], 16)
+
+
+def look_for(slug: str, script: dict) -> dict:
+    name = script.get("look")
+    if name not in LOOKS:
+        last = None
+        p = STATE / "episodes.json"
+        if p.exists():
+            done = [e for e in json.loads(p.read_text()) if e.get("slug") != slug]
+            last = done[-1].get("look") if done else None
+        names = [n for n in sorted(LOOKS) if n != last]
+        name = names[_h(slug) % len(names)]
+    return {"name": name, **LOOKS[name]}
+
+
+def dress(opts: dict, set_name: str, slug: str, look: dict) -> dict:
+    """A set's options for this episode: the look's wall and floor colours (unless the script
+    chose them) and a dressing seed, the same for every shot of that set in the episode."""
+    v = _h(slug, set_name)
+    out = dict(opts or {})
+    out.setdefault("wall", look["walls"][v % len(look["walls"])])
+    out.setdefault("floor", look["floors"][(v // 7) % len(look["floors"])])
+    out.setdefault("variant", v % 997)
+    return out

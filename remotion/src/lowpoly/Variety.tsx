@@ -1,0 +1,97 @@
+import React, {useMemo} from 'react';
+import * as THREE from 'three';
+import {Box, textTex, V3} from './Sets';
+
+// Variety: props Claude can place in a scene, things people hold, and set dressing that
+// changes from episode to episode (seeded by the episode), so the same set never looks the
+// same twice.
+
+const mat = (c: string, e = '#000000') => new THREE.MeshLambertMaterial({color: c, flatShading: true, emissive: e});
+const M: Record<string, THREE.Material> = {};
+const m = (c: string, e = '#000000') => (M[c + e] ??= mat(c, e));
+const rng = (seed: number) => { let s = (seed * 9301 + 49297) % 233280 || 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); };
+
+export type PropSpec = {type: string; pos: [number, number]; y?: number; rot?: number; scale?: number; color?: string; label?: string};
+export const PROP_TYPES = ['laptop', 'phone', 'briefcase', 'cash', 'money_bag', 'cart', 'boxes', 'newspaper', 'car', 'plane',
+	'coffee', 'burger', 'dvd_stack', 'tv', 'trophy', 'easel', 'servers', 'crate', 'sign', 'piggy_bank', 'gold_bars', 'phone_old'];
+
+// A prop on its own, standing on the floor (or at height y: a desk is about 0.8).
+export const Prop: React.FC<{p: PropSpec; t: number}> = ({p, t}) => {
+	const c = p.color ?? '#c1272d';
+	let body: React.ReactNode = null;
+	switch (p.type) {
+		case 'laptop': body = (<group><Box s={[.42, .025, .3]} p={[0, .012, 0]} c="#2a2d36" /><group position={[0, .02, -.14]} rotation={[-.35, 0, 0]}><Box s={[.42, .28, .02]} p={[0, .14, 0]} c="#2a2d36" /><mesh position={[0, .14, .012]} material={m('#000', '#7fc8f8')}><planeGeometry args={[.38, .24]} /></mesh></group></group>); break;
+		case 'phone': body = (<group rotation={[-Math.PI / 2, 0, 0]}><Box s={[.08, .16, .01]} p={[0, 0, .005]} c="#15161c" /><mesh position={[0, 0, .011]} material={m('#000', '#9fe3c0')}><planeGeometry args={[.07, .14]} /></mesh></group>); break;
+		case 'phone_old': body = (<group><Box s={[.22, .08, .16]} p={[0, .04, 0]} c="#2a2a2a" /><Box s={[.2, .04, .05]} p={[0, .1, -.04]} c="#2a2a2a" /></group>); break;
+		case 'briefcase': body = (<group><Box s={[.46, .34, .12]} p={[0, .17, 0]} c={p.color ?? '#5a3a22'} /><Box s={[.14, .04, .03]} p={[0, .36, 0]} c="#2a1a10" /></group>); break;
+		case 'cash': body = (<group>{Array.from({length: 9}, (_, i) => <Box key={i} s={[.17, .045, .08]} p={[(i % 3 - 1) * .18, .025 + Math.floor(i / 3) * .05, 0]} c={i % 2 ? '#7fae6b' : '#8fbf78'} />)}</group>); break;
+		case 'money_bag': body = (<group><mesh position={[0, .2, 0]} material={m('#b08a5a')} castShadow><icosahedronGeometry args={[.22, 1]} /></mesh><Box s={[.12, .1, .12]} p={[0, .42, 0]} c="#8a6a42" /><mesh position={[0, .2, .21]} material={m('#2b8a3e')}><planeGeometry args={[.12, .12]} /></mesh></group>); break;
+		case 'gold_bars': body = (<group>{[[-.13, 0], [.13, 0], [0, 1]].map(([x, l], i) => <Box key={i} s={[.24, .08, .11]} p={[x, .04 + l * .08, 0]} c="#e0b23a" />)}</group>); break;
+		case 'piggy_bank': body = (<group><mesh position={[0, .16, 0]} scale={[1.3, 1, 1]} material={m('#f4a3b5')}><icosahedronGeometry args={[.16, 1]} /></mesh>{[[-.1, -.07], [.1, -.07], [-.1, .07], [.1, .07]].map(([x, z], i) => <Box key={i} s={[.05, .08, .05]} p={[x, .03, z]} c="#e88fa3" />)}</group>); break;
+		case 'cart': body = (<group><Box s={[.6, .35, .4]} p={[0, .55, 0]} c="#b9c0c9" /><Box s={[.04, .5, .04]} p={[-.32, .75, 0]} c="#8a9099" />{[[-.25, -.17], [.25, -.17], [-.25, .17], [.25, .17]].map(([x, z], i) => <mesh key={i} position={[x, .06, z]} material={m('#222')}><cylinderGeometry args={[.06, .06, .04, 8]} /></mesh>)}</group>); break;
+		case 'boxes': body = (<group>{[[0, 0, 0], [.42, 0, .05], [.2, .4, 0]].map(([x, y, z], i) => <Box key={i} s={[.4, .4, .4]} p={[x, y + .2, z]} c={i % 2 ? '#b08a5a' : '#c49a64'} />)}</group>); break;
+		case 'crate': body = <Box s={[.7, .6, .7]} p={[0, .3, 0]} c="#9a7a4a" />; break;
+		case 'newspaper': body = (<group rotation={[-Math.PI / 2, 0, .3]}><mesh position={[0, 0, .003]}><planeGeometry args={[.34, .44]} /><meshBasicMaterial map={textTex(p.label ?? 'NEWS', '#f2efe6', '#1d1b19', 512, 660)} /></mesh></group>); break;
+		case 'coffee': body = (<group><mesh position={[0, .06, 0]} material={m('#f4f4f4')}><cylinderGeometry args={[.045, .04, .12, 8]} /></mesh><mesh position={[0, .08, 0]} material={m(c)}><cylinderGeometry args={[.047, .047, .04, 8]} /></mesh></group>); break;
+		case 'burger': body = (<group>{[['#d9a35a', .02], ['#5a3322', .05], ['#e8c547', .065], ['#d9a35a', .09]].map(([col, y], i) => <mesh key={i} position={[0, y as number, 0]} material={m(col as string)}><cylinderGeometry args={[.1, .1, i === 3 ? .05 : .025, 8]} /></mesh>)}</group>); break;
+		case 'dvd_stack': body = (<group>{Array.from({length: 6}, (_, i) => <Box key={i} s={[.14, .02, .19]} p={[0, .01 + i * .021, 0]} c={['#1b3f99', '#c1272d', '#2a9d8f', '#e9c46a', '#6a4c93', '#264653'][i]} />)}</group>); break;
+		case 'tv': body = (<group><Box s={[1.1, .65, .06]} p={[0, .55, 0]} c="#111" /><mesh position={[0, .55, .035]} material={m('#000', c)}><planeGeometry args={[1.0, .56]} /></mesh><Box s={[.3, .2, .2]} p={[0, .1, 0]} c="#222" /></group>); break;
+		case 'trophy': body = (<group><Box s={[.2, .08, .2]} p={[0, .04, 0]} c="#3a2a1a" /><mesh position={[0, .25, 0]} material={m('#e0b23a')}><coneGeometry args={[.12, .3, 8]} /></mesh></group>); break;
+		case 'easel': {
+			const up = (p.label ?? 'up') !== 'down';
+			body = (<group><Box s={[.04, 1.6, .04]} p={[-.3, .8, 0]} c="#5a3a22" /><Box s={[.04, 1.6, .04]} p={[.3, .8, 0]} c="#5a3a22" />
+				<Box s={[.9, .7, .03]} p={[0, 1.25, .03]} c="#f4f1ea" />
+				<mesh position={[0, 1.25, .05]} rotation={[0, 0, up ? .5 : -.5]} material={m(up ? '#2b8a3e' : '#c1272d')}><boxGeometry args={[.7, .05, .01]} /></mesh></group>);
+			break;
+		}
+		case 'servers': body = (<group><Box s={[.6, 2, .8]} p={[0, 1, 0]} c="#1d2230" />{Array.from({length: 8}, (_, i) => (
+			<mesh key={i} position={[-.2 + (i % 2) * .1, .4 + i * .2, .41]} material={m('#000', Math.sin(t * 7 + i * 1.7) > 0 ? '#3ddc84' : '#0b3d22')}><planeGeometry args={[.05, .05]} /></mesh>))}</group>); break;
+		case 'car': body = (<group><Box s={[1.9, .45, .9]} p={[0, .38, 0]} c={c} /><Box s={[1.0, .35, .8]} p={[-.1, .78, 0]} c={c} />{[-.6, .6].map((x) => [-.42, .42].map((z) => <Box key={`${x}${z}`} s={[.36, .36, .14]} p={[x, .18, z]} c="#15161c" />))}</group>); break;
+		case 'plane': body = (<group rotation={[0, 0, 0]}><mesh rotation={[0, 0, Math.PI / 2]} material={m('#e9edf5')}><cylinderGeometry args={[.35, .3, 4, 8]} /></mesh><Box s={[.8, .06, 4.2]} p={[.2, 0, 0]} c="#d0d6e0" /><Box s={[.5, .9, .06]} p={[-1.8, .5, 0]} c={c} /></group>); break;
+		case 'sign': body = (<group><Box s={[.06, 1.6, .06]} p={[0, .8, 0]} c="#555" /><mesh position={[0, 1.7, 0]}><planeGeometry args={[1.4, .5]} /><meshBasicMaterial map={textTex(p.label ?? 'SALE', c, '#ffffff', 700, 250)} /></mesh></group>); break;
+		default: body = <Box s={[.3, .3, .3]} p={[0, .15, 0]} c={c} />;
+	}
+	return <group position={[p.pos[0], p.y ?? 0, p.pos[1]]} rotation={[0, p.rot ?? 0, 0]} scale={p.scale ?? 1}>{body}</group>;
+};
+
+// Something held in the right hand (drawn inside the forearm, at the hand).
+export const HELD = ['phone', 'briefcase', 'newspaper', 'coffee', 'cash', 'folder'];
+export const Held: React.FC<{type: string}> = ({type}) => {
+	switch (type) {
+		case 'phone': return <Box s={[.07, .14, .015]} p={[0, -.33, .04]} c="#15161c" />;
+		case 'briefcase': return <group position={[0, -.5, 0]}><Box s={[.42, .3, .1]} p={[0, -.1, 0]} c="#5a3a22" /><Box s={[.12, .04, .03]} p={[0, .06, 0]} c="#2a1a10" /></group>;
+		case 'newspaper': return <Box s={[.02, .32, .24]} p={[0, -.38, .06]} c="#ece8dc" />;
+		case 'coffee': return <mesh position={[0, -.34, .05]} material={m('#f4f4f4')}><cylinderGeometry args={[.04, .035, .11, 8]} /></mesh>;
+		case 'cash': return <Box s={[.08, .04, .16]} p={[0, -.34, .05]} c="#8fbf78" />;
+		case 'folder': return <Box s={[.03, .3, .24]} p={[0, -.4, .05]} c="#e9c46a" />;
+		default: return null;
+	}
+};
+
+// Set dressing along the back wall: plants, framed art, a lamp, shelves, a clock, chosen and
+// coloured from the episode's variant so the same room is furnished differently each time.
+const ART = ['#c1272d', '#1d4e89', '#e9c46a', '#2a9d8f', '#6a4c93', '#f4a261', '#264653'];
+export const Decor: React.FC<{variant: number; back: number; width: number; avoid?: number[]}> = ({variant, back, width, avoid = []}) => {
+	const items = useMemo(() => {
+		const r = rng(variant * 31 + 5);
+		const out: {kind: string; x: number; c: string; s: number}[] = [];
+		const n = 3 + Math.floor(r() * 3);
+		for (let i = 0; i < n; i++) {
+			const x = -width / 2 + .8 + r() * (width - 1.6);
+			if (avoid.some((a) => Math.abs(a - x) < 1.1) || out.some((o) => Math.abs(o.x - x) < 1)) continue;
+			out.push({kind: ['plant', 'art', 'art', 'lamp', 'shelf', 'clock'][Math.floor(r() * 6)], x, c: ART[Math.floor(r() * ART.length)], s: .8 + r() * .5});
+		}
+		return out;
+	}, [variant, back, width, avoid.join(',')]);
+	return (<group>{items.map((it, i) => {
+		const z = back + .2;
+		switch (it.kind) {
+			case 'plant': return <group key={i} position={[it.x, 0, z + .2]} scale={it.s}><Box s={[.3, .35, .3]} p={[0, .18, 0]} c="#7a4a2a" /><mesh position={[0, .7, 0]} material={m('#3f7d58')}><icosahedronGeometry args={[.38, 0]} /></mesh></group>;
+			case 'art': return <group key={i} position={[it.x, 2.0, z]}><Box s={[.9 * it.s, .65 * it.s, .04]} p={[0, 0, 0]} c="#2a2420" /><mesh position={[0, 0, .025]} material={m(it.c)}><planeGeometry args={[.8 * it.s, .55 * it.s]} /></mesh></group>;
+			case 'lamp': return <group key={i} position={[it.x, 0, z + .3]}><Box s={[.04, 1.5, .04]} p={[0, .75, 0]} c="#333" /><mesh position={[0, 1.6, 0]} material={m('#000', '#ffd9a0')}><coneGeometry args={[.25, .3, 6]} /></mesh></group>;
+			case 'shelf': return <group key={i} position={[it.x, 0, z + .15]}><Box s={[1.1, 1.8, .3]} p={[0, .9, 0]} c="#5a4030" />{[.5, 1.0, 1.5].map((y) => Array.from({length: 4}, (_, k) => <Box key={`${y}${k}`} s={[.09, .3, .22]} p={[-.38 + k * .22, y, .02]} c={ART[(k + Math.round(y * 2)) % ART.length]} />))}</group>;
+			case 'clock': return <group key={i} position={[it.x, 2.6, z]}><mesh rotation={[Math.PI / 2, 0, 0]} material={m('#f4f4f4')}><cylinderGeometry args={[.22, .22, .04, 12]} /></mesh><Box s={[.02, .14, .01]} p={[0, .05, .03]} c="#111" /></group>;
+			default: return null;
+		}
+	})}</group>);
+};

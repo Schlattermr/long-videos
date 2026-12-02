@@ -1,0 +1,7 @@
+__pycache__/
+node_modules/
+episodes/
+*.pyc
+.env
+remotion/node_modules/
+private/

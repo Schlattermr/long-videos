@@ -1,0 +1,394 @@
+"""Segments: runs of consecutive beats rendered together.
+
+A beat's "shot" is either a low-poly scene ("kind": "scene", rendered by Remotion from
+remotion/src/Segment.tsx) or a moment on the investigation board ("kind": "board", rendered
+by HyperFrames from scenes/board.html). Consecutive beats of the same kind are one segment,
+so the camera keeps moving across cuts within it. When a board segment follows a scene
+segment, it opens on the scene's last frame taped to the board as a print.
+
+Times: "on": "word" puts a pose change, overlay or board item on the moment the narrator says
+that word (timing.json keeps each beat's word times); "at": 0..1 is a fraction of the beat.
+Each segment is cached under a signature of everything that goes into it.
+"""
+import copy
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from . import looks
+from .config import FPS, ROOT, SCENES
+from .episode import Episode, beat_id
+from .scenes import headless_shell
+
+REMOTION = ROOT / "remotion"
+ENC = ["-c:v", "libx264", "-preset", os.getenv("X264_PRESET", "veryfast"), "-crf", os.getenv("CRF", "20"),
+       "-pix_fmt", "yuv420p", "-r", str(FPS), "-video_track_timescale", "15360", "-an"]
+REMOTION_CONCURRENCY = os.getenv("REMOTION_CONCURRENCY", "2")
+
+
+def _norm(w: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(w).lower())
+
+
+def _sig(*parts) -> str:
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:14]
+
+
+def _file_hash(p: Path) -> str:
+    return hashlib.sha1(p.read_bytes()).hexdigest()[:10]
+
+
+class Clock:
+    """Turns "on"/"at" into seconds from the start of a segment."""
+
+    def __init__(self, beat_start: float, beat_len: float, words: list, seg_start: float):
+        self.s, self.n, self.words, self.seg = beat_start, beat_len, words or [], seg_start
+
+    def word(self, w: str):
+        target = [_norm(x) for x in str(w).split() if _norm(x)]
+        if not target:
+            return None
+        spoken = [_norm(x) for x, _ in self.words]
+        for i in range(len(spoken)):
+            if spoken[i:i + len(target)] == target or (len(target) == 1 and spoken[i].startswith(target[0])):
+                return self.s + self.words[i][1] - self.seg
+        return None
+
+    def at(self, spec: dict, i: int = 0, n: int = 1) -> float:
+        if spec.get("on") is not None:
+            t = self.word(spec["on"])
+            if t is not None:
+                return round(t, 3)
+        if spec.get("at") is not None:
+            return round(self.s - self.seg + float(spec["at"]) * self.n, 3)
+        # spread over the first two thirds of the beat
+        return round(self.s - self.seg + min(self.n * .66, .15 + i * self.n * .6 / max(n, 1)), 3)
+
+    @property
+    def start(self):
+        return round(self.s - self.seg, 3)
+
+    @property
+    def end(self):
+        return round(self.s + self.n - self.seg, 3)
+
+
+def plan_segments(ep: Episode) -> list:
+    """[{kind, beats: [(bid, beat, timeline entry)], start, end}] in order."""
+    tl = {t["id"]: t for t in ep.load("timeline.json")}
+    segs = []
+    for ci, bi, beat in ep.beats():
+        bid = beat_id(ci, bi, beat)
+        kind = (beat.get("shot") or {}).get("kind", "board")
+        if not segs or segs[-1]["kind"] != kind:
+            segs.append({"kind": kind, "beats": []})
+        segs[-1]["beats"].append((bid, beat, tl[bid]))
+    for i, s in enumerate(segs):
+        s["after_board"] = i > 0 and segs[i - 1]["kind"] == "board"
+        s["before_scene"] = i + 1 < len(segs) and segs[i + 1]["kind"] == "scene"
+        s["start"] = s["beats"][0][2]["start"]
+        s["end"] = round(s["beats"][-1][2]["start"] + s["beats"][-1][2]["seconds"], 3)
+        s["frames"] = sum(b[2]["frames"] for b in s["beats"])
+    return segs
+
+
+# ---------------------------------------------------------------- scene segments (Remotion)
+
+def scene_props(ep: Episode, seg: dict) -> dict:
+    script, timing = ep.load("script.json"), ep.load("audio/timing.json")
+    cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items()}
+    look = looks.look_for(ep.slug, script)
+    shots, paper = [], []
+    beats = seg["beats"]
+    for k, (bid, beat, t) in enumerate(beats):
+        sh = copy.deepcopy(beat.get("shot") or {})   # never change the script itself
+        clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
+        actors = []
+        for a in sh.get("cast", []):
+            poses = [[clk.start, a.get("pose", "stand")]]
+            holds = a.get("holds")
+            for j, ch in enumerate(a.get("then", [])):
+                poses.append([clk.at(ch, j + 1, len(a.get("then", [])) + 1), ch.get("pose", "stand")])
+            spec = {"id": a["id"], "mark": a.get("mark", "center"), "poses": sorted(poses)}
+            if a.get("face") is not None:
+                spec["face"] = a["face"]
+            if a.get("walk"):
+                w0 = clk.at(a["walk"]) if (a["walk"].get("on") or a["walk"].get("at") is not None) else clk.start
+                spec["walk"] = {"to": a["walk"].get("to", "center"), "start": w0, "end": min(clk.end, w0 + a["walk"].get("seconds", 2.2))}
+            if holds:
+                spec["holds"] = holds
+            if a.get("laugh"):
+                spec["laugh"] = [clk.at(a["laugh"]) if isinstance(a["laugh"], dict) else clk.start, clk.end]
+            actors.append(spec)
+        shot = {"start": clk.start, "end": clk.end, "set": sh.get("set", "office"),
+                "opts": looks.dress(sh.get("opts", {}), sh.get("set", "office"), ep.slug, look),
+                "camera": sh.get("camera", {}), "actors": actors, "props": sh.get("props", []),
+                "whip_in": (beat.get("edit") or {}).get("transition") == "whip" and k > 0}
+        # A long beat cuts to a second angle near its middle (on a word), so nothing sits still.
+        second = None
+        cam = shot["camera"] or {}
+        subject = cam.get("subject") or (actors[0]["id"] if actors else None)
+        if (t["seconds"] > 6.5 and actors and not sh.get("continue") and not sh.get("one_angle")
+                and shot["set"] not in ("city", "map_room")):
+            words = timing.get(bid, {}).get("words") or []
+            mid = t["seconds"] / 2
+            cut = min((w[1] for w in words if 2.5 < w[1] < t["seconds"] - 2.5), key=lambda w: abs(w - mid), default=None)
+            if cut:
+                alt = {"wide": "medium", "medium": "close", "close": "medium", "two_shot": "over_shoulder",
+                       "over_shoulder": "two_shot", "low": "medium", "high": "wide"}.get(cam.get("preset", "wide"), "medium")
+                other = cam.get("other") or next((x["id"] for x in actors if x["id"] != subject), None)
+                if alt in ("two_shot", "over_shoulder") and not other:
+                    alt = "medium"
+                ncam = {"preset": alt, "subject": subject, "move": "orbit" if cam.get("move") in (None, "push") else "push"}
+                if other:
+                    ncam["other"] = other
+                second = {**shot, "start": round(clk.start + cut - .05, 3), "camera": ncam, "whip_in": False}
+                shot["end"] = second["start"]
+        # one continuous shot across beats: "continue": true extends the previous shot
+        if sh.get("continue") and shots and shots[-1]["set"] == shot["set"]:
+            shots[-1]["end"] = shot["end"]
+            for a in actors:
+                prev = next((x for x in shots[-1]["actors"] if x["id"] == a["id"]), None)
+                if prev:
+                    prev["poses"] = sorted(prev["poses"] + [p for p in a["poses"] if p[0] > clk.start or a["poses"].index(p)])
+                    for key in ("walk", "laugh", "face"):
+                        if key in a:
+                            prev[key] = a[key]
+                else:
+                    shots[-1]["actors"].append(a)
+        else:
+            shots.append(shot)
+        if second:
+            shots.append(second)
+        for j, p in enumerate(sh.get("paper", [])):
+            q = {key: v for key, v in p.items() if key not in ("on", "at", "until")}
+            q["at"] = clk.at(p, j, len(sh.get("paper", [])))
+            until = p.get("until", "beat")
+            if until == "segment":
+                q["until"] = round(seg["end"] - seg["start"], 3)
+            elif isinstance(until, int) or (isinstance(until, str) and until.isdigit()):
+                last = beats[min(len(beats) - 1, k + int(until))][2]
+                q["until"] = round(last["start"] + last["seconds"] - seg["start"] - .1, 3)
+            elif until == "next":
+                last = beats[min(len(beats) - 1, k + 1)][2]
+                q["until"] = round(last["start"] + last["seconds"] - seg["start"] - .1, 3)
+            else:
+                q["until"] = round(clk.end - .1, 3)
+            for it in q.get("items", []) or []:
+                it["at"] = clk.at(it) if (it.get("on") or it.get("at") is not None) else q["at"] + .4 + q["items"].index(it) * .9
+                it.pop("on", None)
+            paper.append(q)
+    return {"cast": cast, "shots": shots, "paper": paper, "duration": round(seg["frames"] / FPS, 4),
+            "enter": bool(seg.get("after_board")), "exit": False,
+            "look": {k: look[k] for k in ("grade", "tint", "tintK", "vignette") if look.get(k)},
+            "shadows": os.getenv("SHADOWS", "1") != "0"}   # SHADOWS=0: ~15% faster 3D, flatter look
+
+
+_bundle = None
+
+
+def remotion_bundle(build: Path) -> Path:
+    """Bundle the Remotion project once per run (rendering from a bundle skips re-bundling)."""
+    global _bundle
+    if _bundle and _bundle.exists():
+        return _bundle
+    out = build / "remotion-bundle"
+    if not (REMOTION / "node_modules").exists():
+        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=REMOTION, check=True)
+    subprocess.run(["npx", "remotion", "bundle", "src/index.ts", "--out-dir", str(out), "--log=error"], cwd=REMOTION, check=True)
+    _bundle = out
+    return out
+
+
+def render_scene(ep: Episode, seg: dict, out: Path) -> Path:
+    props = scene_props(ep, seg)
+    pj = out.with_suffix(".props.json")
+    pj.write_text(json.dumps(props))
+    raw = out.with_suffix(".raw.mp4")
+    cmd = ["npx", "remotion", "render", str(remotion_bundle(ep.dir / "build")), "Segment", str(raw), f"--props={pj}",
+           "--gl=swangle", f"--concurrency={REMOTION_CONCURRENCY}", "--log=error"]
+    if headless_shell():
+        cmd.append(f"--browser-executable={headless_shell()}")
+    subprocess.run(cmd, cwd=REMOTION, check=True)
+    return raw
+
+
+# ---------------------------------------------------------------- board segments (HyperFrames)
+
+def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
+    timing = ep.load("audio/timing.json")
+    media = ep.load("media/index.json") if ep.has("media/index.json") else {}
+    files = {}
+    beats = []
+    for bid, beat, t in seg["beats"]:
+        clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
+        items = []
+        raw = copy.deepcopy((beat.get("shot") or {}).get("items", []))
+        for i, it in enumerate(raw):
+            q = {k: v for k, v in it.items() if k not in ("on", "at")}
+            q["at"] = clk.at(it, i, len(raw))
+            if q.get("type") == "photo":
+                m = media.get(f"{bid}:{i}")
+                if not m:   # no photo found: the caption (or the query) becomes a handwritten note
+                    q = {"type": "note", "text": it.get("caption") or it.get("fallback") or it.get("query", ""), "at": q["at"]}
+                else:
+                    name = f"photos/{bid}-{i}.jpg"
+                    files[name] = ep.dir / m["file"]
+                    q["src"] = "assets/" + name
+                    if m.get("needs_credit"):
+                        q["credit"] = m["credit"][:90]
+            for key in ("events",):
+                if key in q:
+                    q[key] = [list(e) for e in q[key]]
+            if q.get("type") == "dots" and it.get("close_on"):
+                ca = clk.word(it["close_on"])
+                if ca is not None:
+                    q["close_at"] = round(ca, 3)
+            if q.get("type") == "list":
+                for j, row in enumerate(q.get("items", [])):
+                    if isinstance(row, dict) and (row.get("on") or row.get("at") is not None):
+                        row["at"] = clk.at(row)
+                        row.pop("on", None)
+            items.append(q)
+        beats.append({"start": clk.start, "end": clk.end, "items": items,
+                      "whip": (beat.get("edit") or {}).get("transition") == "whip"})
+    look = looks.look_for(ep.slug, ep.load("script.json"))
+    data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats, "exit_whip": bool(seg.get("before_scene")),
+            "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]]}
+    if print_png:
+        data["print"] = "assets/print.png"
+        files["print.png"] = print_png
+    return data, files
+
+
+def render_board(ep: Episode, seg: dict, out: Path, print_png: Path | None) -> Path:
+    data, files = board_data(ep, seg, print_png)
+    proj = out.with_suffix("")
+    shutil.rmtree(proj, ignore_errors=True)
+    (proj / "assets" / "photos").mkdir(parents=True)
+    for f in ("cork.jpg", "paper.jpg", "desk.jpg", "slate.jpg", "blueprint.jpg"):
+        shutil.copy(SCENES / "assets" / f, proj / "assets" / f)
+    shutil.copytree(SCENES / "assets" / "fonts", proj / "assets" / "fonts")
+    shutil.copy(ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", proj / "assets" / "gsap.min.js")
+    for name, src in files.items():
+        shutil.copy(src, proj / "assets" / name)
+    html = (SCENES / "board.html").read_text().replace("__DURATION__", f"{data['duration']:.3f}") \
+        .replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    (proj / "index.html").write_text(html)
+    raw = out.with_suffix(".raw.mp4")
+    env = {**os.environ, "HYPERFRAMES_SKIP_SKILLS": "1", "PRODUCER_RENDER_READY_TIMEOUT_MS": "240000"}
+    if headless_shell():
+        env["PRODUCER_HEADLESS_SHELL_PATH"] = headless_shell()
+    hf = ROOT / "node_modules" / ".bin" / "hyperframes"
+    subprocess.run([str(hf), "render", "-q", "standard", "-f", str(FPS), "-w", "3", "--player-ready-timeout", "240000", "-o", str(raw)],
+                   cwd=proj, env=env, check=True)
+    return raw
+
+
+# ---------------------------------------------------------------- all segments
+
+def last_frame(mp4: Path, png: Path) -> Path:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-sseof", "-0.1", "-i", str(mp4), "-frames:v", "1", "-update", "1", str(png)], check=True)
+    return png
+
+
+# What each visual event sounds like (sound.py synthesizes the effects).
+SCENE_SFX = {"tag": "slap", "counter": "slap", "label": "slap", "sticky": "slap", "checklist": "slap", "title": "slap", "stamp": "stamp"}
+BOARD_SFX = {"photo": "slap", "number": "slap", "dots": "slap", "chart": "slap", "timeline": "slap", "list": "slap",
+             "compare": "slap", "chapter": "slap", "title": "slap", "sticky": "slap", "quote": "slap", "stamp": "stamp",
+             "note": "scratch", "strike": "scratch"}
+
+
+def sound_events(ep: Episode) -> list:
+    """[(seconds from the episode start, effect)] for every slap, stamp, scribble and whip."""
+    ev = []
+    for seg in plan_segments(ep):
+        t0 = seg["start"]
+        if seg["kind"] == "scene":
+            props = scene_props(ep, seg)
+            for p in props["paper"]:
+                ev.append((t0 + p["at"], SCENE_SFX.get(p["type"], "slap")))
+                for it in p.get("items", []) or []:
+                    ev.append((t0 + it["at"], "scratch"))
+            for a, b in zip(props["shots"], props["shots"][1:]):
+                if a["set"] != b["set"] or b.get("whip_in"):
+                    ev.append((t0 + b["start"] - .2, "whoosh"))
+            if props["enter"]:
+                ev.append((t0 - .2, "whoosh"))
+        else:
+            data, _ = board_data(ep, seg, None)
+            for b in data["beats"]:
+                if b.get("whip"):
+                    ev.append((t0 + b["start"] - .15, "whoosh"))
+                for it in b["items"]:
+                    ev.append((t0 + it["at"], BOARD_SFX.get(it["type"], "slap")))
+                    for row in it.get("items", []) if it.get("type") == "list" else []:
+                        if isinstance(row, dict) and row.get("at") is not None:
+                            ev.append((t0 + row["at"], "scratch"))
+    return sorted((round(max(0.0, t), 3), k) for t, k in ev)
+
+
+SCENE_COST, BOARD_COST = 1.0, .35   # rough render cost per second of video (3D is the slow part)
+
+
+def shards(ep: Episode, n: int) -> list:
+    """Split the segments into at most n groups of consecutive segments with about the same
+    render cost, for rendering on several machines at once. A group never starts with a board
+    that opens on the previous scene's last frame: the two stay together."""
+    segs = plan_segments(ep)
+    cost = [(SCENE_COST if s["kind"] == "scene" else BOARD_COST) * s["frames"] / FPS for s in segs]
+    target = sum(cost) / max(1, n)
+    groups, cur, acc = [], [], 0.0
+    for i, s in enumerate(segs):
+        can_cut = s["kind"] == "scene" or not (i and segs[i - 1]["kind"] == "scene")
+        if cur and can_cut and acc >= target and len(groups) < n - 1:
+            groups.append(cur)
+            cur, acc = [], 0.0
+        cur.append(i)
+        acc += cost[i]
+    if cur:
+        if groups and acc < .4 * target:
+            groups[-1] += cur   # a small leftover rides with the last group
+        else:
+            groups.append(cur)
+    return groups
+
+
+def render_all(ep: Episode, force: bool = False, only: set | None = None) -> list:
+    """Every segment rendered to segments/NN.mp4 (exact frame count, common encoding).
+    only: render just these segment numbers (one machine's share); the rest are skipped."""
+    segs = plan_segments(ep)
+    tmpl = {"board": _file_hash(SCENES / "board.html"),
+            "scene": _sig(*[_file_hash(p) for p in sorted((REMOTION / "src").rglob("*.ts*"))])}
+    outs, prev_out = [], None
+    for n, seg in enumerate(segs):
+        out = ep.path("segments", f"{n:02d}-{seg['kind']}.mp4")
+        if only is not None and n not in only:
+            outs.append(out)
+            prev_out = out
+            continue
+        prev_print = prev_out if seg["kind"] == "board" and n and segs[n - 1]["kind"] == "scene" else None
+        spec = scene_props(ep, seg) if seg["kind"] == "scene" else board_data(ep, seg, None)[0]
+        sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None)
+        sig_file = out.with_suffix(".sig")
+        if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:
+            print(f"  segment {n:02d} ({seg['kind']}, {seg['frames'] / FPS:.1f}s): unchanged", flush=True)
+        else:
+            print(f"  segment {n:02d} ({seg['kind']}, {len(seg['beats'])} beats, {seg['frames'] / FPS:.1f}s)", flush=True)
+            if seg["kind"] == "scene":
+                raw = render_scene(ep, seg, out)
+            else:
+                png = last_frame(prev_print, out.with_suffix(".print.png")) if prev_print else None
+                raw = render_board(ep, seg, out, png)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-vf",
+                            f"fps={FPS},tpad=stop_mode=clone:stop_duration=2,scale=1920:1080,setsar=1,format=yuv420p",
+                            "-frames:v", str(seg["frames"]), *ENC, str(out)], check=True)
+            raw.unlink(missing_ok=True)
+            sig_file.write_text(sig)
+        outs.append(out)
+        prev_out = out
+    return outs

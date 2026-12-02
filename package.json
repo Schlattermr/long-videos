@@ -1,0 +1,10 @@
+{
+  "name": "long-videos",
+  "private": true,
+  "description": "Graphic scenes for the long-form pipeline, rendered by HyperFrames",
+  "dependencies": {
+    "gsap": "3.15.1",
+    "hyperframes": "0.10.4",
+    "three": "0.184.0"
+  }
+}
