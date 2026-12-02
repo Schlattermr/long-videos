@@ -54,7 +54,7 @@ def _best_thumb_photo(files: list, sc: dict, th: dict):
         return files[0]
 
 
-MAX_RENDERED = 4   # thumbnail ideas rendered per episode; the best three are kept
+MAX_RENDERED = 6   # thumbnail ideas rendered per episode (an image takes seconds); the best three are kept
 
 
 def _photo_background(ep: Episode, sc: dict, th: dict):
@@ -105,6 +105,21 @@ def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.I
     img = Image.new("RGB", (1280, 720), bg)
     if src:
         im = Image.open(src).convert("RGB")
+        if th.get("kind") == "image" and abs(im.width - im.height) < 8:
+            # A square image: blurred and darkened to fill the frame, with the sharp picture on
+            # the side away from the words, fading into the blur (the model ignores placement).
+            from PIL import ImageFilter
+            back = im.resize((1280, 1280)).crop((0, 280, 1280, 1000)).filter(ImageFilter.GaussianBlur(28))
+            back = ImageEnhance.Brightness(back).enhance(0.55)
+            sharp = im.resize((720, 720), Image.LANCZOS)
+            x0 = 0 if right else 1280 - 720
+            mask = Image.new("L", (720, 720), 255)
+            for x in range(160):   # fade the edge that faces the words
+                v = int(255 * x / 160)
+                for col in ((x,) if not right else (719 - x,)):
+                    mask.paste(v, (col, 0, col + 1, 720))
+            back.paste(sharp, (x0, 0), mask)
+            im = back
         if th.get("kind") == "scene" and im.size == (1920, 1080):
             w, h = 1440, 810   # subject at about 65% across (35% with the words on the right)
             x0 = int(min(1920 - w, max(0, 960 - (0.35 if right else 0.65) * w)))
@@ -156,12 +171,16 @@ def _rank(ep: Episode, sc: dict, files: list) -> list:
     blocks.append({"type": "text", "text": (
         "Judge them as a viewer scrolling on a phone, where a thumbnail is about 360 pixels wide: which makes them most "
         "need to click, next to the competitors? Look for a subject readable at a glance, a feeling (curiosity, disbelief, "
-        "stakes), words and number legible and not covering the subject, and contrast with the competitors. Rank all of "
-        'them. Reply with JSON {"order":[candidate numbers, best first],"why":"one sentence"}.')})
+        "stakes), words and number legible and not covering the subject, and contrast with the competitors. Image "
+        "models sometimes draw garbled writing or a real company's logo into the picture: rank any candidate with "
+        "visible garbled text or someone else's logo last, and list it in \"reject\". Rank all of them. Reply with JSON "
+        '{"order":[candidate numbers, best first],"reject":[candidate numbers],"why":"one sentence"}.')})
     try:
         ans = llm.ask_json("You are a YouTube packaging expert judging thumbnails for click-through.", blocks, plan=True)
         order = [int(i) - 1 for i in ans.get("order", []) if str(i).isdigit() and 0 < int(i) <= len(files)]
+        bad = {int(i) - 1 for i in ans.get("reject", []) if str(i).isdigit()}
         ranked = [files[i] for i in dict.fromkeys(order)] + [f for i, f in enumerate(files) if i not in order]
+        ranked = [f for f in ranked if files.index(f) not in bad] + [f for f in ranked if files.index(f) in bad]
         print(f"  thumbnails ranked: {ans.get('why', '')}", flush=True)
         return ranked
     except Exception as e:

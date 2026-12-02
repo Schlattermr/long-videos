@@ -415,7 +415,9 @@ def _thumb_kinds(out: dict) -> str:
                 "cracking, a mascot crying in front of a crashing red chart, a glossy storefront with money pouring "
                 "out, a giant price tag crushing a shop, a sandwich chained to a sinking anchor). One huge subject, "
                 "clean background, saturated, dramatic light. Describe it in image_prompt: the subject, what is "
-                "happening to it, the colours, the mood. Generic people only (no real person's likeness), and no "
+                "happening to it, the colours, the mood. Image models draw garbled writing, so describe nothing "
+                "that carries writing (no price tags, signs, labels, screens or documents): show the idea with "
+                "shapes, objects and colour. Generic people only (no real person's likeness), and no "
                 "words, letters or logos in the picture: name the brand in the thumbnail words if it matters. Make "
                 "the ideas different metaphors, not variations of one. " + photo)
     return ("Most thumbnails should be a SCENE: one still frame rendered in the episode's own low-poly 3D style (the "

@@ -11,7 +11,6 @@ package.py adds the words and the number.
 import base64
 import json
 import os
-import random
 import urllib.request
 from pathlib import Path
 
@@ -22,7 +21,8 @@ STEPS = int(os.getenv("CF_IMAGE_STEPS", "8"))
 STYLE = os.getenv("THUMB_STYLE", "glossy cinematic 3D render, dramatic rim lighting, rich saturated colours, very high "
                                  "detail, crisp edges, clean uncluttered background, one bold subject, YouTube thumbnail, "
                                  "poster composition")
-NEVER = "no text, no letters, no words, no numbers, no logos, no watermark, no real person's face"
+NEVER = ("absolutely no text, no letters, no words, no numbers, no signs, no labels, no price tags, no logos, "
+         "no watermark, no real person's face")
 
 
 def available() -> bool:
@@ -32,15 +32,16 @@ def available() -> bool:
 
 def prompt_for(idea: str, side: str = "left") -> str:
     """The full prompt: the idea, where the subject goes (away from the words), the style, the rules."""
-    space = "right" if side == "left" else "left"
-    return (f"{idea.strip().rstrip('.')}. Wide shot, the main subject in the {space} half of the frame, large and "
-            f"centred vertically, with plain empty space on the {side} side. {STYLE}. {NEVER}.")[:2048]
+    return (f"{idea.strip().rstrip('.')}. The main subject large, centred and fully in frame, on a clean "
+            f"background. {STYLE}. {NEVER}.")[:2048]
 
 
 def generate(prompt: str, out: Path, seed: int | None = None) -> Path:
     """One image for the prompt, saved as out (JPEG or PNG bytes as the model returns them)."""
     url = (f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/run/{MODEL}")
-    body = {"prompt": prompt[:2048], "steps": STEPS, "seed": seed if seed is not None else random.randint(1, 2**31 - 1)}
+    body = {"prompt": prompt[:2048], "steps": STEPS}
+    if seed is not None and os.getenv("CF_IMAGE_SEED") == "1":   # FLUX.1 schnell on Workers AI rejects a seed
+        body["seed"] = seed
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
         "Authorization": f"Bearer {os.getenv('CLOUDFLARE_API_TOKEN') or 'proxy-injected'}",
         "Content-Type": "application/json"})
