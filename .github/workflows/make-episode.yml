@@ -22,9 +22,9 @@ on:
         description: "How many machines render at once (1-12)"
         default: "8"
       part:
-        description: "plan = the first night (topic to outline and thumbnails, saved privately); make = the second night (finishes the planned episode, or makes a whole one if none is planned); all = everything in one run"
+        description: "plan = the first night (topic to outline and thumbnails, saved privately); make = the second night (finishes the planned episode, or makes a whole one if none is planned); auto = plan if nothing is planned, else make (one Shortcut for both nights); all = everything in one run"
         type: choice
-        options: [all, plan, make]
+        options: [all, plan, make, auto]
         default: all
       post:
         description: "Post to YouTube through Zernio: auto (the AUTO_POST variable decides), schedule (next POST_TIME after the review window), now, or no"
@@ -96,6 +96,10 @@ jobs:
           PART: ${{ inputs.part }}
         run: |
           PART="${PART:-all}"
+          if [ "$PART" = "auto" ]; then
+            if [ -f private/work/next ]; then PART=make; else PART=plan; fi
+            echo "auto: this run is '$PART'"
+          fi
           SLUG="$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}"
           if [ "$PART" = "make" ] && [ -f private/work/next ]; then
             SLUG="$(cat private/work/next)"
