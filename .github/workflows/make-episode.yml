@@ -189,7 +189,8 @@ jobs:
           D="episodes/$SLUG/final"
           TITLE="$(python -c "import json;print(json.load(open('$D/meta.json'))['title'])")"
           {
-            echo "**Title options:**"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in [m['title']]+m['title_options']))"
+            echo "**Title** (chosen first, then the runners-up):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in [m['title']]+m['title_options']))"
+            echo; echo "**Other thumbnail ideas** (the chosen one is thumbnail.png):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in m.get('thumbnail_options', [])) or '- none')"
             echo; echo "**Description** (paste into YouTube):"; echo '```'; cat "$D/description.txt"; echo '```'
             echo; echo "Upload captions.srt as English subtitles, and tick 'Altered or synthetic content' (AI voice)."
             if [ -f "episodes/$SLUG/usage.json" ]; then echo; echo "**Claude usage:**"; echo '```'; python -c "import json;print(json.dumps(json.load(open('episodes/$SLUG/usage.json'))['by_stage'], indent=1))"; echo '```'; fi

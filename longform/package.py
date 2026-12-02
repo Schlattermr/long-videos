@@ -33,6 +33,27 @@ def chapters(ep: Episode) -> list:
     return out
 
 
+def _best_thumb_photo(files: list, sc: dict, th: dict):
+    """Claude (the cheap model) looks at the candidates and picks the one that works at thumbnail size."""
+    from . import llm
+    if not llm.available():
+        return files[0]
+    side = "left" if th.get("side") != "right" else "right"
+    blocks = [{"type": "text", "text": f"Video title: {sc['title']}\nThumbnail words: {th.get('number', '')} {th.get('text', '')}"
+               f" (they go on the {side} side, over a darkened part of the photo)."}]
+    for i, f in enumerate(files, 1):
+        blocks += [{"type": "text", "text": f"Photo {i}"}, llm.image_block(f)]
+    blocks.append({"type": "text", "text": "Which photo makes the best YouTube thumbnail for this video at phone size: the "
+                   "subject recognisable at a glance, strong contrast, the subject away from the text side? Reply with "
+                   'JSON {"pick": <number>}.'})
+    try:
+        ans = llm.ask_json("You choose photos for YouTube thumbnails.", blocks, light=True)
+        return files[max(1, min(len(files), int(ans.get("pick", 1)))) - 1]
+    except Exception as e:
+        print(f"  thumbnail photo choice failed ({str(e)[:100]}); taking the first", flush=True)
+        return files[0]
+
+
 def thumbnail(ep: Episode, theme: dict) -> str:
     """1280x720: the strongest photo, darkened on one side, with 2-4 huge words and the number."""
     sc = ep.load("script.json")
@@ -41,11 +62,12 @@ def thumbnail(ep: Episode, theme: dict) -> str:
     if re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("color", ""))):   # chosen to stand out from the competitors
         accent = th["color"]
     right = th.get("side") == "right"   # words on the right, shade from the right
-    src = None
+    files = []
     for c in photos.search(th.get("photo_query") or sc["title"], n=4):
-        src = photos.download(c, ep.dir / "media")
-        if src:
-            break
+        f = photos.download(c, ep.dir / "media")
+        if f:
+            files.append(f)
+    src = _best_thumb_photo(files, sc, th) if len(files) > 1 else (files[0] if files else None)
     if not src:   # reuse the first photo of the episode
         idx = ep.load("media/index.json") if ep.has("media/index.json") else {}
         first = next((v for v in idx.values() if v), None)
@@ -176,7 +198,10 @@ def package(ep: Episode, theme: dict, built: dict) -> dict:
     thumb = thumbnail(ep, theme)
     desc = description(ep, built.get("music_credit", ""))
     script_md(ep)
-    meta = {"title": sc["title"], "title_options": sc.get("title_options", []), "tags": sc.get("tags", []),
+    pk = sc.get("packaging") or {}
+    meta = {"title": sc["title"], "title_options": (pk.get("titles") or [])[1:10] or sc.get("title_options", []),
+            "thumbnail_options": [f"{t.get('number', '')} {t.get('text', '')}".strip() for t in (pk.get("thumbnails") or [])[1:10]],
+            "tags": sc.get("tags", []),
             "seconds": built["seconds"], "video": built["file"], "thumbnail": thumb,
             "captions": str(ep.dir / "final" / "captions.srt"), "description": desc,
             "altered_or_synthetic": True}

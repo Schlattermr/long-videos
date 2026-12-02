@@ -139,8 +139,9 @@ _FILLER = {"the", "a", "an", "of", "for", "to", "in", "on", "and", "or", "is", "
 
 def thumb_problem(title: str, text: str) -> str:
     """Why the thumbnail's words don't pair with the title ('' if they do)."""
-    tw = set(re.findall(r"[a-z0-9']+", title.lower())) - _FILLER
-    hw = set(re.findall(r"[a-z0-9']+", str(text).lower())) - _FILLER
+    def norm(x):   # "Subway's" counts as "subway"
+        return {re.sub(r"'s$|'", "", w) for w in re.findall(r"[a-z0-9']+", x.lower())} - _FILLER
+    tw, hw = norm(title), norm(str(text))
     if not hw:
         return "it has no words"
     if len(re.findall(r"[a-z0-9']+", str(text).lower())) > 3:
@@ -350,6 +351,7 @@ def script(ep: Episode, theme: str = "") -> dict:
         out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000)
         if out.get("structure") not in allowed:
             print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
+        packaging(ep, out, facts)
         fix_titles(out, facts)
         advice = (ep.load("competition.json") if ep.has("competition.json") else {}).get("thumbnail") or {}
         th = out.setdefault("thumbnail", {})
@@ -398,6 +400,62 @@ def script(ep: Episode, theme: str = "") -> dict:
     ensure_ids(out)
     ep.save("script.json", out)
     return out
+
+
+PACKAGING_SYSTEM = ("You package documentaries for YouTube: the title and thumbnail a viewer sees in search and in their "
+                    "feed. You write for curiosity (a gap the viewer has to close), emotion (stakes, a villain, a twist, "
+                    "disbelief) and click-through, in the channel's voice: concrete and sharp, never hype, never a "
+                    "promise the video doesn't keep. Only facts from the fact sheet.")
+
+
+def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
+    """Ten titles and ten thumbnails, checked by code, then Claude picks the best pairing. The
+    runners-up are kept (out["packaging"]) and listed in the release notes."""
+    outline = {k: out.get(k) for k in ("title", "title_options", "hook", "ending", "structure", "thumbnail")}
+    outline["chapters"] = [{"title": c.get("title"), "summary": c.get("summary")} for c in out.get("chapters", [])]
+    rivals = competition.brief(ep)
+    try:
+        cands = llm.ask_json(PACKAGING_SYSTEM, f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\n"
+                             f"Fact sheet:\n{facts}\n\n{rivals}\n{TITLE_RULES}\n"
+                             f"Write {n} different titles and {n} different thumbnails. Vary the angle: the money, the "
+                             "villain or the mistake, the twist, the human cost, the open question. A thumbnail is a real "
+                             "photo (found on Wikimedia Commons by photo_query) darkened on one side, with one big number "
+                             "and up to 3 huge words. Reply with JSON: {\"titles\":[\"...\"],\"thumbnails\":[{\"text\":\"up "
+                             "to 3 words\",\"number\":\"short, like $5B\",\"photo_query\":\"what the photo shows, findable "
+                             "on Wikimedia Commons\",\"idea\":\"why it makes people click\"}]}", max_tokens=16000)
+    except Exception as e:
+        print(f"  packaging skipped ({str(e)[:120]})", flush=True)
+        return
+    titles = [t for t in dict.fromkeys(str(t).strip() for t in cands.get("titles", [])) if t]
+    thumbs = [t for t in cands.get("thumbnails", []) if isinstance(t, dict) and t.get("text")]
+    good = [t for t in titles if not title_problem(t)]
+    if not good or not thumbs:
+        print(f"  packaging: {len(good)} usable titles, {len(thumbs)} thumbnails; keeping the outline's", flush=True)
+        return
+    try:
+        pick = llm.ask_json(PACKAGING_SYSTEM, f"{rivals}\nTitles:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(good)) +
+                            "\n\nThumbnails:\n" + "\n".join(f"{i}. {t.get('number', '')} {t['text']} (photo: "
+                                                           f"{t.get('photo_query', '')}; {t.get('idea', '')})" for i, t in enumerate(thumbs)) +
+                            "\n\nRank them for click-through next to the competing videos above: which title and thumbnail, "
+                            "seen together, make a viewer most need to click? The thumbnail must say what the title doesn't. "
+                            'Reply with JSON: {"titles":[indexes, best first],"thumbnails":[indexes, best first],"why":"one sentence"}',
+                            max_tokens=8000)
+    except Exception as e:
+        print(f"  packaging: ranking failed ({str(e)[:120]}); keeping candidate order", flush=True)
+        pick = {}
+    def order(idx, items):
+        seen = [i for i in idx if isinstance(i, int) and 0 <= i < len(items)]
+        return [items[i] for i in dict.fromkeys(seen)] + [x for i, x in enumerate(items) if i not in seen]
+    ranked_titles, ranked_thumbs = order(pick.get("titles", []), good), order(pick.get("thumbnails", []), thumbs)
+    title = ranked_titles[0]
+    paired = [t for t in ranked_thumbs if not thumb_problem(title, t["text"])] or ranked_thumbs
+    keep = {k: v for k, v in (out.get("thumbnail") or {}).items() if k in ("color", "side")}
+    out["title"], out["title_options"] = title, ranked_titles[1:4]
+    out["thumbnail"] = {k: paired[0].get(k, "") for k in ("text", "number", "photo_query")} | keep
+    out["packaging"] = {"titles": ranked_titles, "thumbnails": paired, "rejected_titles":
+                        [[t, title_problem(t)] for t in titles if title_problem(t)], "why": pick.get("why", "")}
+    print(f"  packaging: {len(good)}/{len(titles)} titles and {len(thumbs)} thumbnails; chose {title!r} with "
+          f"{paired[0].get('number', '')} {paired[0]['text']!r}", flush=True)
 
 
 def fix_titles(out: dict, facts: str):
