@@ -7,7 +7,7 @@ in the episode folder; a stage that already has its file is skipped.
 import json
 import re
 
-from . import competition, coverage, llm
+from . import competition, coverage, imagegen, llm
 from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids
 
@@ -404,7 +404,30 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     return out
 
 
+def _thumb_kinds(out: dict) -> str:
+    """How the packaging prompt should picture thumbnails: generated images when an image model is
+    set up (what breaks out in this niche, research/thumbnails in the private repo), else 3D scenes."""
+    photo = ("Use a PHOTO only when a real photo is stronger (a famous building, product or document), described "
+             "in photo_query.")
+    if imagegen.available():
+        return ("Most thumbnails should be an IMAGE made by an image model: one polished poster picture of ONE visual "
+                "metaphor for the story, the kind that breaks out in this niche (a bank tower whose red base is "
+                "cracking, a mascot crying in front of a crashing red chart, a glossy storefront with money pouring "
+                "out, a giant price tag crushing a shop, a sandwich chained to a sinking anchor). One huge subject, "
+                "clean background, saturated, dramatic light. Describe it in image_prompt: the subject, what is "
+                "happening to it, the colours, the mood. Generic people only (no real person's likeness), and no "
+                "words, letters or logos in the picture: name the brand in the thumbnail words if it matters. Make "
+                "the ideas different metaphors, not variations of one. " + photo)
+    return ("Most thumbnails should be a SCENE: one still frame rendered in the episode's own low-poly 3D style (the "
+            "sets, poses, props and cast below), composed like a poster: one or two figures, big in frame, in a pose "
+            "that reads clearly in a still (slump, shocked, shrug, point, arms_up, sit_slump, crossed), with the prop "
+            "that tells the story, the camera medium or low, and the words on the other side. " + photo + "\n\n"
+            + VISUALS + "\n\nCast (use these ids): " + json.dumps(out.get("cast", {}), ensure_ascii=False))
+
+
 def _thumb_desc(t: dict) -> str:
+    if t.get("kind") == "image" and t.get("image_prompt"):
+        return f"generated image: {t['image_prompt'][:160]}"
     if t.get("kind") == "scene" and t.get("shot"):
         sh = t["shot"]
         who = ", ".join(f"{a.get('id')} {a.get('pose', '')}" for a in sh.get("cast", []))
@@ -428,17 +451,11 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
         cands = llm.ask_json(PACKAGING_SYSTEM, f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\n"
                              f"Fact sheet:\n{facts}\n\n{rivals}\n{TITLE_RULES}\n"
                              f"Write {n} different titles and {n} different thumbnails. Vary the angle: the money, the "
-                             "villain or the mistake, the twist, the human cost, the open question. A thumbnail is a real "
-                             "photo (found on Wikimedia Commons by photo_query) darkened on one side, with one big number "
-                             "and up to 3 huge words. Most thumbnails should be a SCENE: one still frame rendered in the "
-                             "episode's own low-poly 3D style (the sets, poses, props and cast below), composed like a "
-                             "poster: one or two figures, big in frame, in a pose that reads clearly in a still (slump, "
-                             "shocked, shrug, point, arms_up, sit_slump, crossed), with the prop that tells the story, the "
-                             "camera medium or low (close cuts the figure off), and the words on the other side. The figures are faceless, so the pose and the prop "
-                             "carry the feeling. Use a PHOTO only when a real photo is stronger (a famous building, "
-                             "product or document).\n\n" + VISUALS + "\n\nCast (use these ids): " +
-                             json.dumps(out.get("cast", {}), ensure_ascii=False) + "\n\n"
-                             "Reply with JSON: {\"titles\":[\"...\"],\"thumbnails\":[{\"kind\":\"scene|photo\","
+                             "villain or the mistake, the twist, the human cost, the open question. A thumbnail is a picture "
+                             "with one big number and up to 3 huge bold words on a coloured block on one side. "
+                             + _thumb_kinds(out) + "\n\n"
+                             "Reply with JSON: {\"titles\":[\"...\"],\"thumbnails\":[{\"kind\":\"image|scene|photo\","
+                             "\"image_prompt\":\"for an image: the picture, described for an image model\","
                              "\"text\":\"up to 3 words\",\"number\":\"short, like $5B\",\"side\":\"left|right: where the "
                              "words go\",\"shot\":{\"set\":\"...\",\"opts\":{},\"camera\":{\"preset\":\"close|medium|low|"
                              "two_shot|wide\",\"subject\":\"cast id\",\"other\":\"cast id\"},\"cast\":[{\"id\":\"...\","
@@ -475,7 +492,7 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     if paired[0].get("side"):
         keep.pop("side", None)
     out["title"], out["title_options"] = title, ranked_titles[1:4]
-    out["thumbnail"] = {k: paired[0][k] for k in ("kind", "text", "number", "photo_query", "shot", "side") if paired[0].get(k)} | keep
+    out["thumbnail"] = {k: paired[0][k] for k in ("kind", "text", "number", "photo_query", "shot", "image_prompt", "side") if paired[0].get(k)} | keep
     out["packaging"] = {"titles": ranked_titles, "thumbnails": paired, "rejected_titles":
                         [[t, title_problem(t)] for t in titles if title_problem(t)], "why": pick.get("why", "")}
     print(f"  packaging: {len(good)}/{len(titles)} titles and {len(thumbs)} thumbnails; chose {title!r} with "

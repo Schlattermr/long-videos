@@ -67,7 +67,15 @@ def _photo_background(ep: Episode, sc: dict, th: dict):
 
 
 def _background(ep: Episode, sc: dict, th: dict, i: int):
-    """The picture under the words: the idea's 3D scene, rendered, or a real photo."""
+    """The picture under the words: a generated image, the idea's 3D scene rendered, or a real photo."""
+    if th.get("kind") == "image" and th.get("image_prompt"):
+        from . import imagegen
+        if imagegen.available():
+            try:
+                return imagegen.generate(imagegen.prompt_for(th["image_prompt"], th.get("side") or "left"),
+                                         ep.path("final", f"thumb-image-{i}.jpg"))
+            except Exception as e:
+                print(f"  thumbnail image {i} failed ({str(e)[:160]}); trying the next kind", flush=True)
     if th.get("kind") == "scene" and th.get("shot"):
         try:
             from . import segments
@@ -82,10 +90,17 @@ def _background(ep: Episode, sc: dict, th: dict, i: int):
     return src
 
 
+def _ink(hex_colour: str) -> str:
+    """Black or white, whichever reads better on this colour."""
+    r, g, b = (int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
+    return "black" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "white"
+
+
 def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.Image:
-    """1280x720: the picture, darkened on the words' side, the number in the accent colour and up
-    to 3 huge words. A rendered scene (subject centred by the camera) is cropped off-centre, so
-    the subject sits on the side away from the words."""
+    """1280x720 in the style that breaks out in this niche: the picture full-bleed, a light shade
+    on the words' side, the number huge in white, and up to 3 bold words on a block of the accent
+    colour. A rendered scene (subject centred by the camera) is cropped off-centre so the subject
+    sits away from the words; a square generated image is cropped to its middle band."""
     right = th.get("side") == "right"
     img = Image.new("RGB", (1280, 720), bg)
     if src:
@@ -95,28 +110,33 @@ def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.I
             x0 = int(min(1920 - w, max(0, 960 - (0.35 if right else 0.65) * w)))
             im = im.crop((x0, 70, x0 + w, 70 + h))   # a little above centre: keeps the head in frame
         s = max(1280 / im.width, 720 / im.height)
-        im = im.resize((round(im.width * s), round(im.height * s)))
-        x = (im.width - 1280) // 2
-        img = ImageEnhance.Contrast(im.crop((x, 0, x + 1280, 720))).enhance(1.15)
+        im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
+        x, y = (im.width - 1280) // 2, (im.height - 720) // 2
+        img = ImageEnhance.Color(ImageEnhance.Contrast(im.crop((x, y, x + 1280, y + 720))).enhance(1.12)).enhance(1.1)
     shade = Image.new("L", (1280, 1))
     for x in range(1280):
-        shade.putpixel((x, 0), int(220 * max(0, 1 - (1279 - x if right else x) / 820)))
+        shade.putpixel((x, 0), int(170 * max(0, 1 - (1279 - x if right else x) / 700)))
     img.paste(Image.new("RGB", (1280, 720), (0, 0, 0)), (0, 0), shade.resize((1280, 720)))
     d = ImageDraw.Draw(img)
+    font = str(FONTS / "Anton-Regular.ttf")
+    margin, y = 48, 40
+    if th.get("number"):
+        fn = ImageFont.truetype(font, 210)
+        x = 1280 - margin - d.textlength(th["number"], font=fn) if right else margin
+        d.text((x, y), th["number"], font=fn, fill="white", stroke_width=9, stroke_fill="black")
+        y += 255
     words = (th.get("text") or title).upper()
     lines = textwrap.wrap(words, 12)[:3]
-    size = 150 if max(len(x) for x in lines) <= 9 else 118
-    f = ImageFont.truetype(str(FONTS / "Anton-Regular.ttf"), size)
-    y = 60
-    if th.get("number"):
-        fn = ImageFont.truetype(str(FONTS / "Anton-Regular.ttf"), 190)
-        d.text((1224 - d.textlength(th["number"], font=fn) if right else 56, 30), th["number"], font=fn, fill=accent,
-               stroke_width=6, stroke_fill="black")
-        y = 260
+    size = 120 if max(len(x) for x in lines) <= 9 else 96
+    f = ImageFont.truetype(font, size)
+    ink = _ink(accent)
     for line in lines:
-        d.text((1224 - d.textlength(line, font=f) if right else 56, y), line, font=f, fill="white",
-               stroke_width=6, stroke_fill="black")
-        y += int(size * 1.02)
+        w = d.textlength(line, font=f)
+        x = 1280 - margin - w if right else margin
+        top, bottom = d.textbbox((x, y), line, font=f)[1], d.textbbox((x, y), line, font=f)[3]
+        d.rectangle((x - 18, top - 14, x + w + 18, bottom + 16), fill=accent)
+        d.text((x, y), line, font=f, fill=ink)
+        y = bottom + 30
     return img
 
 
