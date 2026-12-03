@@ -23,6 +23,7 @@ automatic YouTube post, so the episode waits as a draft for a look. A failed che
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -74,6 +75,44 @@ def frames(ep: Episode, only: set | None = None, tag: str = "") -> list:
         out.append({"id": t["id"], "time": round(at, 2), "file": f, "say": beat.get("say", ""),
                     "meant": _visual(shot) + ("; on-screen text: " + "; ".join(text) if text else "")})
     return out
+
+
+def scan(ep: Episode, only: set | None = None) -> list:
+    """Every frame of the video, without Claude: ffmpeg finds black stretches (half a second or more)
+    and frozen ones (1.5 s or more without a pixel changing: the renders always move, even a held
+    chapter card drifts). Each is a serious problem on the beat it falls in."""
+    video = ep.dir / "final" / "episode.mp4"
+    timeline = ep.load("timeline.json")
+    total = sum(t["seconds"] for t in timeline)
+    windows = [(0.0, total)] if only is None else \
+        [(t["start"], t["seconds"]) for t in timeline if t["id"] in only]   # after a repair: just those beats
+    spans = []
+    for start, dur in windows:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(video), "-an",
+                            "-vf", "blackdetect=d=0.5:pix_th=0.10,freezedetect=n=0.001:d=1.5", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        spans += [("black", start + float(a), start + float(b))
+                  for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", r.stderr)]
+        starts = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", r.stderr)]
+        ends = [float(x) for x in re.findall(r"freeze_end: ([\d.]+)", r.stderr)]
+        spans += [("frozen", start + a, start + (ends[i] if i < len(ends) else dur)) for i, a in enumerate(starts)]
+    beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
+    folder = ep.path("build", "check")
+    folder.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for what, a, b in spans:
+        for t in timeline:
+            lo, hi = max(a, t["start"]), min(b, t["start"] + t["seconds"])
+            if hi - lo < 0.3 or t["id"] in out or (only is not None and t["id"] not in only):
+                continue
+            mid = (lo + hi) / 2
+            f = folder / f"scan-{t['id']}.jpg"
+            if not _frame(video, mid, f):
+                continue
+            out[t["id"]] = {"id": t["id"], "time": round(mid, 2), "at": _clock(mid), "severity": "serious",
+                            "what": f"the picture is {what} for {b - a:.1f} s ({_clock(a)}-{_clock(b)}; found by the frame scan)",
+                            "say": (beats.get(t["id"]) or {}).get("say", "")[:160], "file": str(f), "scan": True}
+    return list(out.values())
 
 
 def _judge(batch: list) -> list:
@@ -296,7 +335,7 @@ def repair(ep: Episode, report: dict) -> dict:
         dirty = False
         frs = frames(ep, only=set(changed), tag=f"r{rnd}-")
         files = {f["id"]: str(f["file"]) for f in frs}
-        after = _look(frs)
+        after = _look(frs) + scan(ep, only=set(changed))
         now = _worst(after)
         sc = ep.load("script.json")
         for bid, how in changed.items():
@@ -338,21 +377,29 @@ def repair(ep: Episode, report: dict) -> dict:
 
 
 def check(ep: Episode) -> dict:
-    if not llm.available() or os.getenv("VISUAL_CHECK", "1") == "0":
+    if os.getenv("VISUAL_CHECK", "1") == "0":
         return {}
+    claude = llm.available()
     llm.STAGE["name"] = "visual check"
     report = {"checked": 0, "problems": []}
     try:
-        frs = frames(ep)
-        report["checked"] = len(frs)
-        report["problems"] = _look(frs)
+        found = scan(ep)   # free: every frame
+        print(f"  frame scan: {len(found)} beat(s) with black or frozen picture", flush=True)
+        if claude:
+            frs = frames(ep)
+            report["checked"] = len(frs)
+            report["problems"] = _look(frs)
+        else:
+            report["checked"] = len(ep.load("timeline.json"))
+        flagged = {p["id"] for p in report["problems"] if p["severity"] == "serious"}
+        report["problems"] += [p for p in found if p["id"] not in flagged]
         report["first"] = copy.deepcopy(report["problems"])
         n = sum(p["severity"] == "serious" for p in report["problems"])
         print(f"  visual check: {report['checked']} frames, {n} serious and {len(report['problems']) - n} minor problems", flush=True)
         for p in report["problems"]:
             print(f"    {p['at']} {p['severity']}: {p['what']}", flush=True)
         try:
-            report = repair(ep, report)
+            report = repair(ep, report) if claude else report
         except Exception as e:
             print(f"  visual repair failed ({str(e)[:200]})", flush=True)
         report["problems"].sort(key=lambda p: (p["severity"] != "serious", p["time"]))
