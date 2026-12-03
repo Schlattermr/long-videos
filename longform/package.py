@@ -273,9 +273,31 @@ def description(ep: Episode, music_credit: str) -> str:
     parts += ["", music_credit, "",
               "Narrated with a synthetic (AI) voice. Researched and fact-checked against the sources above. "
               "This video is for information and entertainment, not financial advice."]
+    tags = hashtags(sc)
+    if tags:   # YouTube shows the first three hashtags of a description above the title
+        parts += ["", " ".join("#" + t for t in tags)]
     text = "\n".join(parts).strip()
     ep.path("final", "description.txt").write_text(text)
     return text
+
+
+def hashtags(sc: dict, n: int = 3) -> list:
+    """Up to n hashtags: the outline's own, else the shortest-worded of its tags, CamelCased, with
+    the channel's (CHANNEL_HASHTAG, from the private settings) last."""
+    def tag(x):
+        words = re.findall(r"[A-Za-z0-9]+", str(x))
+        t = "".join(w if w.isupper() and len(w) > 1 else w[:1].upper() + w[1:] for w in words)
+        return t if 2 < len(t) <= 30 and not t.isdigit() else ""
+    channel = tag(os.getenv("CHANNEL_HASHTAG", ""))
+    pool = sc.get("hashtags") or sorted(sc.get("tags", []), key=lambda x: len(str(x).split()))
+    out = []
+    for x in pool:
+        t = tag(x)
+        if t and t.lower() not in {o.lower() for o in out} and t.lower() != channel.lower():
+            out.append(t)
+        if len(out) >= n - (1 if channel else 0):
+            break
+    return out + ([channel] if channel else [])
 
 
 TEXT_KEYS = ("title", "text", "label", "value", "quote", "final_note", "caption", "who")

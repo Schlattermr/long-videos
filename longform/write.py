@@ -352,6 +352,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"thumbnail":{"text":"2-4 punchy words","number":"the title\'s number, short, like $5B","photo_query":"...",'
                 '"color":"optional #hex accent for the number","side":"optional left|right: where the words go"},'
                 '"description_hook":"2 sentences for the top of the description","tags":["10-15 tags"],'
+                '"hashtags":["2 hashtags without #, in CamelCase: the brand or person, then the kind of story, e.g. Subway, BusinessDocumentary"],'
                 '"music_mood":"documentary|tense","look":"optional","cast":{...},"hook":"the five-second first line",'
                 '"ending":"how the last chapter pays off the hook and the final image",'
                 '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
