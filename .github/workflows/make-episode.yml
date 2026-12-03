@@ -50,7 +50,6 @@ env:
   YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}   # topic check against YouTube (optional)
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}   # thumbnail images (Workers AI, optional)
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-  GOOGLE_CLOUD_API_KEY: ${{ secrets.GOOGLE_CLOUD_API_KEY }}   # Cloud Vision thumbnail check, Google voice fallback (optional)
   ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}      # posting, and the channel's own results (analytics)
   YOUTUBE_ACCOUNT: ${{ vars.YOUTUBE_ACCOUNT }}
   CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
@@ -237,6 +236,12 @@ jobs:
             echo; echo "**Thumbnails:** thumbnail.png is posted with the video. thumbnail-2.png and thumbnail-3.png are the runners-up: in YouTube Studio open the video, click the thumbnail, choose **Test & Compare**, and add them, so YouTube shows each to viewers and keeps the one with the most watch time."
             echo; echo "**Other thumbnail ideas** (not rendered):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in m.get('thumbnail_options', [])) or '- none')"
             echo; echo "**Description** (paste into YouTube):"; echo '```'; cat "$D/description.txt"; echo '```'
+            # Zernio can't set YouTube tags: copy this line into YouTube Studio → the video → Details → Tags (max 500 characters).
+            echo; echo "**Tags** (YouTube Studio → the video → Details → Show more → Tags, paste this line):"; echo '```'
+            python -c "import json;t=json.load(open('$D/meta.json')).get('tags',[]);out=[]
+for x in t:
+    if len(', '.join(out+[x]))<=480: out.append(x)
+print(', '.join(out))"; echo '```'
             echo; echo "Upload captions.srt as English subtitles, and tick 'Altered or synthetic content' (AI voice)."
             NC=$(python -c "from longform.episode import Episode; from longform import voice_check; print(voice_check.summary(Episode('$SLUG')))" 2>/dev/null || true)
             [ -n "$NC" ] && { echo; echo "**$NC**"; }

@@ -8,7 +8,7 @@ import textwrap
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from . import google_cloud, media, photos
+from . import media, photos
 from .config import SCENES
 from .episode import Episode, beat_id
 
@@ -231,7 +231,7 @@ def thumbnail(ep: Episode, theme: dict) -> list:
     ideas = [chosen] + [t for t in (sc.get("packaging") or {}).get("thumbnails", [])[1:] if isinstance(t, dict)]
     accent = theme.get("vars", {}).get("accent", "#e8b04a")
     start = int(hashlib.sha1(ep.slug.encode()).hexdigest(), 16) % len(ROTATION)   # each episode starts elsewhere
-    files, flagged, checked = [], [], 0
+    files = []
     for i, th in enumerate(ideas[:MAX_RENDERED], 1):
         th = dict(th)
         for k in ("color", "side"):   # the competition study's colour and side unless the idea set its own
@@ -242,22 +242,7 @@ def thumbnail(ep: Episode, theme: dict) -> list:
         f = ep.path("final", f"thumb-candidate-{i}.png")
         img.save(f)
         files.append(f)
-        # A generated picture with writing or a real company's logo in it (Cloud Vision, before
-        # our words go on) is set aside; the ranking only sees the clean ones.
-        if bg and str(bg).endswith(".jpg") and "thumb-image-" in str(bg) and checked < google_cloud.VISION_PER_RUN \
-                and google_cloud.key() and os.getenv("THUMB_VISION", "1") != "0":
-            checked += 1
-            try:
-                found = google_cloud.text_and_logos(bg)
-                words = [w for w in found["text"] if len(w.strip()) >= 2]
-                if words or found["logos"]:
-                    flagged.append(f)
-                    print(f"  thumbnail {i} set aside: text {words[:6]} logos {found['logos']}", flush=True)
-            except Exception as e:   # e.g. billing off in the Google project: don't ask again this run
-                print(f"  Cloud Vision check skipped for this run ({str(e)[:120]})", flush=True)
-                checked = google_cloud.VISION_PER_RUN
-    clean = [f for f in files if f not in flagged]
-    ranked = _rank(ep, sc, clean or files) + ([f for f in flagged] if clean else [])
+    ranked = _rank(ep, sc, files)
     out = []
     for n, f in enumerate(ranked[:3], 1):
         dest = ep.path("final", "thumbnail.png" if n == 1 else f"thumbnail-{n}.png")
