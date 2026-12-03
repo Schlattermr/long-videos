@@ -191,7 +191,7 @@ jobs:
     needs: [prepare, render]
     if: needs.prepare.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -254,7 +254,7 @@ jobs:
           } > notes.md
           # A draft: on a public repository only people with write access (you) can see it, so the
           # video stays private until it goes live on YouTube.
-          EXTRA=$(ls "$D"/thumbnail-2.png "$D"/thumbnail-3.png "$D"/visual-check.jpg 2>/dev/null || true)
+          EXTRA=$(ls "$D"/thumbnail-2.png "$D"/thumbnail-3.png "$D"/visual-check.jpg "$D"/visual-repairs.jpg 2>/dev/null || true)
           gh release create "episode-$SLUG" "$D/episode.mp4" "$D/thumbnail.png" $EXTRA "$D/captions.srt" "$D/description.txt" "$D/script.md" "$D/meta.json" \
             --draft --title "$TITLE" --notes-file notes.md
           # The episode history (for the next episode's topic, look and structure) goes to the
@@ -291,8 +291,8 @@ jobs:
           # A serious problem from the visual check holds the post: the episode waits as a draft.
           SERIOUS=$(python -c "from longform.episode import Episode; from longform import visual_check; print(visual_check.serious(Episode('$SLUG')))" 2>/dev/null || echo 0)
           if [ "$HOLD_ON_VISUAL_PROBLEMS" != "false" ] && [ "${SERIOUS:-0}" -gt 0 ]; then
-            echo "::warning::The visual check found $SERIOUS serious problem(s), so the episode was not sent to YouTube. Look at visual-check.jpg in the draft release, then post it with 'Post episode (Zernio)' (or set HOLD_ON_VISUAL_PROBLEMS=false to post anyway)."
-            { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube: held.** The visual check found $SERIOUS serious problem(s) (above). Once you've looked, post it with the 'Post episode (Zernio)' workflow."; } > notes2.md
+            echo "::warning::After its repairs, the visual check still found $SERIOUS serious problem(s), so the episode was not sent to YouTube. Look at visual-check.jpg in the draft release, then post it with 'Post episode (Zernio)' (or set HOLD_ON_VISUAL_PROBLEMS=false to post anyway)."
+            { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube: held.** After its repairs, the visual check still found $SERIOUS serious problem(s) (above). Once you've looked, post it with the 'Post episode (Zernio)' workflow."; } > notes2.md
             gh release edit "episode-$SLUG" --notes-file notes2.md
             exit 0
           fi

@@ -242,18 +242,33 @@ def captions(ep: Episode, timeline: list) -> Path:
 
 # ---------------------------------------------------------------- the episode
 
-def assemble(ep: Episode) -> dict:
-    timeline = ep.load("timeline.json")
+def _join(ep: Episode, audio: Path) -> Path:
+    """The segments (only the changed ones are rendered again) joined and put with the mix."""
     parts = segments.render_all(ep)
     lst = ep.path("build", "segments.txt")
     lst.write_text("".join(f"file '{p}'\n" for p in parts))
     video = ep.path("build", "video.mp4")
     ff("-f", "concat", "-safe", 0, "-i", lst, "-c", "copy", video)
-    total = sum(t["seconds"] for t in timeline)
-    voice = narration(ep, timeline)
-    audio, music_credit = mix(ep, voice, total)
     final = ep.path("final", "episode.mp4")
     ff("-i", video, "-i", audio, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
        "-movflags", "+faststart", "-shortest", final)
+    return final
+
+
+def rejoin(ep: Episode) -> Path:
+    """After shots were repaired: the picture again (only the changed segments are rendered) and the
+    sound effects mixed again to match it. The narration and the timing don't change, so nothing is voiced."""
+    timeline = ep.load("timeline.json")
+    total = sum(t["seconds"] for t in timeline)
+    audio, _ = mix(ep, ep.path("build", "narration.wav"), total)
+    return _join(ep, audio)
+
+
+def assemble(ep: Episode) -> dict:
+    timeline = ep.load("timeline.json")
+    total = sum(t["seconds"] for t in timeline)
+    voice = narration(ep, timeline)
+    audio, music_credit = mix(ep, voice, total)
+    final = _join(ep, audio)
     captions(ep, timeline)
     return {"file": str(final), "seconds": round(total, 2), "music_credit": music_credit}

@@ -7,23 +7,40 @@ show, in batches. Claude flags what looks broken.
            text running off the screen or unreadable on top of other text
   minor    awkward but watchable (a small overlap, a cramped label)
 
-Writes final/visual-check.json and, when anything was flagged, final/visual-check.jpg: the
-flagged frames side by side, labelled with their time. The release notes list the problems;
-with HOLD_ON_VISUAL_PROBLEMS (on by default) a serious one stops the automatic YouTube post, so
-the episode waits as a draft for a look. A failed check never stops the episode.
+Then the flagged beats are repaired (repair): Claude sees the frame, the problem, the line and the
+shot, and writes a corrected shot; only the segments with a changed shot are rendered again, the
+video is joined again with the same narration, and the repaired frames are looked at again. A
+repair is kept only if it looks better. After REPAIR_ROUNDS tries a beat that is still broken gets
+the plain version of its shot (shots.fallback: one person in the same set, or one clean note),
+which always renders. When most of the video is broken the cause is not in the shots (a renderer
+fault), so nothing is repaired and the episode is held.
+
+Writes final/visual-check.json, final/visual-check.jpg (what is still flagged) and
+final/visual-repairs.jpg (each repaired frame before and after). The release notes list both;
+with HOLD_ON_VISUAL_PROBLEMS (on by default) a serious problem left after the repairs stops the
+automatic YouTube post, so the episode waits as a draft for a look. A failed check never stops the episode.
 """
+import copy
+import json
 import os
+import shutil
 import subprocess
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import llm
+from . import llm, shots
 from .config import SCENES
 from .episode import Episode, beat_id
 
 BATCH = 20          # frames per Claude call
 WIDTH = 640         # frame width shown to Claude (enough to read on-screen text)
+REPAIR_ROUNDS = 2   # Claude's tries at a broken beat before it gets the plain version of its shot
+MAX_REPAIRS = 30    # beats repaired per round
+SYSTEMIC = 0.4      # this share of frames seriously broken means a renderer fault: nothing is repaired
+RANK = {None: 0, "minor": 1, "serious": 2}
 SYSTEM = "You are the last check on a documentary video before it goes to YouTube. You spot broken visuals."
+FIXER = ("You fix shots in an automated documentary video: each shot is JSON that a renderer draws. You see a frame "
+         "that came out wrong and write a corrected shot that shows the same idea and will draw cleanly.")
 
 
 def _frame(video, t: float, out) -> bool:
@@ -36,8 +53,8 @@ def _clock(s: float) -> str:
     return f"{int(s // 60)}:{int(s % 60):02d}"
 
 
-def frames(ep: Episode) -> list:
-    """[{time, file, say, meant}] one per beat, 80% of the way through it."""
+def frames(ep: Episode, only: set | None = None, tag: str = "") -> list:
+    """[{id, time, file, say, meant}] one per beat, 80% of the way through it (only: just these beats)."""
     from .package import _texts, _visual
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     video = ep.dir / "final" / "episode.mp4"
@@ -45,14 +62,16 @@ def frames(ep: Episode) -> list:
     folder.mkdir(parents=True, exist_ok=True)
     out = []
     for k, t in enumerate(ep.load("timeline.json")):
+        if only is not None and t["id"] not in only:
+            continue
         beat = beats.get(t["id"]) or {}
         shot = beat.get("shot") or {}
         at = t["start"] + min(t["seconds"] * 0.8, max(t["seconds"] - 0.4, 0))
-        f = folder / f"{k:03d}.jpg"
+        f = folder / f"{tag}{k:03d}.jpg"
         if not _frame(video, at, f):
             continue
         text = _texts(shot.get("paper")) + _texts(shot.get("items") if shot.get("kind") != "scene" else [])
-        out.append({"time": round(at, 2), "file": f, "say": beat.get("say", ""),
+        out.append({"id": t["id"], "time": round(at, 2), "file": f, "say": beat.get("say", ""),
                     "meant": _visual(shot) + ("; on-screen text: " + "; ".join(text) if text else "")})
     return out
 
@@ -82,7 +101,7 @@ def _judge(batch: list) -> list:
             fr = batch[int(p.get("frame")) - 1]
         except (TypeError, ValueError, IndexError):
             continue
-        out.append({"time": fr["time"], "at": _clock(fr["time"]), "severity": "serious" if p.get("severity") == "serious" else "minor",
+        out.append({"id": fr["id"], "time": fr["time"], "at": _clock(fr["time"]), "severity": "serious" if p.get("severity") == "serious" else "minor",
                     "what": str(p.get("what", ""))[:200], "say": fr["say"][:160], "file": str(fr["file"])})
     return out
 
@@ -109,6 +128,215 @@ def _sheet(problems: list, out):
     sheet.save(out, "JPEG", quality=85)
 
 
+def _look(frs: list) -> list:
+    out = []
+    for i in range(0, len(frs), BATCH):
+        try:
+            out += _judge(frs[i:i + BATCH])
+        except Exception as e:
+            print(f"  visual check: frames {i + 1}-{i + BATCH} skipped ({str(e)[:120]})", flush=True)
+    return out
+
+
+def _worst(problems: list) -> dict:
+    """{beat id: its worst problem}"""
+    out = {}
+    for p in problems:
+        if RANK[p["severity"]] > RANK[(out.get(p["id"]) or {}).get("severity")]:
+            out[p["id"]] = p
+    return out
+
+
+def _find(sc: dict, bid: str):
+    for ci, ch in enumerate(sc.get("chapters", [])):
+        for bi, b in enumerate(ch.get("beats", [])):
+            if beat_id(ci, bi, b) == bid:
+                return ci, b
+    return None, None
+
+
+def _ask_fix(beat: dict, problem: dict, tries: list, cast: dict) -> dict | None:
+    from .write import VISUALS
+    shot = beat.get("shot") or {}
+    earlier = "".join(f"\nAn earlier fix that still looked wrong ({t['what']}):\n{json.dumps(t['shot'], ensure_ascii=False)}"
+                      for t in tries)
+    blocks = [{"type": "text", "text": "How shots are written:\n" + VISUALS,   # the same in every repair: cached
+               "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+              {"type": "text", "text": (
+                  f"The cast (ids for scenes): {json.dumps({k: (v or {}).get('name', k) if isinstance(v, dict) else k for k, v in cast.items()}, ensure_ascii=False)}\n\n"
+                  f"The narrator says: \"{beat.get('say', '')}\"\n"
+                  f"The shot as written:\n{json.dumps(shot, ensure_ascii=False)}\n\n"
+                  f"This frame (late in the beat) came out wrong: {problem['what']}{earlier}")},
+              llm.image_block(problem["file"], max_side=WIDTH),
+              {"type": "text", "text": (
+                  "Write the corrected shot. Rules: keep \"kind\" as it is (\"" + ("scene" if shot.get("kind") == "scene" else "board")
+                  + "\"); keep chapter and title cards as chapter and title cards; keep any photo item exactly as it is "
+                  "(its picture is already downloaded) or leave it out, and add no new photos; use only sets, marks, poses, "
+                  "props, item and overlay types listed above, and only cast ids from the cast. Fix the cause, and prefer "
+                  "simpler: fewer people, items and overlays, shorter text. "
+                  'Reply with JSON: {"cause": "what made it go wrong, briefly", "shot": {...}}')}]
+    ans = llm.ask_json(FIXER, blocks, max_tokens=4000)
+    new = ans.get("shot") if isinstance(ans, dict) else None
+    return new if isinstance(new, dict) else None
+
+
+def _photo_pool(ep: Episode, bid: str, shot: dict) -> dict:
+    """{query: downloaded picture} for a beat's photo items (media/index.json "<beat>:<n>")."""
+    media = ep.load("media/index.json") if ep.has("media/index.json") else {}
+    return {it.get("query"): media[f"{bid}:{i}"] for i, it in enumerate((shot or {}).get("items") or [])
+            if isinstance(it, dict) and it.get("type") == "photo" and f"{bid}:{i}" in media}
+
+
+def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> dict:
+    """Photos are found per item position: when a repaired board moves or drops items, the
+    downloaded pictures follow their query; a photo with no picture becomes its caption as a note."""
+    media = ep.load("media/index.json") if ep.has("media/index.json") else {}
+    for k in [k for k in media if k.startswith(bid + ":")]:
+        media.pop(k)
+    items = []
+    for i, it in enumerate(new.get("items") or []):
+        if it.get("type") == "photo":
+            if it.get("query") in pool:
+                media[f"{bid}:{i}"] = pool[it["query"]]
+            else:
+                it = {"type": "note", "text": it.get("caption") or it.get("query") or ""}
+        items.append(it)
+    ep.save("media/index.json", media)
+    return dict(new, items=[it for it in items if it.get("type") != "note" or str(it.get("text", "")).strip()])
+
+
+def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
+    """Put a repaired shot in script.json (after shots.fix_shot); False if it can't be used."""
+    from .render import is_chapter_card
+    sc = ep.load("script.json")
+    ci, beat = _find(sc, bid)
+    if beat is None:
+        return False
+    old = beat.get("shot") or {}
+    kind = "scene" if old.get("kind") == "scene" else "board"
+    new = dict(new, kind=kind)   # a change of kind would move the segment boundaries
+    titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
+    new, _ = shots.fix_shot(new, sc.get("cast") or {}, titles, ci)
+    if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind == "board" and not new["items"]):
+        return False   # a chapter card's length depends on it being one; the timeline must not move
+    if kind == "board":
+        new = _photos_follow(ep, bid, new, pool)
+    if new == old:
+        return False
+    beat["shot"] = new
+    ep.save("script.json", sc)
+    return True
+
+
+def _sheet_pairs(repairs: list, out):
+    """Each repaired frame before (left) and after (right)."""
+    pairs = [(r["before"], r["after"], r) for r in repairs if r.get("after")][:10]
+    if not pairs:
+        return
+    w, h = Image.open(pairs[0][0]).size
+    sheet = Image.new("RGB", (2 * w, len(pairs) * (h + 34)), "white")
+    d = ImageDraw.Draw(sheet)
+    fp = SCENES / "assets" / "fonts" / "Inter-Variable.ttf"
+    font = ImageFont.truetype(str(fp), 20) if fp.exists() else ImageFont.load_default()
+    for k, (a, b, r) in enumerate(pairs):
+        y = k * (h + 34)
+        label = f"{r['at']}  {r['was']}  ->  {r['result']}"
+        while d.textlength(label, font=font) > 2 * w - 16 and len(label) > 10:
+            label = label[:-2].rstrip() + "…"
+        d.text((8, y + 6), label, fill="#222", font=font)
+        for j, f in enumerate((a, b)):
+            sheet.paste(Image.open(f).convert("RGB").resize((w, h)), (j * w, y + 34))
+    sheet.save(out, "JPEG", quality=85)
+
+
+def repair(ep: Episode, report: dict) -> dict:
+    """Fix the flagged beats (see the module's docstring). Changes script.json, media/index.json
+    and final/episode.mp4; report["problems"] becomes what is still wrong, report["repairs"] what was done."""
+    from . import render
+    worst = _worst([p for p in report["problems"] if p.get("id")])
+    if not worst or os.getenv("VISUAL_REPAIR", "1") == "0":
+        return report
+    serious = sum(p["severity"] == "serious" for p in worst.values())
+    if report["checked"] >= 10 and serious > SYSTEMIC * report["checked"]:
+        report["systemic"] = True
+        print(f"  visual repair: {serious} of {report['checked']} frames seriously broken, so the fault is in the "
+              "renderer, not the shots; nothing repaired", flush=True)
+        return report
+    llm.STAGE["name"] = "visual repair"
+    sc = ep.load("script.json")
+    cast = sc.get("cast") or {}
+    beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
+    state = {}
+    for bid, p in sorted(worst.items(), key=lambda x: (-RANK[x[1]["severity"]], x[1]["time"]))[:MAX_REPAIRS]:
+        before = ep.path("build", "check", f"before-{bid}.jpg")
+        shutil.copy(p["file"], before)
+        state[bid] = {"orig": copy.deepcopy(beats[bid].get("shot") or {}), "best": copy.deepcopy(beats[bid].get("shot") or {}),
+                      "pool": _photo_pool(ep, bid, beats[bid].get("shot")), "rank": RANK[p["severity"]], "problem": p, "problems": [p], "tries": [], "before": str(before),
+                      "after": None, "how": None}
+    dirty = False   # script.json differs from what was last rendered
+    for rnd in range(REPAIR_ROUNDS + 1):
+        last = rnd == REPAIR_ROUNDS
+        todo = [b for b, s in state.items() if s["rank"] == 2 or (s["rank"] == 1 and not last)]
+        changed = {}
+        for bid in todo:
+            s = state[bid]
+            beat = _find(ep.load("script.json"), bid)[1]
+            try:
+                new = shots.fallback(s["orig"], beat.get("say", ""), cast) if last else \
+                    _ask_fix(dict(beat, shot=s["best"]), s["problem"], s["tries"], cast)
+            except Exception as e:
+                print(f"  visual repair: {bid} not rewritten ({str(e)[:120]})", flush=True)
+                continue
+            if new and _apply(ep, bid, new, s["pool"]):
+                changed[bid] = "plain version" if last else "rewritten"
+        if not changed:
+            continue
+        print(f"  visual repair round {rnd + 1}: re-rendering {len(changed)} beat(s)", flush=True)
+        render.rejoin(ep)
+        dirty = False
+        frs = frames(ep, only=set(changed), tag=f"r{rnd}-")
+        files = {f["id"]: str(f["file"]) for f in frs}
+        after = _look(frs)
+        now = _worst(after)
+        sc = ep.load("script.json")
+        for bid, how in changed.items():
+            s = state[bid]
+            shot = _find(sc, bid)[1]["shot"]
+            p = now.get(bid)
+            r = RANK[(p or {}).get("severity")]
+            if r < s["rank"] or (last and r <= s["rank"]):   # better (the plain version: no worse)
+                s.update(best=copy.deepcopy(shot), rank=r, how=how, after=files.get(bid),
+                         problem=p or s["problem"], problems=[q for q in after if q["id"] == bid])
+            else:   # no better: back to the best version so far, and tell the next try what went wrong
+                s["tries"].append({"what": (p or {}).get("what", "no better"), "shot": shot})
+                if p:
+                    s["problem"] = p
+                _apply(ep, bid, s["best"], s["pool"])
+                dirty = True
+        if all(s["rank"] == 0 for s in state.values()):
+            break
+    if dirty:
+        render.rejoin(ep)
+    first = {p["id"]: p for p in report["problems"] if p.get("id")}
+    repairs = []
+    for bid, s in state.items():
+        result = ("fixed" if s["rank"] == 0 else "still " + {1: "minor", 2: "serious"}[s["rank"]]) + \
+                 (f" ({s['how']})" if s["how"] else "")
+        repairs.append({"id": bid, "at": first[bid]["at"], "was": worst[bid]["what"], "result": result,
+                        "before": s["before"], "after": s["after"], "how": s["how"], "rank": s["rank"]})
+    left = [p for p in report["problems"] if p.get("id") not in state]
+    for bid, s in state.items():   # what is still wrong with the version kept
+        if s["rank"]:
+            left += s["problems"] if s["how"] else [p for p in report["problems"] if p.get("id") == bid]
+    report["problems"] = left
+    report["repairs"] = repairs
+    fixed = sum(r["rank"] == 0 for r in repairs)
+    print(f"  visual repair: {fixed} of {len(repairs)} beat(s) fixed", flush=True)
+    for r in repairs:
+        print(f"    {r['at']} {r['was'][:80]} -> {r['result']}", flush=True)
+    return report
+
+
 def check(ep: Episode) -> dict:
     if not llm.available() or os.getenv("VISUAL_CHECK", "1") == "0":
         return {}
@@ -117,19 +345,21 @@ def check(ep: Episode) -> dict:
     try:
         frs = frames(ep)
         report["checked"] = len(frs)
-        for i in range(0, len(frs), BATCH):
-            try:
-                report["problems"] += _judge(frs[i:i + BATCH])
-            except Exception as e:
-                print(f"  visual check: frames {i + 1}-{i + BATCH} skipped ({str(e)[:120]})", flush=True)
+        report["problems"] = _look(frs)
+        report["first"] = copy.deepcopy(report["problems"])
+        n = sum(p["severity"] == "serious" for p in report["problems"])
+        print(f"  visual check: {report['checked']} frames, {n} serious and {len(report['problems']) - n} minor problems", flush=True)
+        for p in report["problems"]:
+            print(f"    {p['at']} {p['severity']}: {p['what']}", flush=True)
+        try:
+            report = repair(ep, report)
+        except Exception as e:
+            print(f"  visual repair failed ({str(e)[:200]})", flush=True)
         report["problems"].sort(key=lambda p: (p["severity"] != "serious", p["time"]))
         _sheet(report["problems"], ep.path("final", "visual-check.jpg"))
+        _sheet_pairs(report.get("repairs", []), ep.path("final", "visual-repairs.jpg"))
     except Exception as e:
         print(f"  visual check failed ({str(e)[:160]})", flush=True)
-    n = sum(p["severity"] == "serious" for p in report["problems"])
-    print(f"  visual check: {report['checked']} frames, {n} serious and {len(report['problems']) - n} minor problems", flush=True)
-    for p in report["problems"]:
-        print(f"    {p['at']} {p['severity']}: {p['what']}", flush=True)
     ep.save("final/visual-check.json", report)
     return report
 
@@ -142,12 +372,21 @@ def summary(ep: Episode) -> str:
     probs = r.get("problems", [])
     if not r.get("checked"):
         return ""
+    lines = []
+    reps = r.get("repairs") or []
+    if reps:
+        fixed = sum(x["rank"] == 0 for x in reps)
+        lines += [f"**Visual repairs:** {fixed} of {len(reps)} flagged beat(s) fixed (before and after in visual-repairs.jpg):"] + \
+                 [f"- {x['at']} {x['was']} → {x['result']}" for x in reps] + [""]
+    if r.get("systemic"):
+        lines += ["**Visual check:** so much of the video looked broken that the fault is in a renderer, not the shots; "
+                  "nothing was repaired.", ""]
     if not probs:
-        return f"**Visual check:** {r['checked']} frames looked at, nothing broken found."
+        return "\n".join(lines + [f"**Visual check:** {r['checked']} frames looked at, nothing broken left."]).strip()
     serious = sum(p["severity"] == "serious" for p in probs)
-    head = (f"**Visual check:** {serious} serious and {len(probs) - serious} minor problem(s) in {r['checked']} frames "
+    head = (f"**Visual check:** {serious} serious and {len(probs) - serious} minor problem(s) left in {r['checked']} frames "
             "(the frames are in visual-check.jpg):")
-    return "\n".join([head] + [f"- {p['at']} **{p['severity']}**: {p['what']} (said: \"{p['say'][:80]}\")" for p in probs])
+    return "\n".join(lines + [head] + [f"- {p['at']} **{p['severity']}**: {p['what']} (said: \"{p['say'][:80]}\")" for p in probs])
 
 
 def serious(ep: Episode) -> int:
