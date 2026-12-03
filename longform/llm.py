@@ -210,6 +210,25 @@ def parse_json(text: str):
     raise ValueError(f"no JSON found in the reply ({len(text)} characters)")
 
 
+def cached(shared: str, rest: str) -> list:
+    """A message whose first part is the same across several calls (an outline, a fact sheet, the
+    rules), marked for the prompt cache, so the calls after the first read it from the cache
+    instead of sending it again. The marker lasts an hour: Claude Code marks its own cache points
+    with an hour, and the API refuses a shorter mark ahead of a longer one. The first part must be
+    over about a thousand tokens to be cached at all."""
+    return [{"type": "text", "text": shared, "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            {"type": "text", "text": rest}]
+
+
+def _text_of(user) -> str:
+    """The text of a message (a string, or text blocks); '' if it holds anything else."""
+    if isinstance(user, str):
+        return user
+    if all(isinstance(b, dict) and b.get("type") == "text" for b in user):
+        return "".join(b["text"] for b in user)
+    return ""
+
+
 def image_block(path, max_side: int = 512) -> dict:
     """An image content block for ask()/ask_json(): the picture shrunk to max_side px as JPEG
     (enough to judge what's in it, and cheap: roughly (w*h)/750 tokens)."""
@@ -235,11 +254,12 @@ def ask_json(system: str, user, max_tokens: int = 8000, light: bool = False, web
         return parse_json(text)
     except Exception as e:
         print(f"JSON parse failed: {e}\nRaw reply, first 500 chars: {text[:500]!r}", flush=True)
-    if isinstance(user, str) and text.strip():
+    asked = _text_of(user)
+    if asked and text.strip():
         # The answer is there but not as JSON (usually prose after a web search): have it rewritten
         # as JSON, without searching again, rather than redoing the whole call.
         try:
-            return parse_json(ask(system, "This was asked for:\n" + user[-3000:] + "\n\nThe answer came back as prose. "
+            return parse_json(ask(system, "This was asked for:\n" + asked[-3000:] + "\n\nThe answer came back as prose. "
                                   "Rewrite it as the JSON asked for, keeping every finding, URL and number. Reply with "
                                   "the JSON only.\n\nThe answer:\n" + text, max_tokens, light, False, plan))
         except Exception as e:

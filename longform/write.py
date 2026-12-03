@@ -398,24 +398,27 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                  "End with the title beat (\"say\": \"\", \"hold\": 3.5, a board 'title' item). ")
         if last:
             first += f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). "
-        user = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"
-                + (f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
-                + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words. {first}"
-                "Beats are 1-3 sentences (4-12 seconds spoken), each with the shot that fits that line. Act out what people "
-                "did in scenes (poses changing on the words that matter), and put evidence on the board. Use only the "
-                "cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n"
-                'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}')
+        # The outline, the fact sheet and the rules are the same for every chapter: sent as a cached
+        # first part, so chapters after the first read them from the prompt cache.
+        shared = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"
+                  "How to write a chapter: beats are 1-3 sentences (4-12 seconds spoken), each with the shot that fits "
+                  "that line. Act out what people did in scenes (poses changing on the words that matter), and put "
+                  "evidence on the board. Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n"
+                  'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}\n\n')
+        task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
+                + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words. {first}")
+        user = llm.cached(shared, task)
         ch["beats"] = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000)["beats"]
         want, got = int(num(ch.get("words"), 250)), _spoken_words(ch["beats"])
         if got < SHORT_CHAPTER * want:
             # Chapters tend to come back short of their share, and the episode then runs minutes under
             # its length: one more pass, with more of the story (not padding).
             print(f"  chapter {ci}: {got} of about {want} words; writing it out more fully", flush=True)
-            longer = llm.ask_json(SCRIPT_SYSTEM, user + f"\n\nYour draft had only {got} spoken words:\n"
+            longer = llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft had only {got} spoken words:\n"
                                   + json.dumps(ch["beats"], ensure_ascii=False)
                                   + f"\n\nWrite the chapter again at about {want} spoken words. Add story, not padding: more "
                                   "of what happened from the fact sheet (who, the numbers, what it led to), more scenes "
-                                  "and board evidence. Same JSON shape.", max_tokens=32000).get("beats") or []
+                                  "and board evidence. Same JSON shape."), max_tokens=32000).get("beats") or []
             if _spoken_words(longer) > got:
                 ch["beats"] = longer
         spoken = [b for b in ch["beats"] if b.get("say", "").strip()]
