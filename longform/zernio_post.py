@@ -91,6 +91,22 @@ def upload(path: Path, content_type: str, key: str) -> str:
     return target["publicUrl"]
 
 
+YOUTUBE_THUMB_LIMIT = 2 * 1024 * 1024   # YouTube refuses custom thumbnails over 2 MB
+
+
+def _thumbnail_file(png: Path) -> tuple:
+    """The thumbnail as uploaded: the PNG, or a JPEG of it when the PNG is over YouTube's 2 MB."""
+    if png.stat().st_size <= YOUTUBE_THUMB_LIMIT:
+        return png, "image/png"
+    from PIL import Image
+    jpg = png.with_suffix(".upload.jpg")
+    for q in (92, 85, 75):
+        Image.open(png).convert("RGB").save(jpg, "JPEG", quality=q)
+        if jpg.stat().st_size <= YOUTUBE_THUMB_LIMIT:
+            break
+    return jpg, "image/jpeg"
+
+
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
@@ -130,7 +146,7 @@ def build_post(meta: dict, description: str, urls: dict, account_id: str, at, tz
           "defaultLanguage": "en", "defaultAudioLanguage": "en"}
     if opts.get("playlist"):
         yt["playlistId"] = opts["playlist"]
-    body = {"content": description[:5000], "mediaItems": [video],
+    body = {"content": description.replace("<", "").replace(">", "")[:5000], "mediaItems": [video],
             "platforms": [{"platform": "youtube", "accountId": account_id, "platformSpecificData": yt}]}
     if at is None:
         body["publishNow"] = True
@@ -171,7 +187,7 @@ def main() -> int:
     urls = {"video": upload(folder / "episode.mp4", "video/mp4", key)}
     print("  video uploaded", flush=True)
     if (folder / "thumbnail.png").exists():
-        urls["thumbnail"] = upload(folder / "thumbnail.png", "image/png", key)
+        urls["thumbnail"] = upload(*_thumbnail_file(folder / "thumbnail.png"), key)
     if (folder / "captions.srt").exists():
         urls["captions"] = upload(folder / "captions.srt", "application/x-subrip", key)
     desc_file = folder / "description.txt"

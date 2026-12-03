@@ -12,7 +12,6 @@ subscribers), so the scriptwriter sees which titles are working now.
 Saved as competition.json. About 3 units for comments plus ~102 per breakout search.
 """
 import collections
-import json
 import urllib.request
 
 from . import coverage, llm
@@ -41,6 +40,14 @@ def _insights(topic: dict, rivals: list) -> dict:
                        "\n".join(f"- ({likes} likes) {c}" for c, likes in r["comments"]) for r in rivals if r["comments"])
     if not text:
         return {}
+    try:
+        return _ask_insights(topic, text)
+    except Exception as e:
+        print(f"  comment insights skipped ({str(e)[:120]})", flush=True)
+        return {}
+
+
+def _ask_insights(topic: dict, text: str) -> dict:
     return llm.ask_json(
         "You read YouTube comments to find what a new documentary on the same story should do better.",
         f"Our episode: {topic.get('topic')}\n{topic.get('angle', '')}\n\nTop comments on the existing videos:\n{text}\n\n"
@@ -65,13 +72,17 @@ def _thumb_advice(ep: Episode, rivals: list, breakouts: list) -> dict:
     if not blocks:
         return {}
     blocks.append({"type": "text", "text": (
-        "Our thumbnail is a real photo darkened on one side, with 2-4 huge words and one big number in an accent "
-        "colour. Looking at these, how should ours stand out next to the competitors in search results, while "
+        "Our thumbnail is one bold picture (usually a glossy generated image, sometimes a real photo) with the "
+        "subject on one side, and on the other side one big number and up to 3 huge words, mostly in yellow. Looking at these, how should ours stand out next to the competitors in search results, while "
         "keeping what makes the breakouts clickable? Reply with JSON: "
         '{"competitors_look":"their colours, faces, text, layout","stand_out":"what ours should do differently",'
         '"color":"#hex accent colour for the number, unlike the competitors\'","side":"left|right (where our text '
         'goes; pick the side the competitors don\'t use)","text_tip":"what the words should say or avoid"}')})
-    return llm.ask_json("You are a YouTube thumbnail designer for documentaries.", blocks, light=True)
+    try:
+        return llm.ask_json("You are a YouTube thumbnail designer for documentaries.", blocks, light=True)
+    except Exception as e:   # advice is a bonus: never stop the episode for it
+        print(f"  thumbnail advice skipped ({str(e)[:120]})", flush=True)
+        return {}
 
 
 def gather(ep: Episode) -> dict:

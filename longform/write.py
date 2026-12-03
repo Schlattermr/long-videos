@@ -9,7 +9,7 @@ import re
 
 from . import channel_stats, competition, coverage, imagegen, llm
 from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
-from .episode import Episode, beat_id, ensure_ids
+from .episode import Episode, beat_id, ensure_ids, num
 
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, or a moment on
 the investigation board (photos, handwriting, stamps, numbers). Use scenes for what people did
@@ -368,10 +368,10 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         for k in ("color", "side"):   # the thumbnail designer's pick, unless the outline chose
             if advice.get(k) and not th.get(k):
                 th[k] = advice[k]
-        planned = sum(int(ch.get("words") or 0) for ch in out["chapters"])
+        planned = sum(int(num(ch.get("words"))) for ch in out["chapters"])
         if planned and not .9 * words <= planned <= 1.15 * words:   # the shares should add up to the episode's length
             for ch in out["chapters"]:
-                ch["words"] = max(60, round(int(ch.get("words") or 0) * words / planned))
+                ch["words"] = max(60, round(num(ch.get("words")) * words / planned))
         for ch in out["chapters"]:
             ch["beats"] = []
         out["_writing"] = True
@@ -402,7 +402,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n"
                 'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}')
         ch["beats"] = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000)["beats"]
-        want, got = int(ch.get("words", 250)), _spoken_words(ch["beats"])
+        want, got = int(num(ch.get("words"), 250)), _spoken_words(ch["beats"])
         if got < SHORT_CHAPTER * want:
             # Chapters tend to come back short of their share, and the episode then runs minutes under
             # its length: one more pass, with more of the story (not padding).
@@ -578,15 +578,16 @@ def factcheck(ep: Episode) -> dict:
             '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{corrected shot} or null}],'
             '"verdict":"pass|fixed"}')
     report = llm.ask_json(system, user, max_tokens=32000, web=True)
-    fixes = {i["id"]: i for i in report.get("issues", [])}
+    fixes = {str(i["id"]): i for i in report.get("issues", []) if isinstance(i, dict) and i.get("id")}
     for ci, ch in enumerate(sc["chapters"]):
         for bi, b in enumerate(ch["beats"]):
             fix = fixes.get(beat_id(ci, bi, b))
             if fix:
                 if fix.get("say"):
                     b["say"] = fix["say"]
-                if fix.get("shot"):
-                    b["shot"] = fix["shot"]
+                if isinstance(fix.get("shot"), dict) and fix["shot"]:
+                    # merged, so a correction that only restates what changed keeps the shot's kind and layout
+                    b["shot"] = (b.get("shot") or {}) | fix["shot"]
     ep.save("script.json", sc)
     ep.save("factcheck.json", report)
     return report

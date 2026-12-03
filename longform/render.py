@@ -6,7 +6,6 @@ music, the captions.
   build/narration.wav, build/mix.wav, build/video.mp4
   final/episode.mp4, final/captions.srt
 """
-import json
 import random
 import re
 import subprocess
@@ -14,7 +13,7 @@ from pathlib import Path
 
 from . import segments, sound
 from .config import CHAPTER_GAP, FPS, MUSIC, MUSIC_VOLUME, TARGET_LUFS
-from .episode import Episode, beat_id
+from .episode import Episode, beat_id, num
 
 
 def ff(*args):
@@ -34,10 +33,10 @@ def plan(ep: Episode) -> list:
     out, t = [], 0.0
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)
-        kind = (beat.get("shot") or {}).get("kind", "board")
+        kind = "scene" if (beat.get("shot") or {}).get("kind") == "scene" else "board"
         spoken = timing.get(bid, {}).get("seconds", 0.0)
-        dur = spoken if spoken else max(float(beat.get("hold") or 0), 2.0)
-        dur += min(2.0, float((beat.get("edit") or {}).get("pause") or 0))   # a pause to let a line land
+        dur = spoken if spoken else max(num(beat.get("hold")), 2.0)
+        dur += min(2.0, max(0.0, num((beat.get("edit") or {}).get("pause"))))   # a pause to let a line land
         if is_chapter_card(beat):
             dur += CHAPTER_GAP
         frames = max(1, round(dur * FPS))

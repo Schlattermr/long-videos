@@ -63,8 +63,10 @@ class Clock:
             t = self.word(spec["on"])
             if t is not None:
                 return round(t, 3)
-        if spec.get("at") is not None:
-            return round(self.s - self.seg + float(spec["at"]) * self.n, 3)
+        try:   # a share of the beat (0-1); anything else written there falls through to the spread
+            return round(self.s - self.seg + min(max(float(spec["at"]), 0.0), 1.0) * self.n, 3)
+        except (KeyError, TypeError, ValueError):
+            pass
         # spread over the first two thirds of the beat
         return round(self.s - self.seg + min(self.n * .66, .15 + i * self.n * .6 / max(n, 1)), 3)
 
@@ -83,7 +85,7 @@ def plan_segments(ep: Episode) -> list:
     segs = []
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)
-        kind = (beat.get("shot") or {}).get("kind", "board")
+        kind = "scene" if (beat.get("shot") or {}).get("kind") == "scene" else "board"
         if not segs or segs[-1]["kind"] != kind:
             segs.append({"kind": kind, "beats": []})
         segs[-1]["beats"].append((bid, beat, tl[bid]))
@@ -109,9 +111,13 @@ def scene_props(ep: Episode, seg: dict) -> dict:
         clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
         actors = []
         for a in sh.get("cast", []):
+            if not isinstance(a, dict) or not a.get("id"):
+                continue   # a malformed cast entry from the script: skip it rather than stop the render
+            if not isinstance(a.get("walk"), (dict, type(None))):
+                a = {k: v for k, v in a.items() if k != "walk"}
             poses = [[clk.start, a.get("pose", "stand")]]
             holds = a.get("holds")
-            for j, ch in enumerate(a.get("then", [])):
+            for j, ch in enumerate(x for x in a.get("then", []) if isinstance(x, dict)):
                 poses.append([clk.at(ch, j + 1, len(a.get("then", [])) + 1), ch.get("pose", "stand")])
             spec = {"id": a["id"], "mark": a.get("mark", "center"), "poses": sorted(poses)}
             if a.get("face") is not None:
@@ -179,6 +185,8 @@ def scene_props(ep: Episode, seg: dict) -> dict:
             else:
                 q["until"] = round(clk.end - .1, 3)
             for it in q.get("items", []) or []:
+                if not isinstance(it, dict):
+                    continue   # a plain string item: the paper shows it with the paper
                 it["at"] = clk.at(it) if (it.get("on") or it.get("at") is not None) else q["at"] + .4 + q["items"].index(it) * .9
                 it.pop("on", None)
             paper.append(q)
@@ -267,6 +275,8 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
         items = []
         raw = copy.deepcopy((beat.get("shot") or {}).get("items", []))
         for i, it in enumerate(raw):
+            if not isinstance(it, dict):
+                continue   # malformed item from the script
             q = {k: v for k, v in it.items() if k not in ("on", "at")}
             q["at"] = clk.at(it, i, len(raw))
             if q.get("type") == "photo":
@@ -357,10 +367,11 @@ def sound_events(ep: Episode) -> list:
         if seg["kind"] == "scene":
             props = scene_props(ep, seg)
             for p in props["paper"]:
-                kind = SCENE_SFX.get(p["type"], "slap")
-                ev.append((t0 + p["at"], "cash" if p["type"] == "counter" and _money(p) else kind))
+                kind = SCENE_SFX.get(p.get("type"), "slap")
+                ev.append((t0 + p["at"], "cash" if p.get("type") == "counter" and _money(p) else kind))
                 for it in p.get("items", []) or []:
-                    ev.append((t0 + it["at"], "scratch"))
+                    if isinstance(it, dict) and it.get("at") is not None:
+                        ev.append((t0 + it["at"], "scratch"))
             for a, b in zip(props["shots"], props["shots"][1:]):
                 if a["set"] != b["set"] or b.get("whip_in"):
                     ev.append((t0 + b["start"] - .2, "whoosh"))
@@ -372,8 +383,8 @@ def sound_events(ep: Episode) -> list:
                 if b.get("whip"):
                     ev.append((t0 + b["start"] - .15, "whoosh"))
                 for it in b["items"]:
-                    kind = BOARD_SFX.get(it["type"], "slap")
-                    ev.append((t0 + it["at"], "cash" if it["type"] == "number" and _money(it) else kind))
+                    kind = BOARD_SFX.get(it.get("type"), "slap")
+                    ev.append((t0 + it["at"], "cash" if it.get("type") == "number" and _money(it) else kind))
                     for row in it.get("items", []) if it.get("type") == "list" else []:
                         if isinstance(row, dict) and row.get("at") is not None:
                             ev.append((t0 + row["at"], "scratch"))

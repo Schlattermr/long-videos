@@ -170,6 +170,7 @@ def main(argv=None):
         built = render.assemble(ep)
         meta = package.package(ep, theme, built)
         record(ep, meta)
+        save_usage(ep)   # the thumbnail ranking's calls, for the release notes
         print(f"Done: {meta['video']} ({meta['seconds'] / 60:.1f} min)", flush=True)
     else:
         ep = Episode(a.slug)

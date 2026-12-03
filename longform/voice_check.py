@@ -9,7 +9,6 @@ the release notes summarise it. Without Cloudflare credentials this does nothing
 """
 import base64
 import difflib
-import json
 import os
 import re
 import subprocess

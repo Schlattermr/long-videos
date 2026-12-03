@@ -1,7 +1,6 @@
 """Everything that goes up with the video: thumbnail, description (with chapters, sources and
 credits), titles and tags, in final/."""
 import hashlib
-import json
 import os
 import re
 import textwrap
@@ -276,6 +275,14 @@ def description(ep: Episode, music_credit: str) -> str:
     tags = hashtags(sc)
     if tags:   # YouTube shows the first three hashtags of a description above the title
         parts += ["", " ".join("#" + t for t in tags)]
+    # YouTube allows 5,000 bytes and no angle brackets: drop sources from the end of the list
+    # (never the chapters, credits or hashtags) until it fits.
+    clean = lambda x: x.replace("<", "").replace(">", "")
+    parts = [clean(p) for p in parts]
+    while len("\n".join(parts).strip().encode()) > 4900 and srcs:
+        last = clean(srcs.pop())
+        if last in parts:
+            parts.remove(last)
     text = "\n".join(parts).strip()
     ep.path("final", "description.txt").write_text(text)
     return text
@@ -370,7 +377,8 @@ def package(ep: Episode, theme: dict, built: dict) -> dict:
     desc = description(ep, built.get("music_credit", ""))
     script_md(ep)
     pk = sc.get("packaging") or {}
-    meta = {"title": sc["title"], "title_options": (pk.get("titles") or [])[1:10] or sc.get("title_options", []),
+    others = [t for t in (pk.get("titles") or sc.get("title_options", [])) if t != sc["title"]][:9]
+    meta = {"title": sc["title"], "title_options": others,
             "thumbnail_options": [f"{t.get('number', '')} {t.get('text', '')}".strip() for t in (pk.get("thumbnails") or [])[MAX_RENDERED:10]],
             "tags": sc.get("tags", []),
             "seconds": built["seconds"], "video": built["file"], "thumbnail": thumb, "thumbnails": thumbs,

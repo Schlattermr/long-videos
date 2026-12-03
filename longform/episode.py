@@ -54,9 +54,39 @@ class Episode:
         return [(ci, bi, b) for ci, ch in enumerate(script["chapters"]) for bi, b in enumerate(ch["beats"])]
 
 
-def ensure_ids(script: dict) -> bool:
-    taken = {b["id"] for ch in script["chapters"] for b in ch["beats"] if b.get("id")}
+def _tidy(beat: dict) -> bool:
+    """Fix the shapes Claude sometimes gets wrong, so no later stage trips on them: a shot that isn't
+    an object, a plain string where a board item belongs (it becomes a handwritten note), and cast,
+    paper or prop entries that aren't objects (dropped). Returns whether anything changed."""
     changed = False
+    shot = beat.get("shot")
+    if not isinstance(shot, dict):
+        beat["shot"], changed = {}, shot is not None
+        shot = beat["shot"]
+    if not isinstance(beat.get("edit"), (dict, type(None))):
+        beat.pop("edit")
+        changed = True
+    for key in ("items", "cast", "paper", "props"):
+        v = shot.get(key)
+        if v is None:
+            continue
+        v = v if isinstance(v, list) else [v]
+        fixed = [({"type": "note", "text": x} if key == "items" and isinstance(x, str) and x.strip() else x) for x in v]
+        fixed = [x for x in fixed if isinstance(x, dict) and (key != "cast" or x.get("id"))]
+        if fixed != shot[key]:
+            shot[key], changed = fixed, True
+    return changed
+
+
+def ensure_ids(script: dict) -> bool:
+    taken = {b["id"] for ch in script["chapters"] for b in ch["beats"] if isinstance(b, dict) and b.get("id")}
+    changed = False
+    for ch in script["chapters"]:
+        beats = [b for b in ch.get("beats") or [] if isinstance(b, dict)]
+        if beats != ch.get("beats"):
+            ch["beats"], changed = beats, True
+        for b in beats:
+            changed = _tidy(b) or changed
     for ci, ch in enumerate(script["chapters"]):
         for bi, b in enumerate(ch["beats"]):
             if not b.get("id"):
@@ -74,3 +104,12 @@ def beat_id(ci: int, bi: int, beat: dict | None = None) -> str:
     if beat and beat.get("id"):
         return beat["id"]
     return f"c{ci:02d}b{bi:03d}"
+
+
+def num(x, default: float = 0.0) -> float:
+    """A number the script gave (Claude may write 300, "300" or "about 300 words"); default if none."""
+    if isinstance(x, (int, float)) and not isinstance(x, bool):
+        return float(x)
+    import re
+    m = re.search(r"-?\d+(?:\.\d+)?", str(x or ""))
+    return float(m.group()) if m else default

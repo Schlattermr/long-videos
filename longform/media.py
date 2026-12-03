@@ -62,12 +62,12 @@ def gather(ep: Episode) -> dict:
     used = {v["landing"] for v in index.values() if v}
     for ci, bi, beat in ep.beats():
         shot = beat.get("shot") or {}
-        if shot.get("kind") != "board":
+        if shot.get("kind") == "scene":   # as segments.py: every shot that isn't a 3D scene is a board
             continue
         bid = beat_id(ci, bi, beat)
         for i, item in enumerate(shot.get("items", [])):
             key = f"{bid}:{i}"
-            if item.get("type") != "photo" or key in index:
+            if not isinstance(item, dict) or item.get("type") != "photo" or key in index:
                 continue
             cands = []
             for q in [item.get("query")] + list(item.get("alt_queries", [])):

@@ -65,8 +65,8 @@ def _video(v: dict, chans: dict) -> dict:
     sn = v["snippet"]
     thumbs = sn.get("thumbnails", {})
     return {"id": v["id"], "title": sn["title"], "channel": sn["channelTitle"],
-            "subs": chans.get(sn["channelId"], 0), "views": int(v["statistics"].get("viewCount") or 0),
-            "seconds": _seconds(v["contentDetails"].get("duration")), "date": sn["publishedAt"][:10],
+            "subs": chans.get(sn["channelId"], 0), "views": int((v.get("statistics") or {}).get("viewCount") or 0),
+            "seconds": _seconds((v.get("contentDetails") or {}).get("duration")), "date": sn["publishedAt"][:10],
             "lang": (sn.get("defaultAudioLanguage") or sn.get("defaultLanguage") or "").lower(),
             "tags": sn.get("tags", [])[:30], "chapters": chapters(sn.get("description", "")),
             "thumb": (thumbs.get("maxres") or thumbs.get("high") or thumbs.get("medium") or {}).get("url", ""),
@@ -86,7 +86,7 @@ def _channels(ids) -> dict:
     ids = list(ids)
     out = {}
     for i in range(0, len(ids), 50):
-        out |= {c["id"]: int(c["statistics"].get("subscriberCount") or 0) for c in
+        out |= {c["id"]: int((c.get("statistics") or {}).get("subscriberCount") or 0) for c in
                 _get("channels", part="statistics", id=",".join(ids[i:i + 50])).get("items", [])}
     return out
 

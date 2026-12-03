@@ -187,16 +187,26 @@ def _ask(system: str, user, max_tokens: int, light: bool, web: bool) -> str:
 
 
 def parse_json(text: str):
-    text = text.strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.M).strip()
-    # Fall back to the first JSON object/array if the model added prose.
-    if not text.startswith(("{", "[")):
-        m = re.search(r"[\[{].*[\]}]", text, flags=re.S)
-        if m:
-            text = m.group(0)
-    # raw_decode stops at the end of the first JSON value, so a note after it doesn't break
-    # the parse. strict=False tolerates raw newlines inside strings.
-    return json.JSONDecoder(strict=False).raw_decode(text)[0]
+    """The JSON in a reply. Claude sometimes writes prose (with [markdown](links)) before it, so
+    every { and [ is tried as a start, objects first, and the longest value that parses wins."""
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.M).strip()
+    dec = json.JSONDecoder(strict=False)   # strict=False tolerates raw newlines inside strings
+    try:
+        return dec.raw_decode(text)[0]   # raw_decode stops at the end of the value: a note after it is fine
+    except ValueError:
+        pass
+    best = None
+    for opener in "{[":
+        for m in re.finditer(re.escape(opener), text):
+            try:
+                val, end = dec.raw_decode(text, m.start())
+            except ValueError:
+                continue
+            if isinstance(val, (dict, list)) and val and (best is None or end - m.start() > best[1]):
+                best = (val, end - m.start())
+        if best:
+            return best[0]
+    raise ValueError(f"no JSON found in the reply ({len(text)} characters)")
 
 
 def image_block(path, max_side: int = 512) -> dict:
@@ -219,15 +229,21 @@ def ask_json(system: str, user, max_tokens: int = 8000, light: bool = False, web
     """Ask for JSON, retrying once. The token budget has a floor so thinking plus the reply
     isn't truncated."""
     max_tokens = max(max_tokens, 16000)
-    last = None
-    for attempt in (1, 2):
-        text = ask(system, user, max_tokens, light, web, plan)
+    text = ask(system, user, max_tokens, light, web, plan)
+    try:
+        return parse_json(text)
+    except Exception as e:
+        print(f"JSON parse failed: {e}\nRaw reply, first 500 chars: {text[:500]!r}", flush=True)
+    if isinstance(user, str) and text.strip():
+        # The answer is there but not as JSON (usually prose after a web search): have it rewritten
+        # as JSON, without searching again, rather than redoing the whole call.
         try:
-            return parse_json(text)
+            return parse_json(ask(system, "This was asked for:\n" + user[-3000:] + "\n\nThe answer came back as prose. "
+                                  "Rewrite it as the JSON asked for, keeping every finding, URL and number. Reply with "
+                                  "the JSON only.\n\nThe answer:\n" + text, max_tokens, light, False, plan))
         except Exception as e:
-            last = e
-            print(f"JSON parse failed (attempt {attempt}): {e}\nRaw reply, first 500 chars: {text[:500]!r}", flush=True)
-    raise last
+            print(f"JSON rewrite failed: {e}; asking again", flush=True)
+    return parse_json(ask(system, user, max_tokens, light, web, plan))
 
 
 def available() -> bool:
