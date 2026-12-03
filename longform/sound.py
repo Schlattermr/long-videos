@@ -44,6 +44,8 @@ def _recorded() -> dict:
             if r.returncode or len(x) < SR // 50:
                 print(f"  sound effect {f.name} skipped (unreadable)", flush=True)
                 continue
+            on = int(np.argmax(np.abs(x) > .25 * np.max(np.abs(x))))   # start at the sound, not the silence before it
+            x = x[max(0, on - int(.005 * SR)):]
             fade = min(len(x), int(.02 * SR))
             x[-fade:] *= np.linspace(1, 0, fade)
             clips.append(x / (np.max(np.abs(x)) or 1) * LEVEL.get(folder.name, .25))
