@@ -335,10 +335,18 @@ def last_frame(mp4: Path, png: Path) -> Path:
 
 
 # What each visual event sounds like (sound.py synthesizes the effects).
-SCENE_SFX = {"tag": "slap", "counter": "slap", "label": "slap", "sticky": "slap", "checklist": "slap", "title": "slap", "stamp": "stamp"}
-BOARD_SFX = {"photo": "slap", "number": "slap", "dots": "slap", "chart": "slap", "timeline": "slap", "list": "slap",
-             "compare": "slap", "chapter": "slap", "title": "slap", "sticky": "slap", "quote": "slap", "stamp": "stamp",
+# Which effect each overlay or board item makes. The specific ones (pin, impact, typewriter, cash)
+# play a recorded sound from assets/sfx/<name>/ when there is one, else the synthesized fallback
+# in sound.FALLBACK, so adding files there upgrades the sound with no other change.
+SCENE_SFX = {"tag": "cash", "counter": "slap", "label": "slap", "sticky": "slap", "checklist": "slap", "title": "impact",
+             "stamp": "stamp"}
+BOARD_SFX = {"photo": "pin", "number": "slap", "dots": "slap", "chart": "slap", "timeline": "typewriter", "list": "slap",
+             "compare": "slap", "chapter": "impact", "title": "impact", "sticky": "slap", "quote": "slap", "stamp": "stamp",
              "note": "scratch", "strike": "scratch"}
+
+
+def _money(item: dict) -> bool:
+    return any("$" in str(item.get(k, "")) for k in ("prefix", "text", "value", "label"))
 
 
 def sound_events(ep: Episode) -> list:
@@ -349,7 +357,8 @@ def sound_events(ep: Episode) -> list:
         if seg["kind"] == "scene":
             props = scene_props(ep, seg)
             for p in props["paper"]:
-                ev.append((t0 + p["at"], SCENE_SFX.get(p["type"], "slap")))
+                kind = SCENE_SFX.get(p["type"], "slap")
+                ev.append((t0 + p["at"], "cash" if p["type"] == "counter" and _money(p) else kind))
                 for it in p.get("items", []) or []:
                     ev.append((t0 + it["at"], "scratch"))
             for a, b in zip(props["shots"], props["shots"][1:]):
@@ -363,7 +372,8 @@ def sound_events(ep: Episode) -> list:
                 if b.get("whip"):
                     ev.append((t0 + b["start"] - .15, "whoosh"))
                 for it in b["items"]:
-                    ev.append((t0 + it["at"], BOARD_SFX.get(it["type"], "slap")))
+                    kind = BOARD_SFX.get(it["type"], "slap")
+                    ev.append((t0 + it["at"], "cash" if it["type"] == "number" and _money(it) else kind))
                     for row in it.get("items", []) if it.get("type") == "list" else []:
                         if isinstance(row, dict) and row.get("at") is not None:
                             ev.append((t0 + row["at"], "scratch"))

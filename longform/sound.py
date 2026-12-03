@@ -1,5 +1,8 @@
-"""Sound design, all synthesized (nothing to license): a whoosh on every whip pan, a paper
-slap when something lands, a stamp thud, a pen scratch when handwriting appears. And the
+"""Sound design: a whoosh on every whip pan, a paper slap when something lands, a stamp thud, a
+pen scratch when handwriting appears, a pin for photos, an impact for chapter cards, typewriter
+keys for timelines and a till for money. All are synthesized (nothing to license) unless a
+recording is in assets/sfx/<effect>/ (whoosh, slap, stamp, scratch, pin, impact, typewriter,
+cash), which then replaces the synthesized sound; several files in one folder take turns. And the
 chain that makes the free voice sound like a narrator (presence EQ, compression, de-essing).
 
 The events come from segments.sound_events (every slap, stamp, scribble and whip, timed to
@@ -15,7 +18,38 @@ SR = 48000
 VOICE_CHAIN = ("highpass=f=70,equalizer=f=220:t=q:w=1:g=-2,equalizer=f=3400:t=q:w=1.3:g=3,"
                "equalizer=f=9000:t=q:w=1:g=1.5,deesser=i=0.35,"
                "acompressor=threshold=-20dB:ratio=3:attack=5:release=90:makeup=3")
-LEVEL = {"whoosh": .22, "slap": .20, "stamp": .38, "scratch": .07}
+LEVEL = {"whoosh": .22, "slap": .20, "stamp": .38, "scratch": .07,
+         "pin": .20, "impact": .40, "typewriter": .12, "cash": .25}
+# Effects that have no synthesized version play this one instead, until a recording is added.
+FALLBACK = {"pin": "slap", "impact": "slap", "typewriter": "scratch", "cash": "slap"}
+MAX_SECONDS = 2.5   # longer recordings are cut (with a short fade) so they don't run over the narration
+
+
+def _recorded() -> dict:
+    """{effect: [samples, ...]} from assets/sfx/<effect>/*.wav|mp3|ogg|flac, peak-normalised to
+    the effect's level. Several files in one folder are used in turn, so a sound doesn't repeat."""
+    import subprocess
+    from .config import SFX_DIR
+    out = {}
+    if not SFX_DIR.exists():
+        return out
+    for folder in sorted(p for p in SFX_DIR.iterdir() if p.is_dir()):
+        clips = []
+        for f in sorted(folder.iterdir()):
+            if f.suffix.lower() not in (".wav", ".mp3", ".ogg", ".flac"):
+                continue
+            r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-t", str(MAX_SECONDS), "-ac", "1", "-ar", str(SR),
+                                "-f", "f32le", "-"], capture_output=True)
+            x = np.frombuffer(r.stdout, dtype="<f4").astype(np.float64)
+            if r.returncode or len(x) < SR // 50:
+                print(f"  sound effect {f.name} skipped (unreadable)", flush=True)
+                continue
+            fade = min(len(x), int(.02 * SR))
+            x[-fade:] *= np.linspace(1, 0, fade)
+            clips.append(x / (np.max(np.abs(x)) or 1) * LEVEL.get(folder.name, .25))
+        if clips:
+            out[folder.name] = clips
+    return out
 
 
 def _lowpass(x: np.ndarray, alpha) -> np.ndarray:
@@ -49,12 +83,17 @@ def _effects(seed: int = 7) -> dict:
 
 def sfx_track(events: list, seconds: float, out: Path) -> Path:
     """A stereo WAV of every effect at its time. Whooshes pan across, the rest sit near the centre."""
-    fx = _effects()
+    fx, rec = _effects(), _recorded()
+    used = {}
     n = int(seconds * SR) + SR
     L, R = np.zeros(n), np.zeros(n)
     rng = np.random.default_rng(3)
     for t, kind in events:
-        x = fx.get(kind)
+        if kind in rec:   # a recording, taking the folder's files in turn
+            x = rec[kind][used.get(kind, 0) % len(rec[kind])]
+            used[kind] = used.get(kind, 0) + 1
+        else:
+            x = fx.get(kind, fx.get(FALLBACK.get(kind, ""), None))
         if x is None:
             continue
         i = int(t * SR)
