@@ -238,10 +238,7 @@ jobs:
             echo; echo "**Description** (paste into YouTube):"; echo '```'; cat "$D/description.txt"; echo '```'
             # Zernio can't set YouTube tags: copy this line into YouTube Studio → the video → Details → Tags (max 500 characters).
             echo; echo "**Tags** (YouTube Studio → the video → Details → Show more → Tags, paste this line):"; echo '```'
-            python -c "import json;t=json.load(open('$D/meta.json')).get('tags',[]);out=[]
-for x in t:
-    if len(', '.join(out+[x]))<=480: out.append(x)
-print(', '.join(out))"; echo '```'
+            python -c "import json;t=json.load(open('$D/meta.json')).get('tags',[]);print(', '.join(x for i,x in enumerate(t) if len(', '.join(t[:i+1]))<=480))"; echo '```'
             echo; echo "Upload captions.srt as English subtitles, and tick 'Altered or synthetic content' (AI voice)."
             NC=$(python -c "from longform.episode import Episode; from longform import voice_check; print(voice_check.summary(Episode('$SLUG')))" 2>/dev/null || true)
             [ -n "$NC" ] && { echo; echo "**$NC**"; }
