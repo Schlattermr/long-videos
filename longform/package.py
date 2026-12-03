@@ -253,8 +253,9 @@ def thumbnail(ep: Episode, theme: dict) -> list:
                 if words or found["logos"]:
                     flagged.append(f)
                     print(f"  thumbnail {i} set aside: text {words[:6]} logos {found['logos']}", flush=True)
-            except Exception as e:
-                print(f"  Cloud Vision check skipped ({str(e)[:120]})", flush=True)
+            except Exception as e:   # e.g. billing off in the Google project: don't ask again this run
+                print(f"  Cloud Vision check skipped for this run ({str(e)[:120]})", flush=True)
+                checked = google_cloud.VISION_PER_RUN
     clean = [f for f in files if f not in flagged]
     ranked = _rank(ep, sc, clean or files) + ([f for f in flagged] if clean else [])
     out = []

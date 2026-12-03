@@ -1,0 +1,146 @@
+"""Check the narration against the script before rendering: Whisper (Cloudflare Workers AI,
+the same free daily allowance as the thumbnails) transcribes each voiced chapter, and the words
+are lined up with the script's.
+
+A beat whose script words mostly aren't heard (a cut-off take, a skipped or garbled line) gets
+its chapter voiced again, once. Small differences (a name spelled differently, numbers written
+as digits) are expected from transcription and only reported. Writes audio/voice-check.json;
+the release notes summarise it. Without Cloudflare credentials this does nothing.
+"""
+import base64
+import difflib
+import json
+import os
+import re
+import subprocess
+
+from .episode import Episode, beat_id
+
+MODEL = os.getenv("CF_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo")
+MIN_COVERAGE = 0.6   # a beat with fewer of its words heard than this is a problem
+MIN_WORDS = 5        # shorter beats are too short to judge
+NUMBER_WORDS = set(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                    "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
+                    "thousand million billion trillion point percent and").split())
+
+
+def available() -> bool:
+    from . import imagegen
+    return imagegen.available()
+
+
+def _words(text: str) -> list:
+    """Lower-case words, without numbers (the script spells them out; Whisper writes digits)."""
+    out = []
+    for w in re.findall(r"[a-z0-9']+", str(text).lower()):
+        w = w.strip("'")
+        if w and not any(c.isdigit() for c in w) and w not in NUMBER_WORDS:
+            out.append(w)
+    return out
+
+
+def transcribe(audio_path) -> str:
+    import requests
+    url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/run/{MODEL}"
+    body = {"audio": base64.b64encode(open(audio_path, "rb").read()).decode(), "language": "en"}
+    r = requests.post(url, json=body, timeout=300, headers={
+        "Authorization": f"Bearer {os.getenv('CLOUDFLARE_API_TOKEN') or 'proxy-injected'}"})
+    reply = r.json()
+    if not reply.get("success", r.ok):
+        raise RuntimeError(f"Workers AI: {reply.get('errors')}")
+    return (reply.get("result") or {}).get("text") or ""
+
+
+def _chapter_audio(ep: Episode, wavs: list) -> str:
+    """The chapter's beats joined into one small MP3 (16 kHz mono) for transcription."""
+    lst = ep.path("audio", "check-list.txt")
+    lst.write_text("".join(f"file '{w}'\n" for w in wavs))
+    out = ep.path("audio", "check-chapter.mp3")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+                    "-ac", "1", "-ar", "16000", "-b:a", "32k", str(out)], check=True)
+    return str(out)
+
+
+def _score(beats: list, heard: str) -> list:
+    """Each beat's share of script words found in the transcript, in order."""
+    script, owner = [], []
+    for k, (_, text) in enumerate(beats):
+        ws = _words(text)
+        script += ws
+        owner += [k] * len(ws)
+    matched = [False] * len(script)
+    for block in difflib.SequenceMatcher(None, script, _words(heard), autojunk=False).get_matching_blocks():
+        for j in range(block.a, block.a + block.size):
+            matched[j] = True
+    out = []
+    for k, (bid, text) in enumerate(beats):
+        idx = [j for j, o in enumerate(owner) if o == k]
+        out.append({"beat": bid, "words": len(idx), "coverage": round(sum(matched[j] for j in idx) / len(idx), 2) if idx else 1.0,
+                    "script": text})
+    return out
+
+
+def check(ep: Episode, revoice: bool = True) -> dict:
+    if not available() or ep.has("audio/voice-check.json"):
+        return ep.load("audio/voice-check.json") if ep.has("audio/voice-check.json") else {}
+    chapters = {}
+    for ci, bi, beat in ep.beats():
+        text = beat.get("say", "").strip()
+        if text:
+            chapters.setdefault(ci, []).append((beat_id(ci, bi, beat), text))
+    report = {"chapters": [], "revoiced": []}
+
+    def run(ci, beats):
+        wavs = [str(ep.path("audio", b + ".wav")) for b, _ in beats]
+        heard = transcribe(_chapter_audio(ep, wavs))
+        scored = _score(beats, heard)
+        bad = [s for s in scored if s["words"] >= MIN_WORDS and s["coverage"] < MIN_COVERAGE]
+        overall = difflib.SequenceMatcher(None, _words(" ".join(t for _, t in beats)), _words(heard), autojunk=False).ratio()
+        return {"chapter": ci, "match": round(overall, 3), "problems": bad}
+
+    for ci, beats in chapters.items():
+        try:
+            res = run(ci, beats)
+        except Exception as e:
+            print(f"  narration check skipped for chapter {ci} ({str(e)[:160]})", flush=True)
+            continue
+        if res["problems"] and revoice:
+            print(f"  narration check: chapter {ci} has {len(res['problems'])} beat(s) not heard as written; voicing it again",
+                  flush=True)
+            from . import voice
+            timing = ep.load("audio/timing.json")
+            for b, _ in beats:   # forget the take, so the chapter is voiced afresh
+                timing.pop(b, None)
+                ep.path("audio", b + ".wav").unlink(missing_ok=True)
+            ep.save("audio/timing.json", timing)
+            voice.voice_episode(ep)
+            report["revoiced"].append(ci)
+            try:
+                res = run(ci, beats) | {"after_revoice": True}
+            except Exception as e:
+                print(f"  narration re-check skipped for chapter {ci} ({str(e)[:160]})", flush=True)
+        report["chapters"].append(res)
+        print(f"  narration check: chapter {ci} matches the script {res['match']:.0%}"
+              + (f", {len(res['problems'])} beat(s) still off" if res["problems"] else ""), flush=True)
+    for f in ("check-list.txt", "check-chapter.mp3"):
+        ep.path("audio", f).unlink(missing_ok=True)
+    ep.save("audio/voice-check.json", report)
+    return report
+
+
+def summary(ep: Episode) -> str:
+    """One line for the release notes ('' when there was no check)."""
+    if not ep.has("audio/voice-check.json"):
+        return ""
+    r = ep.load("audio/voice-check.json")
+    chs = r.get("chapters", [])
+    if not chs:
+        return ""
+    low = min(c["match"] for c in chs)
+    left = [p for c in chs for p in c.get("problems", [])]
+    line = f"Narration check (Whisper): every chapter matches the script at least {low:.0%}"
+    if r.get("revoiced"):
+        line += f"; chapter(s) {', '.join(map(str, r['revoiced']))} were voiced again"
+    if left:
+        line += ". Still worth a listen: " + "; ".join(f"\"{p['script'][:70]}\"" for p in left[:3])
+    return line + "."

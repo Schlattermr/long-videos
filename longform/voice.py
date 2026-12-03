@@ -5,9 +5,7 @@ cut to the voice with no alignment step, and a failed or re-written beat is re-v
 
 Providers: edge (Microsoft's free read-aloud voices) and azure (the same voices through
 Microsoft's official service; AZURE_SPEECH_KEY + AZURE_SPEECH_REGION, 0.5M characters a
-month free), and google (Google Cloud Text-to-Speech, GOOGLE_VOICE, a Chirp 3 HD voice: 1M
-characters a month free; GOOGLE_CLOUD_API_KEY). Each is the others' fallback, so a run doesn't
-die on one outage; google is a different voice, so it comes last unless chosen with TTS_PROVIDER.
+month free). Each is the other's fallback, so a run doesn't die on one outage.
 """
 import asyncio
 import hashlib
@@ -55,12 +53,7 @@ def _azure(text: str, out: Path, voice: str, rate: str):
     out.write_bytes(r.content)
 
 
-def _google(text: str, out: Path, voice: str, rate: str):
-    from . import google_cloud
-    google_cloud.speak(text, out, rate)
-
-
-PROVIDERS = {"edge": _edge, "azure": _azure, "google": _google}
+PROVIDERS = {"edge": _edge, "azure": _azure}
 
 
 def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE, rate: str = RATE) -> Path:
@@ -69,8 +62,6 @@ def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE
     for name in order:
         if name == "azure" and not os.getenv("AZURE_SPEECH_KEY"):
             continue
-        if name == "google" and not (os.getenv("GOOGLE_CLOUD_API_KEY") or os.getenv("GOOGLE_TTS") == "1"):
-            continue   # a different voice from Brian: only with its own key, or GOOGLE_TTS=1
         for attempt in range(4):
             try:
                 tmp = out.with_suffix(".tmp.mp3")

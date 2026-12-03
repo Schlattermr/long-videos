@@ -6,7 +6,7 @@ python -m longform prepare [--topic ...] --slug S --shards N   everything up to 
                                                                (picks up after plan when its files are there)
 python -m longform render-shard <slug> <k>                     render one machine's share of the segments
 python -m longform finish <slug>                               join the segments, mix, package
-python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck voice
+python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck voice voicecheck
                                                           media plan clips assemble package
 """
 import argparse
@@ -15,7 +15,7 @@ import sys
 import time
 from datetime import date
 
-from . import channel_stats, competition, humanize, looks, media, package, render, scenes, voice, write
+from . import channel_stats, competition, humanize, looks, voice_check, media, package, render, scenes, voice, write
 from .config import STATE
 from .episode import Episode, slugify
 
@@ -53,7 +53,8 @@ def save_usage(ep: Episode):
 def produce(ep: Episode) -> dict:
     t0 = time.time()
     theme = scenes.pick_theme(ep.slug, ep.load("script.json").get("theme_name", ""))
-    steps = [("voice", lambda: voice.voice_episode(ep)), ("photos", lambda: media.gather(ep)),
+    steps = [("voice", lambda: voice.voice_episode(ep)), ("narration check", lambda: voice_check.check(ep)),
+             ("photos", lambda: media.gather(ep)),
              ("timeline", lambda: render.plan(ep))]
     for name, fn in steps:
         s = time.time()
@@ -150,6 +151,7 @@ def main(argv=None):
         humanize.humanize(ep)
         write.factcheck(ep)
         voice.voice_episode(ep)
+        voice_check.check(ep)
         media.gather(ep)
         render.plan(ep)
         save_usage(ep)
@@ -175,7 +177,8 @@ def main(argv=None):
               "research": lambda: write.research(ep),
               "script": lambda: write.script(ep), "humanize": lambda: humanize.humanize(ep),
               "factcheck": lambda: write.factcheck(ep),
-              "voice": lambda: voice.voice_episode(ep), "media": lambda: media.gather(ep),
+              "voice": lambda: voice.voice_episode(ep), "voicecheck": lambda: voice_check.check(ep),
+              "media": lambda: media.gather(ep),
               "plan": lambda: render.plan(ep), "segments": lambda: __import__("longform.segments").segments.render_all(ep),
               "assemble": lambda: render.assemble(ep)}.get(a.stage)
         if not fn:
