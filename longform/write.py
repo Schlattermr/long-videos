@@ -363,6 +363,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
             print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
         packaging(ep, out, facts)
         fix_titles(out, facts)
+        choose_hook(out, facts)
         advice = (ep.load("competition.json") if ep.has("competition.json") else {}).get("thumbnail") or {}
         th = out.setdefault("thumbnail", {})
         for k in ("color", "side"):   # the thumbnail designer's pick, unless the outline chose
@@ -383,7 +384,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     # What the chapter writer needs: the story plan. Not the packaging round (ten titles, ten
     # thumbnail ideas with their 3D shots and image prompts, the rejected titles), the tags or the
     # other titles: thousands of tokens that would be sent again with every chapter.
-    skip = ("chapters", "packaging", "title_options", "tags", "hashtags", "_writing")
+    skip = ("chapters", "packaging", "title_options", "tags", "hashtags", "_writing", "hook_options")
     outline = {k: v for k, v in out.items() if k not in skip} | {
         "chapters": [{k: v for k, v in ch.items() if k != "beats"} for ch in out["chapters"]]}
     for ci, ch in enumerate(out["chapters"]):
@@ -539,6 +540,49 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
                         [[t, title_problem(t)] for t in titles if title_problem(t)], "why": pick.get("why", "")}
     print(f"  packaging: {len(good)}/{len(titles)} titles and {len(thumbs)} thumbnails; chose {title!r} with "
           f"{paired[0].get('number', '')} {paired[0]['text']!r}", flush=True)
+
+
+HOOK_STYLES = {
+    "number": "the one number that makes no sense yet, stated flatly",
+    "contradiction": "two true facts that can't both seem true",
+    "moment": "drop the viewer into the single moment everything turned, mid-action",
+    "stakes": "what was about to be lost or won, and by whom",
+    "question": "the question the whole story answers, sharpened so it itches",
+    "reversal": "what everyone believes, and the fact that breaks it",
+}
+
+
+def choose_hook(out: dict, facts: str):
+    """The first five seconds decide whether anyone stays. The outline wrote one hook; the
+    planning model writes one per style, then picks the strongest for this title and thumbnail.
+    The outline's own hook stays in the running, and stays if the round fails."""
+    th = out.get("thumbnail") or {}
+    try:
+        ans = llm.ask_json(SCRIPT_SYSTEM, (
+            f"Title: {out.get('title')}\nThumbnail: {th.get('number', '')} {th.get('text', '')}\n"
+            f"The story: {out.get('ending', '')}\nChapter 0 (the cold open): "
+            f"{(out.get('chapters') or [{}])[0].get('summary', '')}\nThe outline's hook: {out.get('hook', '')}\n\n"
+            f"Fact sheet:\n{facts}\n\n{channel_stats.brief()}"
+            "Write the episode's first line, the hook, in each of these styles:\n"
+            + "".join(f"- {k}: {v}\n" for k, v in HOOK_STYLES.items()) +
+            "Each: at most 14 words, spoken in about five seconds, true to the fact sheet, and it confirms what the "
+            "title and thumbnail promised (that's why they clicked) while opening a question they need answered. "
+            "No greeting, no channel name, no 'in this video', no question the viewer can answer with 'no'.\n"
+            "Then judge all of them, the outline's hook included, as a viewer who just clicked: which one makes "
+            "leaving feel like missing out? Reply with JSON: "
+            '{"hooks":[{"style":"...","line":"..."}],"best":"the winning line, word for word","why":"one sentence"}'),
+            max_tokens=8000, plan=True)
+    except Exception as e:
+        print(f"  hook round skipped ({str(e)[:120]}); keeping the outline's hook", flush=True)
+        return
+    best = str(ans.get("best") or "").strip().strip('"')
+    if best and len(best.split()) <= 16:
+        out["hook_options"] = [h for h in ans.get("hooks", []) if isinstance(h, dict)]
+        if best != out.get("hook"):
+            print(f"  hook: {out.get('hook')!r} -> {best!r} ({ans.get('why', '')})", flush=True)
+        out["hook"] = best
+    else:
+        print(f"  hook round gave no usable line; keeping {out.get('hook')!r}", flush=True)
 
 
 def fix_titles(out: dict, facts: str):

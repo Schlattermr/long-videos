@@ -129,11 +129,11 @@ def _beat_starts(beat_texts: list, words: list) -> list:
     return starts
 
 
-def voice_chapter(texts: list, wavs: list, voice: str, folder: Path) -> list:
+def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take") -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
     start of each beat's first word into one file per beat. Returns each beat's length and its
     words with their times from the start of the beat (so pictures can land on a word)."""
-    take = folder / "take.mp3"
+    take = folder / f"{name}.mp3"   # one file per chapter, so chapters can be voiced at the same time
     words = []
     for attempt in range(4):
         try:
@@ -179,19 +179,28 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
         else:
             chapters.setdefault(ci, []).append((bid, text))
     if TTS_PROVIDER == "edge":
-        for ci, items in chapters.items():
-            key = hashlib.sha1(json.dumps([tag, items]).encode()).hexdigest()[:12]
-            if all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
-                continue
+        def take(job):
+            ci, items, key = job
             print(f"Voicing chapter {ci} ({len(items)} beats) in one take with {voice} at {RATE}", flush=True)
             try:
-                secs = voice_chapter([t for _, t in items], [ep.path("audio", b + ".wav") for b, _ in items], voice, ep.dir / "audio")
-                for (b, t), (sec, ws) in zip(items, secs):
-                    timing[b] = {"seconds": sec, "text": t, "voice": tag, "take": key, "words": ws}
-                ep.save(timing_path, timing)
-                continue
+                secs = voice_chapter([t for _, t in items], [ep.path("audio", b + ".wav") for b, _ in items], voice,
+                                     ep.dir / "audio", name=f"take-{ci:02d}")
+                return ci, items, key, secs
             except Exception as e:
-                print(f"  one-take voicing failed ({str(e)[:160]}); voicing beat by beat", flush=True)
+                print(f"  chapter {ci}: one-take voicing failed ({str(e)[:160]}); voicing it beat by beat", flush=True)
+                return ci, items, key, None
+        jobs = []
+        for ci, items in chapters.items():
+            key = hashlib.sha1(json.dumps([tag, items]).encode()).hexdigest()[:12]
+            if not all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
+                jobs.append((ci, items, key))
+        # Chapters are independent takes: CHAPTER_WORKERS at once (the same audio, a few minutes sooner).
+        with ThreadPoolExecutor(max_workers=max(1, int(os.getenv("CHAPTER_WORKERS", "3")))) as pool:
+            for ci, items, key, secs in pool.map(take, jobs):
+                if secs:
+                    for (b, t), (sec, ws) in zip(items, secs):
+                        timing[b] = {"seconds": sec, "text": t, "voice": tag, "take": key, "words": ws}
+                    ep.save(timing_path, timing)
     todo = [(b, t, ep.path("audio", b + ".wav")) for items in chapters.values() for b, t in items
             if not (timing.get(b, {}).get("text") == t and timing[b].get("voice") in (tag, f"{voice} {RATE}")
                     and ep.path("audio", b + ".wav").exists())]

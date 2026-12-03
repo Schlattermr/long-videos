@@ -75,6 +75,7 @@ def refresh() -> dict:
             if worst:
                 t = worst[0] * v["seconds"]
                 v["biggest_drop_at"] = f"{int(t // 60)}:{int(t % 60):02d}"
+                v["biggest_drop_s"] = round(t, 1)
     stats = {"updated": end, "source": "zernio", "videos": videos}
     _save(stats)
     return stats
@@ -88,6 +89,33 @@ def _save(stats: dict):
 def load() -> dict:
     p = STATE / "channel-stats.json"
     return json.loads(p.read_text()) if p.exists() else {}
+
+
+def _script_for(title: str) -> dict:
+    """The saved narration (STATE/scripts, written when an episode is made) of the episode with
+    this title; the closest title wins, so a small edit in YouTube Studio still matches."""
+    import difflib
+    folder = STATE / "scripts"
+    if not title or not folder.exists():
+        return {}
+    best, score = {}, 0.0
+    for f in folder.glob("*.json"):
+        try:
+            s = json.loads(f.read_text())
+        except ValueError:
+            continue
+        r = difflib.SequenceMatcher(None, title.lower(), str(s.get("title", "")).lower()).ratio()
+        if r > score:
+            best, score = s, r
+    return best if score >= 0.8 else {}
+
+
+def said_at(script: dict, seconds: float) -> str:
+    """The narration line on screen at this time ('' if none)."""
+    for ln in script.get("lines", []):
+        if ln["start"] <= seconds < ln["start"] + ln["seconds"]:
+            return ln["say"]
+    return ""
 
 
 def brief() -> str:
@@ -105,8 +133,12 @@ def brief() -> str:
             parts.append(f"thumbnail CTR {v['ctr']}%")
         if v.get("still_watching_at_30s_pct") is not None:
             parts.append(f"{v['still_watching_at_30s_pct']}% still watching at 0:30")
+        script = _script_for(v.get("title", ""))
         if v.get("biggest_drop_at"):
-            parts.append(f"biggest drop at {v['biggest_drop_at']}")
+            said = said_at(script, v["biggest_drop_s"]) if script and v.get("biggest_drop_s") is not None else ""
+            parts.append(f"biggest drop at {v['biggest_drop_at']}" + (f", during the line \"{said[:160]}\"" if said else ""))
+        if script.get("hook"):
+            parts.append(f"it opened with \"{script['hook']}\"")
         if v.get("traffic"):
             parts.append("from " + ", ".join(f"{k.lower()} {p}%" for k, p in v["traffic"].items()))
         return "- " + "; ".join(parts)

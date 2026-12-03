@@ -15,7 +15,7 @@ import sys
 import time
 from datetime import date
 
-from . import channel_stats, competition, humanize, looks, voice_check, media, package, render, scenes, voice, write
+from . import channel_stats, competition, humanize, looks, visual_check, voice_check, media, package, render, scenes, voice, write
 from .config import STATE
 from .episode import Episode, slugify
 
@@ -30,6 +30,15 @@ def record(ep: Episode, meta: dict):
          "seconds": meta["seconds"], "look": looks.look_for(ep.slug, ep.load("script.json"))["name"],
          "structure": ep.load("script.json").get("structure", "")}]
     p.write_text(json.dumps(done, indent=1, ensure_ascii=False))
+    # The narration with its times, kept privately (STATE is committed to the private repository),
+    # so the channel's retention can be read against what was being said (channel_stats.brief).
+    from .episode import beat_id
+    beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
+    lines = [{"start": t["start"], "seconds": t["seconds"], "chapter": t["chapter"], "say": beats[t["id"]].get("say", "")}
+             for t in ep.load("timeline.json") if beats.get(t["id"], {}).get("say")]
+    (STATE / "scripts").mkdir(parents=True, exist_ok=True)
+    (STATE / "scripts" / f"{ep.slug}.json").write_text(json.dumps(
+        {"title": meta["title"], "hook": ep.load("script.json").get("hook", ""), "lines": lines}, indent=1, ensure_ascii=False))
 
 
 def save_usage(ep: Episode):
@@ -64,6 +73,7 @@ def produce(ep: Episode) -> dict:
     print("== segments and assembly", flush=True)
     built = render.assemble(ep)
     meta = package.package(ep, theme, built)
+    visual_check.check(ep)
     record(ep, meta)
     print(f"Done in {time.time() - t0:.0f}s: {meta['video']} ({meta['seconds'] / 60:.1f} min)", flush=True)
     return meta
@@ -169,8 +179,9 @@ def main(argv=None):
         theme = scenes.pick_theme(ep.slug, ep.load("script.json").get("theme_name", ""))
         built = render.assemble(ep)
         meta = package.package(ep, theme, built)
+        visual_check.check(ep)
         record(ep, meta)
-        save_usage(ep)   # the thumbnail ranking's calls, for the release notes
+        save_usage(ep)   # the thumbnail ranking's and the visual check's calls, for the release notes
         print(f"Done: {meta['video']} ({meta['seconds'] / 60:.1f} min)", flush=True)
     else:
         ep = Episode(a.slug)

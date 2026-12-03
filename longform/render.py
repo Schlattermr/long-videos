@@ -166,30 +166,75 @@ def _ts(s: float) -> str:
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
 
 
+def _chunks(text: str) -> list:
+    """A beat's narration as subtitle lines: sentences, long ones split every 12 words."""
+    chunks = []
+    for sent in re.split(r"(?<=[.!?])\s+", text):
+        words = sent.split()
+        while len(words) > 14:   # keep subtitle lines short
+            chunks.append(" ".join(words[:12]))
+            words = words[12:]
+        if words:
+            chunks.append(" ".join(words))
+    return chunks
+
+
+def _norm(w: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", w.lower())
+
+
+def _chunk_starts(chunks: list, words: list) -> list:
+    """Where each subtitle line starts, in seconds from the beat's start, from the voice
+    service's word times ([word, seconds]): each line's first word lined up with the spoken
+    words. None for a line that couldn't be placed."""
+    import difflib
+    script, first = [], []
+    for c in chunks:
+        first.append(len(script))
+        script += [_norm(w) for w in c.split() if _norm(w)]
+    spoken = [_norm(str(w[0])) for w in words]
+    at = {}
+    for a, b, n in difflib.SequenceMatcher(None, script, spoken, autojunk=False).get_matching_blocks():
+        for k in range(n):
+            at[a + k] = float(words[b + k][1])
+    out = []
+    for i, f in enumerate(first):
+        stop = first[i + 1] if i + 1 < len(first) else len(script)
+        # the line's first matched word; a few unmatched words before it shift it back a little
+        hit = next(((j, at[j]) for j in range(f, stop) if j in at), None)
+        out.append(None if hit is None else max(0.0, hit[1] - 0.35 * (hit[0] - f)))
+    return out
+
+
 def captions(ep: Episode, timeline: list) -> Path:
-    """An SRT for YouTube (uploaded as subtitles, not burned in): each beat's sentences, timed
-    in proportion to their length within the beat's spoken time."""
+    """An SRT for YouTube (uploaded as subtitles, not burned in): each beat's sentences. Each line
+    appears when its first word is spoken (the voice service's word times, saved with the
+    narration) and stays until the next line; without word times, lines share the beat's spoken
+    time in proportion to their length."""
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
+    timing = ep.load("audio/timing.json") if ep.has("audio/timing.json") else {}
     lines, n = [], 0
     for t in timeline:
         text = beats[t["id"]].get("say", "").strip()
         if not text or not t["spoken"]:
             continue
-        chunks = []
-        for sent in re.split(r"(?<=[.!?])\s+", text):
-            words = sent.split()
-            while len(words) > 14:   # keep subtitle lines short
-                chunks.append(" ".join(words[:12]))
-                words = words[12:]
-            if words:
-                chunks.append(" ".join(words))
+        chunks = _chunks(text)
         total = sum(len(c) for c in chunks) or 1
-        at = t["start"]
+        even, acc = [], 0.0
         for c in chunks:
-            d = t["spoken"] * len(c) / total
+            even.append(acc)
+            acc += t["spoken"] * len(c) / total
+        words = (timing.get(t["id"]) or {}).get("words") or []
+        timed = _chunk_starts(chunks, words) if words else [None] * len(chunks)
+        starts = []
+        for k, (w, e) in enumerate(zip(timed, even)):
+            s = w if w is not None else e
+            starts.append(max(s, starts[-1] + 0.3) if starts else s)   # in order, each at least 0.3 s on screen
+        ends = starts[1:] + [t["spoken"]]
+        for c, a, b in zip(chunks, starts, ends):
+            a, b = min(a, t["spoken"] - 0.3), min(max(b, a + 0.3), t["spoken"])
             n += 1
-            lines.append(f"{n}\n{_ts(at)} --> {_ts(at + d)}\n{c}\n")
-            at += d
+            lines.append(f"{n}\n{_ts(t['start'] + a)} --> {_ts(t['start'] + b)}\n{c}\n")
     out = ep.path("final", "captions.srt")
     out.write_text("\n".join(lines))
     return out

@@ -268,6 +268,8 @@ def render_still(ep: Episode, shot: dict, out: Path) -> Path:
 def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
     timing = ep.load("audio/timing.json")
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
+    script = ep.load("script.json")
+    titles = {"episode": script.get("title", ""), "chapters": [c.get("title", "") for c in script.get("chapters", [])]}
     files = {}
     beats = []
     for bid, beat, t in seg["beats"]:
@@ -279,6 +281,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                 continue   # malformed item from the script
             q = {k: v for k, v in it.items() if k not in ("on", "at")}
             q["at"] = clk.at(it, i, len(raw))
+            _fill(q, titles, t.get("chapter"))
             if q.get("type") == "photo":
                 m = media.get(f"{bid}:{i}")
                 if not m:   # no photo found: the caption (or the query) becomes a handwritten note
@@ -311,6 +314,30 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
         data["print"] = "assets/print.png"
         files["print.png"] = print_png
     return data, files
+
+
+def _fill(q: dict, titles: dict, chapter) -> None:
+    """Board items the way the board expects them, whatever shape the script wrote: a number given
+    as text ("$225,000", "6.1B") split into prefix, value and suffix (the board would show NaN);
+    a chapter card or title card without its title given the script's."""
+    if q.get("type") == "number" and not isinstance(q.get("value"), (int, float)):
+        m = re.match(r"\s*([^\d\-.]*)\s*(-?[\d,]*\.?\d+)\s*(.*)", str(q.get("value", "")))
+        if m:
+            digits = m.group(2).replace(",", "")
+            q["value"] = float(digits) if "." in digits else int(digits)
+            pre, suf = m.group(1).strip(), m.group(3).strip()
+            q.setdefault("prefix", pre + " " if len(pre) > 1 and pre[-1].isalpha() else pre)   # "about 40", "$40"
+            q.setdefault("suffix", " " + suf if len(suf) > 1 and suf[0].isalpha() else suf)    # "1.25 billion", "6.1B"
+            if "." in digits:
+                q.setdefault("decimals", len(digits.split(".")[1]))
+        else:   # no number in it at all: show it as a handwritten note instead
+            q.update(type="note", text=str(q.get("value") or q.get("label") or ""))
+    if q.get("type") == "chapter":
+        if not q.get("title") and isinstance(chapter, int) and chapter < len(titles["chapters"]):
+            q["title"] = titles["chapters"][chapter]
+        q.setdefault("number", chapter)
+    if q.get("type") == "title" and not q.get("title"):
+        q["title"] = titles["episode"]
 
 
 def render_board(ep: Episode, seg: dict, out: Path, print_png: Path | None) -> Path:
