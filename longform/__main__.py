@@ -42,8 +42,8 @@ def save_usage(ep: Episode):
     llm.USAGE.clear()
     total = {}
     for c in calls:
-        t = total.setdefault(c["stage"] or "other", {"calls": 0, "input": 0, "output": 0, "web_searches": 0})
-        for k in ("input", "output", "web_searches"):
+        t = total.setdefault(c["stage"] or "other", {"calls": 0, "input": 0, "cached": 0, "output": 0, "web_searches": 0})
+        for k in ("input", "cached", "output", "web_searches"):
             t[k] += c.get(k) or 0
         t["calls"] += 1
     ep.save("usage.json", {"by_stage": total, "calls": calls})

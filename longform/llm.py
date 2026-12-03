@@ -36,6 +36,7 @@ def _note(backend: str, model: str, usage, cost=None, web_requests=0):
     u = usage if isinstance(usage, dict) else (usage.model_dump() if hasattr(usage, "model_dump") else {})
     USAGE.append({"stage": STAGE["name"], "backend": backend, "model": model,
                   "input": (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
+                  "cached": u.get("cache_read_input_tokens") or 0,   # part of input, read from the prompt cache
                   "output": u.get("output_tokens") or 0,
                   "web_searches": (u.get("server_tool_use") or {}).get("web_search_requests", 0) or web_requests,
                   "cost_usd": cost})

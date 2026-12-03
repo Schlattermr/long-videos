@@ -380,7 +380,11 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         ep.save("script.json", out)
     if outline_only:   # the first night stops here (the outline and packaging are saved)
         return out
-    outline = {k: v for k, v in out.items() if k not in ("chapters",)} | {
+    # What the chapter writer needs: the story plan. Not the packaging round (ten titles, ten
+    # thumbnail ideas with their 3D shots and image prompts, the rejected titles), the tags or the
+    # other titles: thousands of tokens that would be sent again with every chapter.
+    skip = ("chapters", "packaging", "title_options", "tags", "hashtags", "_writing")
+    outline = {k: v for k, v in out.items() if k not in skip} | {
         "chapters": [{k: v for k, v in ch.items() if k != "beats"} for ch in out["chapters"]]}
     for ci, ch in enumerate(out["chapters"]):
         if ch.get("beats"):
@@ -568,14 +572,21 @@ def factcheck(ep: Episode) -> dict:
     if ep.has("factcheck.json"):
         return ep.load("factcheck.json")
     sc, sheet = ep.load("script.json"), ep.load("research.json")
-    beats = [{"id": beat_id(ci, bi, b), "say": b.get("say", ""), "shot": b.get("shot"), "facts": b.get("facts", [])}
+    # Only the parts of a shot that can state a fact (board items and paper overlays: numbers, dates,
+    # quotes, labels); the 3D staging (set, camera, cast and poses, props) has none and is most of a
+    # shot's size. A correction to items or paper is merged back into the full shot.
+    def checkable(shot):
+        shot = shot or {}
+        return {k: shot[k] for k in ("kind", "items", "paper") if shot.get(k)}
+    beats = [{"id": beat_id(ci, bi, b), "say": b.get("say", ""), "shot": checkable(b.get("shot")), "facts": b.get("facts", [])}
              for ci, bi, b in ep.beats()]
     system = ("You are a strict fact-checker for a documentary. Check claims against the cited sources and the web. "
               "A claim that is unsupported, exaggerated, or wrong in a number, date or name must be fixed. Opinions and "
               "framing are fine if fair. Quotes must be word for word.")
     user = (f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nScript beats:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
             "Check every beat (narration, and the numbers, dates and quotes in its shot). Reply with JSON: "
-            '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{corrected shot} or null}],'
+            '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{"items" and/or "paper", '
+            'corrected, in full} or null}],'
             '"verdict":"pass|fixed"}')
     report = llm.ask_json(system, user, max_tokens=32000, web=True)
     fixes = {str(i["id"]): i for i in report.get("issues", []) if isinstance(i, dict) and i.get("id")}
