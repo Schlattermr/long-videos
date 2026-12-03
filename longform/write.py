@@ -356,6 +356,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"music_mood":"documentary|tense","look":"optional","cast":{...},"hook":"the five-second first line",'
                 '"ending":"how the last chapter pays off the hook and the final image",'
                 '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
+                '"music_mood":"documentary (calm, building, triumphant) or tense (danger, fraud, collapse): the music under this chapter",'
                 '"facts":["f1"],"sets":["office","street"]}]}')
         out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True)
         if out.get("structure") not in allowed:

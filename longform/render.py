@@ -67,22 +67,78 @@ def narration(ep: Episode, timeline: list) -> Path:
 
 
 def pick_music(ep: Episode) -> Path:
+    """The episode's main track (kept for anything that wants one track)."""
+    return music_plan(ep)[0][2]
+
+
+def music_plan(ep: Episode) -> list:
+    """[(start, end, track)]: a different track for each chapter, so 14 minutes don't sit on one
+    loop. A chapter's mood is its "music_mood" (documentary or tense), else the episode's; tracks
+    are drawn without repeats (a mood that runs out starts over), never the same twice in a row.
+    The cold open shares the first chapter's track."""
     script = ep.load("script.json")
-    mood = script.get("music_mood", "documentary")
-    folder = MUSIC / (mood if (MUSIC / mood).exists() else "documentary")
-    tracks = sorted(folder.glob("*.mp3"))
-    wanted = script.get("music_track")
-    for t in tracks:
-        if wanted and t.stem.lower() == str(wanted).lower():
-            return t
-    return random.Random(ep.slug).choice(tracks)
+    default = script.get("music_mood", "documentary")
+    starts = {}
+    for t in ep.load("timeline.json"):
+        starts.setdefault(t["chapter"], t["start"])
+    end = max(t["start"] + t["seconds"] for t in ep.load("timeline.json"))
+    rng = random.Random(ep.slug)
+    pools, last, plan = {}, None, []
+    chapters = script["chapters"]
+    for ci, ch in enumerate(chapters):
+        if ci == 0 and len(chapters) > 1:
+            continue   # the cold open runs into chapter 1's track
+        mood = ch.get("music_mood") or default
+        folder = MUSIC / (mood if (MUSIC / mood).exists() else "documentary")
+        if not pools.get(folder):
+            pools[folder] = sorted(folder.glob("*.mp3"))
+            rng.shuffle(pools[folder])
+        pool = pools[folder]
+        pick = next((t for t in pool if t != last), pool[0])
+        pool.remove(pick)
+        wanted = script.get("music_track") if ci == 1 else None
+        if wanted:
+            pick = next((t for t in folder.glob("*.mp3") if t.stem.lower() == str(wanted).lower()), pick)
+        start = 0.0 if ci == 1 else starts.get(ci, 0.0)
+        plan.append([start, end, pick])
+        last = pick
+    for k in range(len(plan) - 1):
+        plan[k][1] = plan[k + 1][0]
+    return [tuple(p) for p in plan] or [(0.0, end, sorted((MUSIC / default).glob("*.mp3"))[0])]
+
+
+XFADE = 2.5   # seconds each chapter's track overlaps the next, fading across
+
+
+def music_bed(ep: Episode, total: float) -> tuple:
+    """One music file for the episode: each chapter's track from its start (looped if the chapter
+    is longer), fading out over XFADE into the next. Returns (path, credit lines)."""
+    plan = music_plan(ep)
+    inputs, chains, labels = [], [], []
+    for k, (a, b, track) in enumerate(plan):
+        dur = min(total, b + (XFADE if k < len(plan) - 1 else 0)) - a
+        fade_in = "afade=t=in:d=%.2f," % XFADE if k else ""
+        inputs += ["-stream_loop", -1, "-i", track]
+        chains.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{dur:.3f},asetpts=N/SR/TB,"
+                      f"{fade_in}afade=t=out:st={max(dur - XFADE, 0):.3f}:d={XFADE},adelay={int(a * 1000)}:all=1[m{k}]")
+        labels.append(f"[m{k}]")
+    out = ep.path("build", "music.wav")
+    graph = ";".join(chains) + ";" + "".join(labels) + f"amix=inputs={len(labels)}:duration=longest:normalize=0,atrim=0:{total:.3f}"
+    ff(*inputs, "-filter_complex", graph, "-ar", 48000, "-ac", 2, out)
+    credits = []
+    for _, _, track in plan:
+        c = track.with_suffix(".txt")
+        line = c.read_text().strip() if c.exists() else f"Music: {track.stem}"
+        if line not in credits:
+            credits.append(line)
+    return out, credits
 
 
 def mix(ep: Episode, voice: Path, total: float) -> tuple:
     """The narration through the voice chain (sound.VOICE_CHAIN), the sound effects, and music
-    under it all, looped to length, ducked whenever the narrator speaks and faded at both ends;
+    under it all (a track per chapter, music_bed), ducked whenever the narrator speaks and faded at both ends;
     the whole mix normalised to YouTube's loudness (-14 LUFS)."""
-    track = pick_music(ep)
+    bed, credits = music_bed(ep, total)
     sfx = sound.sfx_track(segments.sound_events(ep), total, ep.path("build", "sfx.wav"))
     # The script's music cues: "drop" cuts the music out under a beat, "swell" lifts it (0.3 s ramps).
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
@@ -94,15 +150,14 @@ def mix(ep: Episode, voice: Path, total: float) -> tuple:
                         f"*min(max(({t['start'] + t['seconds']:.2f}-t)/0.3,0),1))")
     music_cues = f",volume='{'*'.join(cues)}':eval=frame" if cues else ""
     out = ep.path("build", "mix.wav")
-    ff("-i", voice, "-stream_loop", -1, "-i", track, "-i", sfx, "-filter_complex",
+    ff("-i", voice, "-i", bed, "-i", sfx, "-filter_complex",
        f"[1:a]aresample=48000,volume={MUSIC_VOLUME}{music_cues},afade=t=in:d=2,afade=t=out:st={max(total - 4, 0)}:d=4,atrim=0:{total}[m];"
        f"[0:a]aresample=48000,{sound.VOICE_CHAIN},asplit=2[v][key];"
        f"[m][key]sidechaincompress=threshold=0.02:ratio=6:attack=80:release=600[duck];"
        f"[2:a]atrim=0:{total}[fx];"
        f"[v][duck][fx]amix=inputs=3:duration=first:normalize=0,loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11",
        "-ar", 48000, "-ac", 2, out)
-    credit = track.with_suffix(".txt")
-    return out, (credit.read_text().strip() if credit.exists() else f"Music: {track.stem}")
+    return out, "\n".join(credits)
 
 
 # ---------------------------------------------------------------- captions
