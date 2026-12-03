@@ -368,6 +368,10 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         for k in ("color", "side"):   # the thumbnail designer's pick, unless the outline chose
             if advice.get(k) and not th.get(k):
                 th[k] = advice[k]
+        planned = sum(int(ch.get("words") or 0) for ch in out["chapters"])
+        if planned and not .9 * words <= planned <= 1.15 * words:   # the shares should add up to the episode's length
+            for ch in out["chapters"]:
+                ch["words"] = max(60, round(int(ch.get("words") or 0) * words / planned))
         for ch in out["chapters"]:
             ch["beats"] = []
         out["_writing"] = True
@@ -398,6 +402,18 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n"
                 'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}')
         ch["beats"] = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000)["beats"]
+        want, got = int(ch.get("words", 250)), _spoken_words(ch["beats"])
+        if got < SHORT_CHAPTER * want:
+            # Chapters tend to come back short of their share, and the episode then runs minutes under
+            # its length: one more pass, with more of the story (not padding).
+            print(f"  chapter {ci}: {got} of about {want} words; writing it out more fully", flush=True)
+            longer = llm.ask_json(SCRIPT_SYSTEM, user + f"\n\nYour draft had only {got} spoken words:\n"
+                                  + json.dumps(ch["beats"], ensure_ascii=False)
+                                  + f"\n\nWrite the chapter again at about {want} spoken words. Add story, not padding: more "
+                                  "of what happened from the fact sheet (who, the numbers, what it led to), more scenes "
+                                  "and board evidence. Same JSON shape.", max_tokens=32000).get("beats") or []
+            if _spoken_words(longer) > got:
+                ch["beats"] = longer
         spoken = [b for b in ch["beats"] if b.get("say", "").strip()]
         if ci == 0 and spoken and len(spoken[0]["say"].split()) > 16:
             # the hook must be speakable in about five seconds
@@ -412,6 +428,13 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     ensure_ids(out)
     ep.save("script.json", out)
     return out
+
+
+SHORT_CHAPTER = 0.85   # a chapter with fewer than this share of its planned words is written again, once
+
+
+def _spoken_words(beats: list) -> int:
+    return sum(len(str(b.get("say", "")).split()) for b in beats)
 
 
 def _thumb_kinds(out: dict) -> str:

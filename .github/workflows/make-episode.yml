@@ -213,7 +213,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: prepared, path: episodes}
       - uses: actions/download-artifact@v4
-        with: {pattern: "segments-*", path: "episodes/${{ needs.prepare.outputs.slug }}/segments", merge-multiple: true}
+        # Uploaded from episodes/*/segments/, so stored as <slug>/segments/...: extract into episodes/.
+        with: {pattern: "segments-*", path: episodes, merge-multiple: true}
+      - name: Check the rendered segments arrived
+        run: |
+          n=$(ls episodes/${{ needs.prepare.outputs.slug }}/segments/*.mp4 2>/dev/null | wc -l)
+          echo "$n rendered segments downloaded"
+          [ "$n" -gt 0 ] || { echo "::error::No rendered segments found; refusing to re-render everything here"; find episodes -maxdepth 4 -type d; exit 1; }
       - name: Install
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
