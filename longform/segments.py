@@ -265,6 +265,17 @@ def render_still(ep: Episode, shot: dict, out: Path) -> Path:
 
 # ---------------------------------------------------------------- board segments (HyperFrames)
 
+# How a board takes over from a 3D scene, varied so the cut isn't always the same move: "left"
+# (the scene's last frame taped on the left, the camera pulls back from it and travels right),
+# "pull" (pulls far back to show the print on the board, a breath, then on), "drop" (a cut to the
+# board, the print slapped on beside the first evidence), or "none" (a clean cut, no print).
+PRINT_STYLES = ("left", "none", "pull", "drop", "none", "pull", "left", "drop", "none", "pull")
+
+
+def print_style(seg: dict) -> str:
+    return PRINT_STYLES[int(hashlib.sha1(seg["beats"][0][0].encode()).hexdigest(), 16) % len(PRINT_STYLES)]
+
+
 def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
     timing = ep.load("audio/timing.json")
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
@@ -308,7 +319,11 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
         beats.append({"start": clk.start, "end": clk.end, "items": items,
                       "whip": (beat.get("edit") or {}).get("transition") == "whip"})
     look = looks.look_for(ep.slug, ep.load("script.json"))
+    shown = [b for b in beats if b["items"]]
     data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats, "exit_whip": bool(seg.get("before_scene")),
+            "print_style": print_style(seg),
+            # the whole board at the end, as a recap: asked for ("recap": true), the outro, or a long run of evidence
+            "recap": any((b.get("shot") or {}).get("recap") for _, b, _ in seg["beats"]) or len(shown) >= 5,
             "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]]}
     if print_png:
         data["print"] = "assets/print.png"
@@ -418,6 +433,8 @@ def sound_events(ep: Episode) -> list:
     return sorted((round(max(0.0, t), 3), k) for t, k in ev)
 
 
+FADE_IN, FADE_OUT = 1.0, 2.5   # seconds: the episode fades up from black and, after the outro, down to it
+
 SCENE_COST, BOARD_COST = 1.0, .35   # rough render cost per second of video (3D is the slow part)
 
 
@@ -457,9 +474,12 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
             outs.append(out)
             prev_out = out
             continue
-        prev_print = prev_out if seg["kind"] == "board" and n and segs[n - 1]["kind"] == "scene" else None
+        prev_print = prev_out if (seg["kind"] == "board" and n and segs[n - 1]["kind"] == "scene"
+                                  and print_style(seg) != "none") else None
         spec = scene_props(ep, seg) if seg["kind"] == "scene" else board_data(ep, seg, None)[0]
-        sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None)
+        fade = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
+            (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "")
+        sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None, fade)
         sig_file = out.with_suffix(".sig")
         kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free
         if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:
@@ -478,7 +498,7 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
                 png = last_frame(prev_print, out.with_suffix(".print.png")) if prev_print else None
                 raw = render_board(ep, seg, out, png)
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-vf",
-                            f"fps={FPS},tpad=stop_mode=clone:stop_duration=2,scale=1920:1080,setsar=1,format=yuv420p",
+                            f"fps={FPS},tpad=stop_mode=clone:stop_duration=2,scale=1920:1080,setsar=1{fade},format=yuv420p",
                             "-frames:v", str(seg["frames"]), *ENC, str(out)], check=True)
             raw.unlink(missing_ok=True)
             sig_file.write_text(sig)

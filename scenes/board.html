@@ -64,8 +64,9 @@ function torn(amp = 1.4, n = 28) {
 function add(html, x, y, w, h, rot, cls = "item") {
   const d = document.createElement("div"); d.className = cls; d.innerHTML = html;
   Object.assign(d.style, { left: x + "px", top: y + "px", width: w ? w + "px" : "auto", height: h ? h + "px" : "auto", transform: `rotate(${rot}deg)` });
-  world.appendChild(d); return d;
+  world.appendChild(d); ADDED.push(d); return d;
 }
+const ADDED = [];   // every item element, in order: an item's real size is measured from it
 function hide(el, at) { tl.set(el, { opacity: 0 }, 0); }
 function slap(el, at, rot) {
   hide(el, at);
@@ -230,12 +231,18 @@ const SIZES = { photo: [900, 600], number: [880, 420], dots: [1200, 760], chart:
 const CAM = [];
 let X = 300;
 const clusters = [];
+const PS = DATA.print_style || "left";
+let printBox = null;
 if (DATA.print) {
-  const el = add(`<div class="paper" style="position:absolute;inset:0;clip-path:${torn(.6)}"></div><img src="${DATA.print}" style="position:absolute;inset:18px;width:calc(100% - 36px);height:calc(100% - 36px);object-fit:cover">`, X, 300, 1000, 580, -3, "item photo");
-  tape(el, 1000);
-  tl.fromTo(el, { rotation: 0 }, { rotation: -3, duration: .9, ease: "power2.inOut" }, .05);
-  CAM.push([0, X + 500, 590, 1.86, 0], [.9, X + 700, 620, .9, 0]);
-  X += 1250;
+  const drop = PS === "drop", w = drop ? 760 : 1000, h = drop ? 440 : 580, y = drop ? 200 : 300;
+  const el = add(`<div class="paper" style="position:absolute;inset:0;clip-path:${torn(.6)}"></div><img src="${DATA.print}" style="position:absolute;inset:18px;width:calc(100% - 36px);height:calc(100% - 36px);object-fit:cover">`, X, y, w, h, -3, "item photo");
+  tape(el, w);
+  printBox = { x: X, y, w, h };
+  if (drop) { slap(el, .02, -3); CAM.push([0, X + 620, 520, .95, -.6]); }   // a cut to the board, the print slapped on beside the first evidence
+  else tl.fromTo(el, { rotation: 0 }, { rotation: -3, duration: .9, ease: "power2.inOut" }, .05);
+  if (PS === "pull") CAM.push([0, X + 500, 590, 1.86, 0], [1.3, X + 900, 700, .5, 1.5], [2.1, X + 950, 700, .52, 1.2]);
+  else if (PS === "left") CAM.push([0, X + 500, 590, 1.86, 0], [.9, X + 700, 620, .9, 0]);
+  X += drop ? 900 : 1250;
 }
 for (const beat of DATA.beats) {
   const items = beat.items ?? [];
@@ -260,7 +267,8 @@ for (const beat of DATA.beats) {
 }
 // red string pinned between one piece of evidence and the next, pulled tight as the next lands
 function string(a, b, at) {
-  const x1 = a.x + a.w / 2, y1 = a.y + (a.h || 120) * .85, x2 = b.x + b.w / 2, y2 = b.y + 20;
+  // pinned just outside each piece (below the first, above the next, off the tape), never on its words
+  const x1 = a.x + a.w / 2, y1 = a.y + (a.h || 120) + 24, x2 = b.x + b.w * .3, y2 = b.y - 24;
   const sag = 60 + Math.abs(x2 - x1) * .08, mx = (x1 + x2) / 2, my = Math.max(y1, y2) + sag;
   const left = Math.min(x1, x2) - 20, top = Math.min(y1, y2) - 20;
   ink(`M${x1 - left},${y1 - top} Q${mx - left},${my - top} ${x2 - left},${y2 - top}`, left, top, Math.abs(x2 - x1) + 40, Math.max(y1, y2) - top + sag + 40, "#b3262c", 4, at, .45);
@@ -271,7 +279,12 @@ function string(a, b, at) {
 }
 let prev = CAM.length ? CAM[CAM.length - 1] : null;
 clusters.forEach((c, k) => {
-  c.items.forEach((it, i) => (R[it.type] || R.note)(it, c.boxes[i], c));
+  c.items.forEach((it, i) => {
+    const before = ADDED.length;
+    (R[it.type] || R.note)(it, c.boxes[i], c);
+    const el = ADDED[before], b = c.boxes[i];
+    if (el && b && !b.h) b.h = el.offsetHeight || 0;   // a note or list grows with its text: use its real height
+  });
   const solid = c.items.map((it, i) => [it, c.boxes[i]]).filter(([it, b]) => !["stamp", "strike"].includes(it.type) && b.w > 0);
   solid.forEach(([it, b], i) => { if (i) string(solid[i - 1][1], b, it.at + .25); });
   // don't arrive at an empty patch of board: wait until just before the first item appears
@@ -283,12 +296,29 @@ clusters.forEach((c, k) => {
   prev = [Math.max(arrive[0] + .1, c.beat.end), c.cx + 40, c.cy + 10, c.zoom * 1.03, 0];
   CAM.push(prev);
 });
+// the whole board as a recap: once the last piece is up, the camera pulls back to show it all
+if (DATA.recap && clusters.length) {
+  const all = clusters.flatMap(c => c.boxes.filter(b => b.w > 0));
+  if (printBox) all.push(printBox);
+  const x0 = Math.min(...all.map(b => b.x)), x1 = Math.max(...all.map(b => b.x + b.w));
+  const y0 = Math.min(...all.map(b => b.y)), y1 = Math.max(...all.map(b => b.y + (b.h || 200)));
+  const last = Math.max(...clusters.flatMap(c => c.items.map(it => it.at ?? 0)));
+  const z = Math.max(.12, Math.min(.9, 1700 / (x1 - x0 + 200), 950 / (y1 - y0 + 200)));
+  const tr = Math.max(last + 1.4, D - 4), end = DATA.exit_whip ? D - .25 : D;
+  if (end - tr >= 2.4) {
+    CAM.sort((a, b) => a[0] - b[0]);
+    const here = camAt(tr);
+    for (let i = CAM.length - 1; i >= 0; i--) if (CAM[i][0] > tr) CAM.splice(i, 1);
+    CAM.push([tr, ...here], [tr + 2.2, (x0 + x1) / 2, (y0 + y1) / 2, z, 0], [end, (x0 + x1) / 2 + 30, (y0 + y1) / 2, z * 1.03, 0]);
+  }
+}
 CAM.sort((a, b) => a[0] - b[0]);
 if (!CAM.length) CAM.push([0, 960, 540, 1, 0]);
 if (CAM[0][0] > 0) CAM.unshift([0, ...CAM[0].slice(1)]);
 
 const cam = { t: 0 };
-const lerp = (a, b, u) => a + (b - a) * u, ez = u => u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+function lerp(a, b, u) { return a + (b - a) * u; }
+function ez(u) { return u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; }
 function camAt(t) {
   let i = CAM.findIndex(k => k[0] > t); if (i < 0) i = CAM.length;
   const a = CAM[Math.max(0, i - 1)], b = CAM[Math.min(CAM.length - 1, i)];
@@ -301,7 +331,7 @@ function applyCam(t) {
   const hx = Math.sin(t * .7) * 9 + Math.sin(t * 1.9) * 3, hy = Math.cos(t * .6) * 7;
   world.style.transform = `translate(960px,540px) rotate(${r}deg) scale(${z}) translate(${-x + hx}px,${-y + hy}px)`;
   // motion blur while the camera travels; a whip out of the board into the next scene
-  const speed = Math.hypot(x - x0, y - y0) * z + Math.abs(z - z0) * 900;
+  const speed = Math.hypot(x - x0, y - y0) * z + Math.abs(z - z0) * 350;   // zooms blur less than travel
   const whip = DATA.exit_whip ? Math.pow(Math.max(0, 1 - (D - t) / .22), 2) : 0;
   const blur = Math.min(14, speed * .35) + whip * 22;
   stage.style.filter = blur > .4 ? `blur(${blur.toFixed(1)}px)` : "none";

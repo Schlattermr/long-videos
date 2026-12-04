@@ -106,6 +106,9 @@ def scan(ep: Episode, only: set | None = None) -> list:
     folder = ep.path("build", "check")
     folder.mkdir(parents=True, exist_ok=True)
     out = {}
+    from .segments import FADE_IN, FADE_OUT
+    spans = [(w, a, b) for w, a, b in spans   # the episode's own fade in from black and out to it
+             if not (a < 0.1 and b <= FADE_IN + 0.3) and not (a >= total - FADE_OUT - 0.5)]
     for what, a, b in spans:
         for t in timeline:
             lo, hi = max(a, t["start"]), min(b, t["start"] + t["seconds"])
