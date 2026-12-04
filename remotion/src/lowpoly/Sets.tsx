@@ -2,6 +2,7 @@ import React, {useMemo} from 'react';
 import * as THREE from 'three';
 import {finish, rounded} from './Finish';
 import * as D from './Detail';
+import {surface, chartTex, boardTex, Surf} from './Surfaces';
 import {Decor, Prop} from './Variety';
 
 // The low-poly set library. Every set is centred on the origin with the floor at y = 0 and
@@ -81,16 +82,21 @@ const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({time = 'd
 			castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} shadow-camera-left={-8} shadow-camera-right={8} shadow-camera-top={8} shadow-camera-bottom={-8} />
 	</>
 );
-const Floor: React.FC<{c: string; s?: number}> = ({c, s = 40}) => (
-	<mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={flat(c)}><planeGeometry args={[s, s]} /></mesh>
+const Floor: React.FC<{c: string; s?: number; kind?: Surf}> = ({c, s = 40, kind}) => (
+	<mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={kind ? surface(kind, c, s, s) : flat(c)}><planeGeometry args={[s, s]} /></mesh>
 );
-const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: number; o?: SetOpts; decor?: number[] | false}> = ({wall, floor, w = 12, d = 7, h = 4.2, o, decor = false}) => (
+const Wall: React.FC<{s: V3; p: V3; c: string; kind?: Surf}> = ({s, p, c, kind}) => (
+	<mesh position={p} receiveShadow castShadow geometry={rounded(s)}
+		material={kind ? surface(kind, c, s[0] > s[2] ? s[0] : s[2], s[1]) : flat(c)} />
+);
+// fk / wk: the floor's and the walls' surface (wood, tile, carpet, brick, ...)
+const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: number; o?: SetOpts; decor?: number[] | false; fk?: Surf; wk?: Surf}> = ({wall, floor, w = 12, d = 7, h = 4.2, o, decor = false, fk, wk = 'plaster'}) => (
 	<group>
 		{decor && o?.variant !== undefined ? <Decor variant={o.variant} back={-d / 2} width={w} avoid={decor} /> : null}
-		<Floor c={o?.floor ?? floor} />
-		<Box s={[w, h, .2]} p={[0, h / 2, -d / 2]} c={wall} />
-		<Box s={[.2, h, d]} p={[-w / 2, h / 2, 0]} c={wall} />
-		<Box s={[.2, h, d]} p={[w / 2, h / 2, 0]} c={wall} />
+		<Floor c={o?.floor ?? floor} kind={fk} />
+		<Wall s={[w, h, .2]} p={[0, h / 2, -d / 2]} c={wall} kind={wk} />
+		<Wall s={[.2, h, d]} p={[-w / 2, h / 2, 0]} c={wall} kind={wk} />
+		<Wall s={[.2, h, d]} p={[w / 2, h / 2, 0]} c={wall} kind={wk} />
 		<D.Trim w={w} d={d} h={h} c="#efe9df" />
 	</group>
 );

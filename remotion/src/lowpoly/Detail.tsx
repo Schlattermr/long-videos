@@ -338,3 +338,602 @@ export const Bench: React.FC = () => (
 export const Bin: React.FC = () => (
 	<group><Cy r={.2} r2={.17} h={.75} p={[0, .375, 0]} c="#2f4a3a" n={18} /><Cy r={.21} h={.05} p={[0, .77, 0]} c="#22352a" n={18} /></group>
 );
+
+// ------------------------------------------------------------ clutter and dressing
+// Smaller things that make a room look lived in. Wall pieces face +z with their back at z = 0.
+
+const At: React.FC<{p: V3; r?: number; s?: number; children: React.ReactNode}> = ({p, r = 0, s = 1, children}) => <group position={p} rotation={[0, r, 0]} scale={s}>{children}</group>;
+const pick = (seed: number) => { let s = seed * 7919 + 17; return () => ((s = (s * 16807) % 2147483647) / 2147483647); };
+const BOOKS = ['#8c2f39', '#1d4e89', '#2a6b4f', '#c49a3a', '#3b3346', '#d9cdb8', '#a8573a', '#22252f', '#5a6b8c', '#e9e4da'];
+
+export const FilingCabinet: React.FC<{p: V3; r?: number; c?: string; drawers?: number}> = ({p, r, c = '#8a9099', drawers = 4}) => (
+	<At p={p} r={r}>
+		<B s={[.48, drawers * .33, .6]} p={[0, drawers * .165, 0]} c={c} rough={.45} />
+		{Array.from({length: drawers}, (_, k) => <group key={k}>
+			<B s={[.42, .29, .02]} p={[0, .18 + k * .33, .305]} c={c} rough={.4} />
+			<B s={[.16, .025, .03]} p={[0, .26 + k * .33, .325]} c="#d0d4dc" rough={.25} />
+			<B s={[.08, .04, .01]} p={[0, .14 + k * .33, .318]} c="#f4f1ea" />
+		</group>)}
+	</At>
+);
+
+export const Bookshelf: React.FC<{p: V3; r?: number; w?: number; h?: number; c?: string; seed?: number}> = ({p, r, w = 1.2, h = 2, c = '#5a3a26', seed = 1}) => {
+	const rnd = pick(seed), shelves = Math.round(h / .4), items: React.ReactNode[] = [];
+	for (let s = 0; s < shelves; s++) {
+		const y = .05 + s * (h - .05) / shelves + .02; let x = -w / 2 + .06;
+		while (x < w / 2 - .1) {
+			const t = rnd();
+			if (t < .08) { items.push(<Cy key={items.length} r={.05} h={.14} p={[x + .06, y + .07, 0]} c={BOOKS[Math.floor(rnd() * 4)]} n={14} />); x += .15; continue; }
+			if (t < .14) { x += .12 + rnd() * .15; continue; }
+			const n = 3 + Math.floor(rnd() * 6);
+			for (let k = 0; k < n && x < w / 2 - .08; k++) {
+				const bw = .03 + rnd() * .03, bh = .2 + rnd() * .1, lean = k === n - 1 && rnd() < .3 ? .18 : 0;
+				items.push(<B key={items.length} s={[bw, bh, .2 + rnd() * .04]} p={[x + bw / 2 + lean * .3, y + bh / 2, .01]} rz={-lean} c={BOOKS[Math.floor(rnd() * BOOKS.length)]} rough={.8} />);
+				x += bw + .004;
+			}
+			x += .02;
+		}
+	}
+	return (
+		<At p={p} r={r}>
+			<B s={[w, h, .03]} p={[0, h / 2, -.14]} c={c} />
+			{[-1, 1].map((s) => <B key={s} s={[.04, h, .3]} p={[s * (w / 2 - .02), h / 2, 0]} c={c} />)}
+			{Array.from({length: shelves + 1}, (_, s) => <B key={s} s={[w - .04, .03, .3]} p={[0, .03 + s * (h - .05) / shelves, 0]} c={c} />)}
+			{items}
+		</At>
+	);
+};
+
+export const Whiteboard: React.FC<{p: V3; r?: number; w?: number; h?: number; seed?: number}> = ({p, r, w = 1.8, h = 1.1, seed = 1}) => {
+	const rnd = pick(seed);
+	return (
+		<At p={p} r={r}>
+			<B s={[w + .06, h + .06, .03]} p={[0, 0, .015]} c="#b9bcc2" rough={.3} />
+			<mesh position={[0, 0, .032]} material={finish('#f7f7f4', '#000000', .2)}><planeGeometry args={[w, h]} /></mesh>
+			{Array.from({length: 7}, (_, i) => <B key={i} s={[.2 + rnd() * w * .4, .018, .004]} p={[-w / 2 + .15 + rnd() * w * .45, h / 2 - .15 - i * .12, .035]} c={i < 2 ? '#1d4e89' : i < 5 ? '#22252f' : '#c1272d'} />)}
+			<mesh position={[w * .25, -h * .1, .035]} material={finish('#2a9d8f')}><ringGeometry args={[.16, .18, 24]} /></mesh>
+			<B s={[w * .6, .03, .08]} p={[0, -h / 2 - .03, .05]} c="#b9bcc2" />
+			{['#c1272d', '#1d4e89', '#22252f'].map((m, i) => <Cy key={m} r={.012} h={.12} p={[-.2 + i * .15, -h / 2 + .005, .06]} rot={[0, 0, Math.PI / 2]} c={m} n={8} />)}
+		</At>
+	);
+};
+
+export const WaterCooler: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		<B s={[.32, .95, .32]} p={[0, .475, 0]} c="#e9e4da" rough={.4} />
+		<B s={[.2, .12, .04]} p={[0, .78, .16]} c="#bfc4cc" />
+		{[-1, 1].map((s) => <B key={s} s={[.03, .05, .04]} p={[s * .05, .74, .18]} c={s < 0 ? '#2a6bc1' : '#c1272d'} />)}
+		<mesh position={[0, 1.15, 0]} material={new THREE.MeshStandardMaterial({color: '#8fc8ee', transparent: true, opacity: .55, roughness: .05})}><cylinderGeometry args={[.14, .14, .42, 20]} /></mesh>
+		<Cy r={.06} h={.06} p={[0, .97, 0]} c="#8fc8ee" />
+	</At>
+);
+
+export const CoatRack: React.FC<{p: V3; r?: number; coat?: string}> = ({p, r, coat = '#3a3346'}) => (
+	<At p={p} r={r}>
+		<Cy r={.2} r2={.22} h={.04} p={[0, .02, 0]} c="#2a1e14" />
+		<Cy r={.025} h={1.75} p={[0, .9, 0]} c="#4a2f22" n={10} />
+		{[0, 1, 2, 3].map((k) => <Cy key={k} r={.012} h={.18} p={[Math.cos(k * 1.57) * .07, 1.72, Math.sin(k * 1.57) * .07]} rot={[Math.sin(k * 1.57) * .9, 0, -Math.cos(k * 1.57) * .9]} c="#2a1e14" n={6} />)}
+		<B s={[.36, .8, .14]} p={[.06, 1.26, .08]} c={coat} rough={.95} rz={.05} />
+		<Cy r={.13} r2={.15} h={.1} p={[-.08, 1.8, -.05]} c="#5a4030" />
+	</At>
+);
+
+export const PaperStack: React.FC<{p: V3; r?: number; n?: number}> = ({p, r = 0, n = 6}) => (
+	<At p={p} r={r}>
+		{Array.from({length: n}, (_, i) => <B key={i} s={[.21, .006, .297]} p={[Math.sin(i * 2.3) * .01, .003 + i * .007, Math.cos(i * 1.7) * .01]} r={Math.sin(i * 3.1) * .06} c={i === n - 1 ? '#f4f1ea' : '#e9e4da'} />)}
+	</At>
+);
+
+export const Binders: React.FC<{p: V3; r?: number; n?: number; seed?: number}> = ({p, r, n = 5, seed = 2}) => {
+	const rnd = pick(seed);
+	return (
+		<At p={p} r={r}>
+			{Array.from({length: n}, (_, i) => { const c = BOOKS[Math.floor(rnd() * 6)]; return <group key={i}>
+				<B s={[.06, .3, .26]} p={[-n * .033 + i * .066, .15, 0]} c={c} rough={.5} />
+				<B s={[.062, .06, .1]} p={[-n * .033 + i * .066, .2, .085]} c="#f4f1ea" />
+			</group>; })}
+		</At>
+	);
+};
+
+export const DeskLamp: React.FC<{p: V3; r?: number; on?: boolean; c?: string}> = ({p, r, on = true, c = '#22252f'}) => (
+	<At p={p} r={r}>
+		<Cy r={.08} h={.025} p={[0, .012, 0]} c={c} />
+		<Cy r={.012} h={.32} p={[0, .17, -.04]} rot={[-.35, 0, 0]} c={c} n={8} />
+		<Cy r={.012} h={.26} p={[0, .38, .04]} rot={[.9, 0, 0]} c={c} n={8} />
+		<Cy r={.035} r2={.09} h={.13} p={[0, .4, .16]} rot={[.6, 0, 0]} c={c} />
+		{on ? <><mesh position={[0, .35, .2]} material={glowMat('#ffe2a8')}><sphereGeometry args={[.03, 10, 8]} /></mesh>
+			<pointLight position={[0, .3, .25]} intensity={.8} distance={1.6} color="#ffd9a0" /></> : null}
+	</At>
+);
+
+export const WallClock: React.FC<{p: V3; r?: number; s?: number; t?: number}> = ({p, r, s = 1, t = 0}) => (
+	<At p={p} r={r} s={s}>
+		<Cy r={.2} h={.05} p={[0, 0, .025]} rot={[Math.PI / 2, 0, 0]} c="#22252f" n={28} />
+		<Cy r={.18} h={.052} p={[0, 0, .028]} rot={[Math.PI / 2, 0, 0]} c="#f4f1ea" n={28} />
+		{Array.from({length: 12}, (_, k) => <B key={k} s={[.012, k % 3 ? .02 : .035, .004]} p={[Math.sin(k * Math.PI / 6) * .15, Math.cos(k * Math.PI / 6) * .15, .056]} rz={-k * Math.PI / 6} c="#22252f" />)}
+		<group position={[0, 0, .058]} rotation={[0, 0, -2.1 - t * .002]}><B s={[.016, .1, .004]} p={[0, .045, 0]} c="#22252f" /></group>
+		<group position={[0, 0, .06]} rotation={[0, 0, -5.2 - t * .1]}><B s={[.01, .14, .004]} p={[0, .065, 0]} c="#22252f" /></group>
+		<group position={[0, 0, .062]} rotation={[0, 0, -t * 6.28 / 60]}><B s={[.004, .15, .003]} p={[0, .06, 0]} c="#c1272d" /></group>
+	</At>
+);
+
+// a framed picture: frame, mount and a simple painted scene (sky, hills, sun) or an abstract
+export const Frame: React.FC<{p: V3; r?: number; w?: number; h?: number; c?: string; art?: string; seed?: number}> = ({p, r, w = .8, h = .6, c = '#2a2420', art = '#5a8cb8', seed = 1}) => {
+	const rnd = pick(seed), abstract = rnd() < .5;
+	return (
+		<At p={p} r={r}>
+			<B s={[w, h, .04]} p={[0, 0, .02]} c={c} rough={.4} />
+			<mesh position={[0, 0, .041]} material={finish('#f4f1ea')}><planeGeometry args={[w - .08, h - .08]} /></mesh>
+			<mesh position={[0, 0, .042]} material={finish(art)}><planeGeometry args={[w - .16, h - .16]} /></mesh>
+			{abstract
+				? [0, 1, 2].map((k) => <mesh key={k} position={[(rnd() - .5) * (w - .3), (rnd() - .5) * (h - .3), .043 + k * .001]} material={finish(BOOKS[Math.floor(rnd() * BOOKS.length)])}><circleGeometry args={[.05 + rnd() * .1, 20]} /></mesh>)
+				: <>
+					<mesh position={[0, -(h - .16) * .25, .043]} material={finish('#3f7d58')}><planeGeometry args={[w - .16, (h - .16) * .5]} /></mesh>
+					<mesh position={[-(w - .16) * .15, -(h - .16) * .05, .0435]} material={finish('#2f6b4f')}><circleGeometry args={[(h - .16) * .35, 20, 0, Math.PI]} /></mesh>
+					<mesh position={[(w - .16) * .28, (h - .16) * .25, .044]} material={finish('#f4d06f', '#3a2a00')}><circleGeometry args={[(h - .16) * .1, 16]} /></mesh>
+				</>}
+		</At>
+	);
+};
+
+export const CeilingLight: React.FC<{p: V3; w?: number; d?: number; on?: number}> = ({p, w = 1.2, d = .6, on = 1}) => (
+	<group position={p}>
+		<B s={[w + .06, .06, d + .06]} p={[0, .03, 0]} c="#d0d4dc" />
+		<mesh position={[0, -.001, 0]} rotation={[Math.PI / 2, 0, 0]} material={glowMat(on > .5 ? '#fff6dc' : '#333333')}><planeGeometry args={[w, d]} /></mesh>
+	</group>
+);
+
+// a light hanging on a cord: shade (cone, dome or industrial bowl) and a glowing bulb
+export const Pendant: React.FC<{p: V3; drop?: number; c?: string; kind?: 'cone' | 'dome' | 'bowl'; light?: number; glow?: string}> = ({p, drop = .8, c = '#22252f', kind = 'dome', light = 0, glow = '#ffd9a0'}) => (
+	<group position={p}>
+		<Cy r={.008} h={drop} p={[0, -drop / 2, 0]} c="#111111" n={6} />
+		<group position={[0, -drop, 0]}>
+			{kind === 'cone' ? <Cy r={.05} r2={.2} h={.22} p={[0, -.1, 0]} c={c} n={20} /> : null}
+			{kind === 'dome' ? <mesh position={[0, -.12, 0]} material={finish(c, '#000000', .4)} castShadow><sphereGeometry args={[.2, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2]} /></mesh> : null}
+			{kind === 'bowl' ? <Cy r={.08} r2={.42} h={.22} p={[0, -.1, 0]} c={c} n={24} /> : null}
+			<mesh position={[0, -.2, 0]} material={glowMat(glow)}><sphereGeometry args={[.06, 12, 8]} /></mesh>
+			{light ? <pointLight position={[0, -.35, 0]} intensity={light} distance={4.5} color={glow} /> : null}
+		</group>
+	</group>
+);
+
+export const Rug: React.FC<{p: V3; w: number; d: number; c: string; border?: string; r?: number}> = ({p, w, d, c, border = '#e9e4da', r}) => (
+	<At p={p} r={r}>
+		<B s={[w, .012, d]} p={[0, .007, 0]} c={border} rough={1} />
+		<B s={[w - .2, .014, d - .2]} p={[0, .008, 0]} c={c} rough={1} />
+		<B s={[w - .5, .016, d - .5]} p={[0, .009, 0]} c={border} rough={1} />
+		<B s={[w - .56, .018, d - .56]} p={[0, .01, 0]} c={c} rough={1} />
+	</At>
+);
+
+// pipes run along x: a cylinder held off the wall by brackets, with a valve wheel
+export const Pipe: React.FC<{p: V3; len: number; r?: number; c?: string; rot?: number}> = ({p, len, r = .07, c = '#8a4a2a', rot = 0}) => (
+	<At p={p} r={rot}>
+		<Cy r={r} h={len} p={[0, 0, 0]} rot={[0, 0, Math.PI / 2]} c={c} n={14} />
+		{Array.from({length: Math.max(2, Math.round(len / 1.5))}, (_, i) => { const n = Math.max(2, Math.round(len / 1.5)); return <group key={i}>
+			<Cy r={r * 1.25} h={.05} p={[-len / 2 + (i + .5) * len / n, 0, 0]} rot={[0, 0, Math.PI / 2]} c="#3a3d45" n={14} />
+			<B s={[.04, .04, .16]} p={[-len / 2 + (i + .5) * len / n, 0, -.1]} c="#3a3d45" />
+		</group>; })}
+		<mesh position={[len * .2, r + .08, 0]} rotation={[Math.PI / 2, 0, 0]} material={finish('#c1272d')}><torusGeometry args={[.08, .012, 6, 16]} /></mesh>
+		<Cy r={.012} h={.08} p={[len * .2, r + .04, 0]} c="#3a3d45" n={6} />
+	</At>
+);
+
+export const Duct: React.FC<{p: V3; len: number; rot?: number}> = ({p, len, rot = 0}) => (
+	<At p={p} r={rot}>
+		<Cy r={.28} h={len} p={[0, 0, 0]} rot={[0, 0, Math.PI / 2]} c="#b9bcc2" n={20} mat={finish('#b9bcc2', '#000000', .35)} />
+		{Array.from({length: Math.round(len / .8)}, (_, i) => <Cy key={i} r={.29} h={.03} p={[-len / 2 + .4 + i * .8, 0, 0]} rot={[0, 0, Math.PI / 2]} c="#9a9ea6" n={20} />)}
+		{Array.from({length: Math.round(len / 2.5)}, (_, i) => <Cy key={`h${i}`} r={.008} h={1} p={[-len / 2 + 1.2 + i * 2.5, .78, 0]} c="#333333" n={4} />)}
+	</At>
+);
+
+export const Mug: React.FC<{p: V3; c?: string}> = ({p, c = '#f4f4f4'}) => (
+	<group position={p}>
+		<Cy r={.04} r2={.036} h={.1} p={[0, .05, 0]} c={c} n={16} />
+		<Cy r={.034} h={.005} p={[0, .095, 0]} c="#3a2416" n={14} />
+		<mesh position={[.045, .05, 0]} material={finish(c)}><torusGeometry args={[.025, .008, 6, 12]} /></mesh>
+	</group>
+);
+
+export const Laptop: React.FC<{p: V3; r?: number; glow?: string; open?: number}> = ({p, r, glow = '#7fc8f8', open = 1.85}) => (
+	<At p={p} r={r}>
+		<B s={[.34, .018, .24]} p={[0, .009, 0]} c="#b9bcc2" rough={.3} />
+		<B s={[.3, .002, .12]} p={[0, .019, -.03]} c="#22252f" />
+		<group position={[0, .018, -.12]} rotation={[Math.PI / 2 - open, 0, 0]}>
+			<B s={[.34, .01, .23]} p={[0, 0, .115]} c="#b9bcc2" rough={.3} />
+			<mesh position={[0, .006, .115]} rotation={[-Math.PI / 2, 0, 0]} material={glowMat(glow)}><planeGeometry args={[.3, .19]} /></mesh>
+		</group>
+	</At>
+);
+
+export const DeskPhone: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		<B s={[.2, .05, .18]} p={[0, .025, 0]} c="#22252f" rx={-.15} />
+		<B s={[.07, .035, .2]} p={[-.06, .07, -.01]} c="#2e313b" />
+		<mesh position={[.04, .056, .02]} rotation={[-Math.PI / 2 - .15, 0, 0]} material={glowMat('#7fd8a0')}><planeGeometry args={[.07, .035]} /></mesh>
+	</At>
+);
+
+export const Printer: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		<B s={[.6, .7, .55]} p={[0, .35, 0]} c="#d0d4dc" rough={.4} />
+		<B s={[.5, .05, .3]} p={[0, .74, .05]} c="#b9bcc2" />
+		<B s={[.46, .02, .2]} p={[0, .5, .3]} c="#f4f1ea" />
+		<B s={[.14, .08, .02]} p={[.16, .64, .28]} c="#22252f" />
+		<mesh position={[.16, .64, .292]} material={glowMat('#7fc8f8')}><planeGeometry args={[.1, .05]} /></mesh>
+	</At>
+);
+
+export const Vent: React.FC<{p: V3; r?: number; w?: number; h?: number}> = ({p, r, w = .6, h = .3}) => (
+	<At p={p} r={r}>
+		<B s={[w, h, .03]} p={[0, 0, .015]} c="#c9ccd2" rough={.4} />
+		{Array.from({length: Math.round(h / .05)}, (_, i) => <B key={i} s={[w - .06, .012, .02]} p={[0, -h / 2 + .04 + i * .05, .03]} rx={.5} c="#8a9099" />)}
+	</At>
+);
+
+export const Radiator: React.FC<{p: V3; r?: number; w?: number}> = ({p, r, w = 1}) => (
+	<At p={p} r={r}>
+		{Array.from({length: Math.round(w / .07)}, (_, i) => <B key={i} s={[.05, .55, .08]} p={[-w / 2 + .035 + i * .07, .4, 0]} c="#e9e4da" rough={.35} />)}
+		<Cy r={.02} h={w} p={[0, .15, 0]} rot={[0, 0, Math.PI / 2]} c="#e9e4da" n={8} />
+	</At>
+);
+
+export const Pallet: React.FC<{p: V3; r?: number; load?: string; h?: number}> = ({p, r, load, h = .9}) => (
+	<At p={p} r={r}>
+		{[-1, 0, 1].map((k) => <B key={k} s={[1.2, .1, .1]} p={[0, .05, k * .45]} c="#a88458" />)}
+		{Array.from({length: 7}, (_, i) => <B key={i} s={[.14, .025, 1.0]} p={[-.54 + i * .18, .115, 0]} c="#b8946a" />)}
+		{load ? <>
+			<B s={[1.1, h, .95]} p={[0, .13 + h / 2, 0]} c={load} rough={.9} />
+			{[.25, .5, .75].map((y) => <B key={y} s={[1.12, .012, .97]} p={[0, .13 + h * y, 0]} c={shadeTape(load)} rough={.9} />)}
+			<mesh position={[0, .13 + h / 2, .48]} material={new THREE.MeshStandardMaterial({color: '#ffffff', transparent: true, opacity: .18, roughness: .1})}><planeGeometry args={[1.12, h]} /></mesh>
+			<B s={[.2, .14, .005]} p={[.3, .13 + h * .6, .478]} c="#f4f1ea" />
+		</> : null}
+	</At>
+);
+const shadeTape = (c: string) => { const k = new THREE.Color(c); k.offsetHSL(0, 0, -.1); return `#${k.getHexString()}`; };
+
+export const Barrel: React.FC<{p: V3; c?: string}> = ({p, c = '#1d4e89'}) => (
+	<group position={p}>
+		<Cy r={.29} h={.88} p={[0, .44, 0]} c={c} n={22} mat={finish(c, '#000000', .45)} />
+		{[.12, .44, .76].map((y) => <Cy key={y} r={.3} h={.03} p={[0, y, 0]} c={c} n={22} />)}
+		<Cy r={.27} h={.01} p={[0, .885, 0]} c="#3a3d45" n={20} />
+		<Cy r={.03} h={.02} p={[.14, .895, 0]} c="#22252f" n={8} />
+	</group>
+);
+
+export const Cone: React.FC<{p: V3}> = ({p}) => (
+	<group position={p}>
+		<B s={[.36, .03, .36]} p={[0, .015, 0]} c="#e0561f" />
+		<Cy r={.03} r2={.14} h={.6} p={[0, .32, 0]} c="#ff6a1f" n={16} />
+		<Cy r={.09} r2={.1} h={.08} p={[0, .3, 0]} c="#f4f4f4" n={16} />
+	</group>
+);
+
+export const Extinguisher: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		<B s={[.3, .04, .04]} p={[0, .95, 0]} c="#3a3d45" />
+		<Cy r={.075} h={.5} p={[0, .55, .1]} c="#c1272d" n={16} mat={finish('#c1272d', '#000000', .35)} />
+		<Cy r={.03} h={.08} p={[0, .84, .1]} c="#22252f" n={10} />
+		<B s={[.1, .02, .03]} p={[.03, .89, .1]} c="#22252f" />
+		<B s={[.4, .22, .01]} p={[0, 1.25, .005]} c="#c1272d" />
+	</At>
+);
+
+export const ExitSign: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		<B s={[.44, .18, .06]} p={[0, 0, .03]} c="#e9e4da" />
+		<mesh position={[0, 0, .061]} material={glowMat('#3ddc84')}><planeGeometry args={[.38, .12]} /></mesh>
+		{[-.12, -.04, .04, .12].map((x) => <B key={x} s={[.045, .07, .005]} p={[x, 0, .064]} c="#e9f9ef" />)}
+	</At>
+);
+
+// a security camera on a wall bracket, looking down and across
+export const SecurityCam: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		<B s={[.1, .1, .03]} p={[0, 0, .015]} c="#e9e4da" />
+		<Cy r={.015} h={.2} p={[0, 0, .1]} rot={[Math.PI / 2, 0, 0]} c="#e9e4da" n={8} />
+		<group position={[0, -.03, .22]} rotation={[.4, 0, 0]}>
+			<B s={[.1, .09, .24]} p={[0, 0, 0]} c="#e9e4da" rough={.35} />
+			<Cy r={.035} h={.02} p={[0, 0, .12]} rot={[Math.PI / 2, 0, 0]} c="#111111" n={12} />
+			<mesh position={[.03, .03, .121]} material={glowMat('#ff3030')}><circleGeometry args={[.007, 8]} /></mesh>
+		</group>
+	</At>
+);
+
+// a drinks fridge with glass doors: shelves of bottles behind, lit
+export const Fridge: React.FC<{p: V3; r?: number; doors?: number; seed?: number}> = ({p, r, doors = 2, seed = 3}) => {
+	const rnd = pick(seed), w = doors * .7, cols = ['#c1272d', '#2a6bc1', '#e9c46a', '#3ddc84', '#f4a261', '#e9e4da'];
+	return (
+		<At p={p} r={r}>
+			<B s={[w + .08, 2.1, .7]} p={[0, 1.05, 0]} c="#22252f" />
+			<mesh position={[0, 1.1, .3]} material={glowMat('#dfefff')}><planeGeometry args={[w - .04, 1.8]} /></mesh>
+			{[0, 1, 2, 3, 4].map((s) => <group key={s}>
+				<B s={[w - .04, .015, .5]} p={[0, .3 + s * .38, .05]} c="#b9bcc2" />
+				{Array.from({length: Math.round(w / .1)}, (_, i) => { const c = cols[Math.floor(rnd() * cols.length)]; return <Cy key={i} r={.035} h={.24} p={[-w / 2 + .07 + i * .1, .43 + s * .38, .22]} c={c} n={10} />; })}
+			</group>)}
+			{Array.from({length: doors}, (_, d) => <group key={d}>
+				<mesh position={[-w / 2 + (d + .5) * .7, 1.1, .352]} material={new THREE.MeshStandardMaterial({color: '#e8f4ff', transparent: true, opacity: .12, roughness: .05})}><planeGeometry args={[.66, 1.9]} /></mesh>
+				<B s={[.7, 1.96, .03]} p={[-w / 2 + (d + .5) * .7, 1.1, .35]} c="#3a3d45" />
+				<B s={[.03, .5, .04]} p={[-w / 2 + (d + .5) * .7 + .28, 1.15, .38]} c="#d0d4dc" />
+			</group>)}
+			<B s={[w + .08, .25, .02]} p={[0, 2.0, .36]} c="#c1272d" />
+		</At>
+	);
+};
+
+// rope barriers: brass posts with a rope sagging between them
+export const Stanchions: React.FC<{a: [number, number]; b: [number, number]; n?: number; rope?: string}> = ({a, b, n = 3, rope = '#8c2f39'}) => {
+	const pts = Array.from({length: n}, (_, i) => [a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)]);
+	return (
+		<group>
+			{pts.map(([x, z], i) => <group key={i} position={[x, 0, z]}>
+				<Cy r={.16} h={.03} p={[0, .015, 0]} c="#c9a24a" n={18} mat={finish('#c9a24a', '#000000', .3)} />
+				<Cy r={.025} h={.95} p={[0, .5, 0]} c="#c9a24a" n={10} mat={finish('#c9a24a', '#000000', .3)} />
+				<mesh position={[0, .99, 0]} material={finish('#c9a24a', '#000000', .3)}><sphereGeometry args={[.04, 10, 8]} /></mesh>
+			</group>)}
+			{pts.slice(1).map(([x, z], i) => {
+				const [px, pz] = pts[i], len = Math.hypot(x - px, z - pz);
+				return <group key={i} position={[(x + px) / 2, .82, (z + pz) / 2]} rotation={[0, -Math.atan2(z - pz, x - px), 0]}>
+					<mesh rotation={[0, 0, Math.PI / 2]} material={finish(rope, '#000000', .9)}><torusGeometry args={[len / 2, .02, 6, 20, Math.PI]} /></mesh>
+				</group>;
+			})}
+		</group>
+	);
+};
+
+export const Suitcase: React.FC<{p: V3; r?: number; c?: string}> = ({p, r, c = '#2a3a5a'}) => (
+	<At p={p} r={r}>
+		<B s={[.42, .62, .25]} p={[0, .36, 0]} c={c} rough={.4} />
+		{[-1, 1].map((s) => <B key={s} s={[.012, .6, .26]} p={[s * .12, .36, 0]} c={c} rough={.3} />)}
+		<Cy r={.012} h={.35} p={[-.1, .84, -.1]} c="#3a3d45" n={6} /><Cy r={.012} h={.35} p={[.1, .84, -.1]} c="#3a3d45" n={6} />
+		<B s={[.24, .03, .03]} p={[0, 1.02, -.1]} c="#22252f" />
+		{[-1, 1].map((s) => <Cy key={s} r={.03} h={.03} p={[s * .15, .03, -.1]} rot={[0, 0, Math.PI / 2]} c="#111111" n={10} />)}
+	</At>
+);
+
+// street furniture
+export const Hydrant: React.FC<{p: V3}> = ({p}) => (
+	<group position={p}>
+		<Cy r={.13} h={.06} p={[0, .03, 0]} c="#b3261e" n={14} />
+		<Cy r={.1} h={.5} p={[0, .3, 0]} c="#c1272d" n={14} />
+		<mesh position={[0, .56, 0]} material={finish('#c1272d')}><sphereGeometry args={[.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2]} /></mesh>
+		<Cy r={.03} h={.06} p={[0, .66, 0]} c="#b3261e" n={8} />
+		{[-1, 1].map((s) => <Cy key={s} r={.045} h={.1} p={[s * .13, .38, 0]} rot={[0, 0, Math.PI / 2]} c="#b3261e" n={10} />)}
+		<Cy r={.055} h={.08} p={[0, .38, .12]} rot={[Math.PI / 2, 0, 0]} c="#b3261e" n={10} />
+	</group>
+);
+export const Mailbox: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		{[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z], i) => <B key={i} s={[.05, .3, .05]} p={[x * .2, .15, z * .18]} c="#1a3a7a" />)}
+		<B s={[.5, .75, .46]} p={[0, .66, 0]} c="#1d4e89" rough={.4} />
+		<Cy r={.25} h={.46} p={[0, 1.03, 0]} rot={[Math.PI / 2, 0, 0]} c="#1d4e89" n={20} />
+		<B s={[.3, .03, .02]} p={[0, .95, .24]} c="#0f2a55" />
+		<B s={[.3, .1, .005]} p={[0, .7, .233]} c="#e9e4da" />
+	</At>
+);
+export const ParkingMeter: React.FC<{p: V3; r?: number}> = ({p, r}) => (
+	<At p={p} r={r}>
+		<Cy r={.035} h={1.1} p={[0, .55, 0]} c="#3a3d45" n={10} />
+		<B s={[.2, .32, .14]} p={[0, 1.25, 0]} c="#5a606b" rough={.35} />
+		<mesh position={[0, 1.31, .071]} material={glowMat('#3ddc84')}><planeGeometry args={[.12, .06]} /></mesh>
+		<mesh position={[0, 1.4, 0]} material={finish('#5a606b')}><sphereGeometry args={[.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2]} /></mesh>
+	</At>
+);
+export const Bollard: React.FC<{p: V3; c?: string}> = ({p, c = '#22263a'}) => (
+	<group position={p}><Cy r={.08} h={.85} p={[0, .425, 0]} c={c} n={14} /><mesh position={[0, .85, 0]} material={finish(c)}><sphereGeometry args={[.08, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2]} /></mesh><Cy r={.085} h={.05} p={[0, .7, 0]} c="#e9c46a" n={14} /></group>
+);
+export const BikeRack: React.FC<{p: V3; r?: number; bike?: string}> = ({p, r, bike}) => (
+	<At p={p} r={r}>
+		{[-.4, 0, .4].map((x) => <mesh key={x} position={[x, .4, 0]} material={finish('#9aa0aa', '#000000', .35)} castShadow><torusGeometry args={[.32, .025, 6, 18, Math.PI]} /></mesh>)}
+		{bike ? <group position={[0, 0, .1]} rotation={[0, Math.PI / 2, 0]}>
+			{[-1, 1].map((s) => <mesh key={s} position={[s * .5, .33, 0]} material={finish('#111111', '#000000', .8)}><torusGeometry args={[.32, .025, 6, 24]} /></mesh>)}
+			<Cy r={.02} h={.75} p={[0, .55, 0]} rot={[0, 0, Math.PI / 2]} c={bike} n={6} />
+			<Cy r={.02} h={.6} p={[-.25, .45, 0]} rot={[0, 0, -.9]} c={bike} n={6} />
+			<Cy r={.02} h={.6} p={[.25, .45, 0]} rot={[0, 0, .9]} c={bike} n={6} />
+			<B s={[.2, .04, .08]} p={[-.3, .8, 0]} c="#111111" />
+			<B s={[.04, .04, .4]} p={[.42, .85, 0]} c="#111111" />
+		</group> : null}
+	</At>
+);
+export const BusShelter: React.FC<{p: V3; r?: number; ad?: string}> = ({p, r, ad = '#e9c46a'}) => (
+	<At p={p} r={r}>
+		{[-1, 1].map((s) => [-.6, .6].map((z) => <B key={`${s}${z}`} s={[.06, 2.3, .06]} p={[s * 1.4, 1.15, z * .0 + (z < 0 ? -.6 : .55)]} c="#3a3d45" />))}
+		<B s={[3.0, .08, 1.4]} p={[0, 2.34, 0]} c="#3a3d45" />
+		<mesh position={[0, 1.2, -.62]} material={new THREE.MeshStandardMaterial({color: '#cfe3ef', transparent: true, opacity: .25, roughness: .05})}><planeGeometry args={[2.8, 2.1]} /></mesh>
+		<B s={[.06, 1.7, 1.1]} p={[1.4, 1.1, 0]} c={ad} />
+		<mesh position={[1.37, 1.1, 0]} rotation={[0, -Math.PI / 2, 0]} material={glowMat('#f4e7c0')}><planeGeometry args={[1, 1.6]} /></mesh>
+		{[0, 1, 2].map((k) => <B key={k} s={[1.8, .035, .1]} p={[-.3, .48, -.4 + k * .11]} c="#7a5230" />)}
+	</At>
+);
+
+// a row of shop fronts across the street: facades, lit windows, awnings, doors, a sign each
+export const ShopRow: React.FC<{z: number; night?: boolean; seed?: number}> = ({z, night = true, seed = 4}) => {
+	const rnd = pick(seed), FAC = ['#7a4a3a', '#5a6b8c', '#a8946a', '#4a5a4a', '#8c5a6a', '#6b6a73'], AWN = ['#c1272d', '#1d4e89', '#2a6b4f', '#e9c46a', '#3b3346'];
+	const shops = Array.from({length: 9}, (_, i) => ({x: -16 + i * 4, h: 4 + rnd() * 3.5, c: FAC[Math.floor(rnd() * FAC.length)], a: AWN[Math.floor(rnd() * AWN.length)], lit: rnd() < .75}));
+	return (
+		<group position={[0, 0, z]}>
+			<B s={[40, .12, 2.2]} p={[0, .06, 1.6]} c={night ? '#3a4058' : '#a3a6ad'} />
+			{shops.map((s, i) => <group key={i} position={[s.x, 0, 0]}>
+				<B s={[3.96, s.h, 1]} p={[0, s.h / 2, 0]} c={s.c} />
+				<B s={[4.0, .18, 1.1]} p={[0, s.h + .05, 0]} c="#2a2c33" />
+				<mesh position={[-.5, 1.05, .51]} material={glowMat(night && s.lit ? '#ffcf7a' : '#2a3a4a')}><planeGeometry args={[2.2, 1.5]} /></mesh>
+				<B s={[2.3, .08, .06]} p={[-.5, 1.85, .52]} c="#2a2c33" /><B s={[2.3, .08, .06]} p={[-.5, .26, .52]} c="#2a2c33" />
+				<B s={[.8, 2, .06]} p={[1.3, 1, .51]} c="#1c2230" />
+				<B s={[3.6, .05, .8]} p={[0, 2.35, .85]} c={s.a} rx={.35} />
+				{Array.from({length: Math.floor((s.h - 3) / 1.1)}, (_, f) => [-1.1, 0, 1.1].map((wx) => <mesh key={`${f}${wx}`} position={[wx, 3.4 + f * 1.1, .51]} material={glowMat(night && rnd() < .5 ? '#ffd9a0' : '#1c2433')}><planeGeometry args={[.6, .7]} /></mesh>))}
+			</group>)}
+		</group>
+	);
+};
+
+// a robot arm on a base (an industrial welding/picking arm), swinging with t
+export const RobotArm: React.FC<{p: V3; r?: number; t: number; c?: string}> = ({p, r, t, c = '#e07a1f'}) => {
+	const a = Math.sin(t * .9) * .8, b = -.6 + Math.sin(t * 1.3) * .35, cc = .9 + Math.sin(t * 1.7) * .3;
+	return (
+		<At p={p} r={r}>
+			<Cy r={.35} r2={.4} h={.25} p={[0, .125, 0]} c="#3a3d45" />
+			<group rotation={[0, a, 0]} position={[0, .25, 0]}>
+				<Cy r={.25} h={.3} p={[0, .15, 0]} c={c} mat={finish(c, '#000000', .4)} />
+				<group position={[0, .35, 0]} rotation={[0, 0, b]}>
+					<B s={[.18, 1.2, .2]} p={[0, .6, 0]} c={c} rough={.4} />
+					<Cy r={.13} h={.26} p={[0, 0, 0]} rot={[Math.PI / 2, 0, 0]} c="#3a3d45" />
+					<group position={[0, 1.2, 0]} rotation={[0, 0, cc]}>
+						<Cy r={.1} h={.24} p={[0, 0, 0]} rot={[Math.PI / 2, 0, 0]} c="#3a3d45" />
+						<B s={[.13, .9, .14]} p={[0, .45, 0]} c={c} rough={.4} />
+						<group position={[0, .95, 0]}>
+							<Cy r={.06} h={.12} p={[0, 0, 0]} c="#3a3d45" />
+							<B s={[.03, .12, .03]} p={[-.04, .1, 0]} c="#9aa0aa" /><B s={[.03, .12, .03]} p={[.04, .1, 0]} c="#9aa0aa" />
+						</group>
+					</group>
+				</group>
+			</group>
+			<B s={[.5, .015, .5]} p={[0, .008, 0]} c="#e9c46a" />
+		</At>
+	);
+};
+
+// a control panel on legs: angled face, buttons, a stack light
+export const ControlPanel: React.FC<{p: V3; r?: number; t?: number}> = ({p, r, t = 0}) => (
+	<At p={p} r={r}>
+		<B s={[.7, 1, .4]} p={[0, .5, 0]} c="#5a606b" />
+		<B s={[.72, .05, .5]} p={[0, 1.05, .04]} c="#3a3d45" rx={-.5} />
+		<mesh position={[-.12, 1.09, .07]} rotation={[-Math.PI / 2 + .5, 0, 0]} material={glowMat('#7fc8f8')}><planeGeometry args={[.3, .18]} /></mesh>
+		{[0, 1, 2, 3].map((k) => <Cy key={k} r={.025} h={.03} p={[.12 + (k % 2) * .1, 1.1 - Math.floor(k / 2) * .04, .02 + Math.floor(k / 2) * .08]} rot={[-.5, 0, 0]} c={['#c1272d', '#3ddc84', '#e9c46a', '#2a6bc1'][k]} n={10} />)}
+		<Cy r={.015} h={.4} p={[.3, 1.25, -.15]} c="#3a3d45" n={6} />
+		{['#3ddc84', '#e9c46a', '#c1272d'].map((c, k) => <mesh key={c} position={[.3, 1.5 + k * .09, -.15]} material={(k === 0 || (k === 1 && Math.sin(t * 4) > 0)) ? glowMat(c) : finish(c)}><cylinderGeometry args={[.04, .04, .08, 12]} /></mesh>)}
+	</At>
+);
+
+// a lighting truss across a stage with spotlights hanging under it
+export const Truss: React.FC<{p: V3; len: number; lights?: number; aim?: number}> = ({p, len, lights = 6, aim = .5}) => (
+	<group position={p}>
+		{[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([y, z], i) => <Cy key={i} r={.025} h={len} p={[0, y * .15, z * .15]} rot={[0, 0, Math.PI / 2]} c="#9aa0aa" n={8} mat={metal('#9aa0aa')} />)}
+		{Array.from({length: Math.round(len / .3)}, (_, i) => <Cy key={i} r={.012} h={.42} p={[-len / 2 + i * .3, 0, 0]} rot={[i % 2 ? .78 : -.78, 0, 0]} c="#9aa0aa" n={6} mat={metal('#9aa0aa')} />)}
+		{Array.from({length: lights}, (_, i) => <group key={`l${i}`} position={[-len / 2 + (i + .5) * len / lights, -.3, 0]} rotation={[aim, 0, 0]}>
+			<Cy r={.1} r2={.13} h={.3} p={[0, 0, 0]} rot={[Math.PI / 2, 0, 0]} c="#22252f" n={14} />
+			<mesh position={[0, 0, .151]} material={glowMat(i % 3 === 1 ? '#7fc8f8' : '#fff1d0')}><circleGeometry args={[.11, 14]} /></mesh>
+		</group>)}
+	</group>
+);
+
+export const Speaker: React.FC<{p: V3; r?: number; h?: number}> = ({p, r, h = 1.4}) => (
+	<At p={p} r={r}>
+		<B s={[.6, h, .5]} p={[0, h / 2, 0]} c="#16181f" rough={.9} />
+		{Array.from({length: Math.max(1, Math.round(h / .6))}, (_, i) => <group key={i}>
+			<Cy r={.22} h={.02} p={[0, .35 + i * .6, .25]} rot={[Math.PI / 2, 0, 0]} c="#2a2c33" n={20} />
+			<Cy r={.08} h={.03} p={[0, .35 + i * .6, .26]} rot={[Math.PI / 2, 0, 0]} c="#3a3d45" n={14} />
+		</group>)}
+	</At>
+);
+
+// a wall of safe deposit boxes: doors with keyholes and number plates
+export const DepositWall: React.FC<{p: V3; r?: number; cols?: number; rows?: number}> = ({p, r, cols = 8, rows = 7}) => (
+	<At p={p} r={r}>
+		<B s={[cols * .4 + .1, rows * .32 + .1, .3]} p={[0, (rows * .32 + .1) / 2, 0]} c="#8a8f99" rough={.4} />
+		{Array.from({length: cols * rows}, (_, i) => { const x = -cols * .2 + .2 + (i % cols) * .4, y = .21 + Math.floor(i / cols) * .32; return <group key={i}>
+			<B s={[.36, .28, .02]} p={[x, y, .16]} c={i % 7 === 3 ? '#b9a26a' : '#a3a8b0'} rough={.3} />
+			<Cy r={.018} h={.02} p={[x + .1, y, .175]} rot={[Math.PI / 2, 0, 0]} c="#3a3d45" n={8} />
+			<B s={[.08, .03, .005]} p={[x - .08, y + .08, .172]} c="#e9e4da" />
+		</group>; })}
+	</At>
+);
+
+export const MoneyBag: React.FC<{p: V3; s?: number}> = ({p, s = 1}) => (
+	<group position={p} scale={s}>
+		<mesh position={[0, .2, 0]} material={finish('#c9b48a', '#000000', .95)} castShadow scale={[1, .9, 1]}><sphereGeometry args={[.22, 16, 12]} /></mesh>
+		<Cy r={.06} r2={.1} h={.1} p={[0, .42, 0]} c="#c9b48a" n={12} />
+		<mesh position={[0, .38, 0]} rotation={[Math.PI / 2, 0, 0]} material={finish('#5a3a22')}><torusGeometry args={[.07, .012, 6, 14]} /></mesh>
+		<mesh position={[0, .2, .2]} material={finish('#2a6b4f')}><circleGeometry args={[.08, 16]} /></mesh>
+	</group>
+);
+
+// a bar's back shelves: bottles of all shapes on lit glass shelves with a mirror behind
+export const BackBar: React.FC<{p: V3; w?: number; seed?: number}> = ({p, w = 3.6, seed = 5}) => {
+	const rnd = pick(seed), cols = ['#2a6b4f', '#8c5a2a', '#c9a24a', '#e9e4da', '#5a2a3a', '#3a5a8c', '#b3261e'];
+	return (
+		<group position={p}>
+			<mesh position={[0, 1.95, .02]} material={finish('#3a4a5a', '#101820', .15)}><planeGeometry args={[w, 1.3]} /></mesh>
+			{[1.45, 1.95, 2.45].map((y, s) => <group key={y}>
+				<B s={[w, .03, .26]} p={[0, y, .13]} c="#d9e6ee" rough={.15} />
+				<mesh position={[0, y - .02, .26]} material={glowMat('#ffcf8a')}><planeGeometry args={[w, .015]} /></mesh>
+				{Array.from({length: Math.floor(w / .14)}, (_, i) => { const tall = .2 + rnd() * .15, c = cols[Math.floor(rnd() * cols.length)], x = -w / 2 + .08 + i * .14 + (rnd() - .5) * .03; return <group key={i}>
+					<Cy r={.035 + rnd() * .015} h={tall} p={[x, y + .015 + tall / 2, .12]} c={c} n={10} mat={finish(c, '#000000', .15)} />
+					<Cy r={.013} h={.08} p={[x, y + .015 + tall + .04, .12]} c={c} n={6} />
+				</group>; })}
+			</group>)}
+		</group>
+	);
+};
+
+// a chalkboard menu in a wooden frame
+export const Chalkboard: React.FC<{p: V3; r?: number; w?: number; h?: number}> = ({p, r, w = 1.2, h = 1.6}) => (
+	<At p={p} r={r}>
+		<B s={[w + .08, h + .08, .04]} p={[0, 0, .02]} c="#5a3a22" />
+		<mesh position={[0, 0, .041]} material={finish('#1f2a24', '#000000', .95)}><planeGeometry args={[w, h]} /></mesh>
+		<B s={[w * .55, .07, .003]} p={[0, h / 2 - .15, .043]} c="#f4f1ea" />
+		{Array.from({length: 9}, (_, i) => <group key={i}>
+			<B s={[w * (.35 + (i * 37 % 10) / 40), .025, .003]} p={[-w * .12, h / 2 - .35 - i * .13, .043]} c="#e9e4da" />
+			<B s={[.1, .025, .003]} p={[w * .36, h / 2 - .35 - i * .13, .043]} c="#e9c46a" />
+		</group>)}
+	</At>
+);
+
+export const Candle: React.FC<{p: V3; t?: number}> = ({p, t = 0}) => (
+	<group position={p}>
+		<Cy r={.035} h={.05} p={[0, .025, 0]} c="#cfe3ef" n={12} mat={new THREE.MeshStandardMaterial({color: '#cfe3ef', transparent: true, opacity: .6, roughness: .1})} />
+		<Cy r={.022} h={.04} p={[0, .03, 0]} c="#f4f1ea" n={10} />
+		<mesh position={[0, .07, 0]} scale={[1, 1.6 + Math.sin(t * 13) * .2, 1]} material={glowMat('#ffb347')}><sphereGeometry args={[.012, 8, 6]} /></mesh>
+	</group>
+);
+
+// a thin cylinder from one point to another (wires, cables)
+export const Seg: React.FC<{a: V3; b: V3; r?: number; c?: string}> = ({a, b, r = .005, c = '#111111'}) => {
+	const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), d = vb.clone().sub(va), len = d.length();
+	const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+	return <mesh position={va.add(vb).multiplyScalar(.5)} quaternion={q} material={finish(c)}><cylinderGeometry args={[r, r, len, 4]} /></mesh>;
+};
+
+// string lights hung in a sag between two points
+export const StringLights: React.FC<{a: V3; b: V3; n?: number; sag?: number; c?: string}> = ({a, b, n = 14, sag = .4, c = '#ffd08a'}) => {
+	const pts: V3[] = Array.from({length: n + 1}, (_, i) => { const u = i / n; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - sag * 4 * u * (1 - u), a[2] + (b[2] - a[2]) * u]; });
+	return (
+		<group>
+			{pts.map((q, i) => <mesh key={i} position={[q[0], q[1] - .05, q[2]]} material={glowMat(c)}><sphereGeometry args={[.035, 8, 6]} /></mesh>)}
+			{pts.slice(1).map((q, i) => <Seg key={`w${i}`} a={pts[i]} b={q} />)}
+		</group>
+	);
+};
+
+// a big wall screen in a bezel showing a texture (a chart, a board of departures)
+export const Screen: React.FC<{p: V3; r?: number; w: number; h: number; map: THREE.Texture}> = ({p, r, w, h, map}) => (
+	<At p={p} r={r}>
+		<B s={[w + .08, h + .08, .06]} p={[0, 0, .03]} c="#111218" rough={.3} />
+		<mesh position={[0, 0, .061]}><planeGeometry args={[w, h]} /><meshBasicMaterial map={map} toneMapped={false} /></mesh>
+	</At>
+);
+
+// a column of steel: an I-beam
+export const IBeam: React.FC<{p: V3; h: number; c?: string}> = ({p, h, c = '#2f5aa8'}) => (
+	<group position={p}>
+		<B s={[.3, h, .03]} p={[0, h / 2, -.14]} c={c} rough={.4} /><B s={[.3, h, .03]} p={[0, h / 2, .14]} c={c} rough={.4} />
+		<B s={[.03, h, .28]} p={[0, h / 2, 0]} c={c} rough={.4} />
+		<B s={[.5, .03, .5]} p={[0, .015, 0]} c="#3a3d45" />
+		<B s={[.32, .6, .32]} p={[0, .3, 0]} c="#e9c46a" rough={.6} />
+	</group>
+);
+
+// a floor stripe (safety lane): yellow, or yellow and black hazard
+export const FloorStripe: React.FC<{p: V3; len: number; r?: number; hazard?: boolean; w?: number}> = ({p, len, r, hazard, w = .1}) => (
+	<At p={p} r={r}>
+		<mesh position={[0, .004, 0]} rotation={[-Math.PI / 2, 0, 0]} material={finish('#e9c46a', '#1a1400', .6)}><planeGeometry args={[len, w]} /></mesh>
+		{hazard ? Array.from({length: Math.floor(len / .2)}, (_, i) => <mesh key={i} position={[-len / 2 + .1 + i * .2, .005, 0]} rotation={[-Math.PI / 2, 0, .7]} material={finish('#16181f')}><planeGeometry args={[.06, w * 1.3]} /></mesh>) : null}
+	</At>
+);
+
+export const Curtain: React.FC<{p: V3; w: number; h: number; c: string}> = ({p, w, h, c}) => (
+	<group position={p}>
+		<Cy r={.02} h={w + .3} p={[0, h + .05, .05]} rot={[0, 0, Math.PI / 2]} c="#2a2420" n={8} />
+		{Array.from({length: Math.round(w / .09)}, (_, i) => <Cy key={i} r={.05} h={h} p={[-w / 2 + i * .09, h / 2, .05 + (i % 2) * .03]} c={c} n={10} mat={finish(c, '#000000', 1)} />)}
+	</group>
+);
