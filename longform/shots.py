@@ -316,12 +316,12 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
     return {"kind": "board", "items": [{"type": "note", "text": text}]}
 
 
-INTRO_SECONDS, OUTRO_SECONDS = 3.5, 7.0
+INTRO_SECONDS, OUTRO_SECONDS = 1.6, 7.0   # the way in stays short: the hook and the promise come first
 
 
 def bookends(sc: dict) -> None:
     """A way in and a way out, so the episode neither starts nor stops mid-breath: before the hook,
-    a few silent seconds establishing the first scene's place as the music comes up (a wide, slow
+    a second and a half establishing the first scene's place as the music comes up (a wide, slow
     crane down onto it); after the last line, the episode's title card on the board, the camera
     pulling back over the board, and a fade to black under the music. Added once (ids intro, outro)."""
     chs = sc.get("chapters") or []

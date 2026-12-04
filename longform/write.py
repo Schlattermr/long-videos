@@ -376,8 +376,14 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "moment, number or contradiction in the story, said so the viewer has to know more. It confirms what the "
                 "title promised (the viewer clicked for that), and the cold open leaves a question they can't answer yet "
                 "while showing the answer exists. No greeting, no channel name, no 'in this video'.\n"
-                "- Chapter 0 is the cold open (title 'Intro'): the hook, then the central question and why it matters, in "
-                "under 40 seconds.\n"
+                "- Chapter 0 is the cold open (title 'Intro'), in under 40 seconds, and it does two jobs in this order. "
+                "First, meet the expectation: within the first 15 seconds say plainly that this video is what the title and "
+                "thumbnail promised (the viewer should feel 'yes, I clicked on the right thing', e.g. 'This is how LEGO went "
+                "from nearly broke to the biggest toy company on Earth'). Then exceed it: promise something more they didn't "
+                "expect to get (a specific extra payoff the story really delivers later: the twist, the person nobody talks "
+                "about, the number that changes the picture), and end on the central question. No background or history "
+                "before both are said: viewers leave in the first 30 seconds when they're not sure they'll get what they "
+                "clicked for.\n"
                 "- The structure: choose the one of these that tells this story best, and shape the chapters to it "
                 "(the recent episodes used the others, so every episode feels different):\n"
                 + "".join(f"  {k}: {v}\n" for k, v in allowed.items())
@@ -440,7 +446,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         first = ("Start with the chapter card beat (\"say\": \"\", \"hold\": 2.2, a board 'chapter' item with "
                  f"number {ci}). " if ci else
                  f"The first beat is the hook, word for word: \"{out.get('hook', '')}\", with the strongest visual of the "
-                 "episode (a scene with a fast camera move, or a stamp or number slamming onto the board). "
+                 "episode (a scene with a fast camera move, or a stamp or number slamming onto the board). Then, within "
+                 "the first 15 seconds, the line that confirms the title and thumbnail's promise plainly, then the line "
+                 "that promises more than that (a specific payoff that comes later), then the central question. "
                  "End with the title beat (\"say\": \"\", \"hold\": 3.5, a board 'title' item). ")
         if last:
             first += f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). "

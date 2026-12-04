@@ -17,7 +17,6 @@ env:
   OPENVERSE_CLIENT_ID: ${{ secrets.OPENVERSE_CLIENT_ID }}
   OPENVERSE_CLIENT_SECRET: ${{ secrets.OPENVERSE_CLIENT_SECRET }}
   PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-  CONTACT: ${{ vars.CONTACT }}   # a URL or email for the User-Agent Wikimedia asks for
 
 jobs:
   check:
@@ -25,6 +24,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}-private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+      - name: Load the private settings (CONTACT, for the User-Agent Wikimedia asks for)
+        run: grep -E '^[A-Z_]+=' private/settings.env >> "$GITHUB_ENV" || true
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -q -r requirements.txt
