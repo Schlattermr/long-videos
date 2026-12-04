@@ -114,6 +114,13 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 						<mesh position={[0, 1.22, 0]} scale={[1, 1, .7]} material={look.jacket ? m.jacket : m.shirt}><cylinderGeometry args={[0.2, 0.155, 0.46, 22]} /></mesh>
 						<mesh position={[0, 1.415, 0]} scale={[1.62, .5, .78]} material={look.jacket ? m.jacket : m.shirt}><sphereGeometry args={[0.15, 20, 12]} /></mesh>
 						{look.jacket ? <mesh position={[0, 1.36, 0.1]} rotation={[-.2, 0, 0]} material={m.shirt}><coneGeometry args={[0.07, 0.18, 3]} /></mesh> : null}
+						{/* buttons down an open shirt; a jacket's lapels, buttons and breast pocket */}
+						{!look.jacket && !look.tie ? [1.08, 1.17, 1.26, 1.35].map((y) => <mesh key={y} position={[0, y, 0.098 + (y - 1.0) * .1]} material={m.lens}><sphereGeometry args={[0.009, 6, 4]} /></mesh>) : null}
+						{look.jacket ? <>
+							{[-1, 1].map((s) => <mesh key={`lp${s}`} position={[s * 0.06, 1.3, 0.128]} rotation={[-.18, 0, s * .38]} material={m.jacket}><primitive object={rounded([0.05, 0.22, 0.015])} attach="geometry" /></mesh>)}
+							{[1.07, 1.15].map((y) => <mesh key={y} position={[0.02, y, 0.118]} material={m.lens}><sphereGeometry args={[0.011, 6, 4]} /></mesh>)}
+							<mesh position={[-0.11, 1.3, 0.125]} rotation={[-.16, 0, 0]} material={m.shirt}><primitive object={rounded([0.06, 0.012, 0.01])} attach="geometry" /></mesh>
+						</> : null}
 						{look.tie ? <mesh position={[0, 1.25, 0.17]} rotation={[-0.15, 0, 0]} material={m.tie}><primitive object={rounded([0.05, 0.32, 0.02])} attach="geometry" /></mesh> : null}
 						<Arm side={1} j={rig.r} sleeve={sleeve} skin={m.skin} wave={wave} holds={holds} />
 						<Arm side={-1} j={rig.l} sleeve={sleeve} skin={m.skin} wave={0} />
