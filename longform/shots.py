@@ -49,10 +49,10 @@ BASE_MARKS = ["left", "center", "right", "back_left", "back_right"]
 def catalogue() -> dict:
     """{"sets": {set: [marks]}, "poses": [...], "props": [...]} from the renderer's source."""
     sets_src = (REMOTION / "Sets.tsx").read_text()
-    body = sets_src[sets_src.index("export const SETS"):]
+    body = sets_src[sets_src.index("export const SETS"):] + (REMOTION / "MoreSets.tsx").read_text().split("export const MORE_SETS", 1)[-1]
     sets = {}
     for m in re.finditer(r"^\s*(\w+): \{.*?marks: M\(\{(.*?)\}\)", body, re.M):
-        sets[m.group(1)] = BASE_MARKS + re.findall(r"(\w+): \[", m.group(2))
+        sets[m.group(1)] = list(dict.fromkeys(BASE_MARKS + re.findall(r"(\w+): \[", m.group(2))))
     poses = re.findall(r"'(\w+)'", re.search(r"export const POSES[^=]*=\s*\[(.*?)\];",
                                               (REMOTION / "Person.tsx").read_text(), re.S).group(1))
     props = re.findall(r"'(\w+)'", re.search(r"export const PROP_TYPES\s*=\s*\[(.*?)\];",

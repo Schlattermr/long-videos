@@ -4,6 +4,7 @@ import {finish, rounded, glass} from './Finish';
 import * as D from './Detail';
 import {surface, chartTex, boardTex, Surf} from './Surfaces';
 import {Decor, Prop} from './Variety';
+import {MORE_SETS} from './MoreSets';
 
 // The low-poly set library. Every set is centred on the origin with the floor at y = 0 and
 // people standing roughly in x -3..3, z -1.5..1.5. Each declares named marks (where people
@@ -24,7 +25,7 @@ export type Cam = {pos: V3; look: V3; fov: number};
 // bounds: the room's inside [xmin, xmax, zmin, zmax, ceiling] (the camera stays inside it);
 // walkway: x of a clear lane from front to back, so people walking to or from a mark behind
 // furniture go around it instead of through it.
-type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam;
+export type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam;
 	bounds?: [number, number, number, number, number]; walkway?: number};
 
 export const kf = (v: number | [number, number][] | undefined, t: number, dflt = 1): number => {
@@ -39,18 +40,18 @@ export const kf = (v: number | [number, number][] | undefined, t: number, dflt =
 	return v[v.length - 1][1];
 };
 
-const flat = (color: string, emissive = '#000000') => finish(color, emissive);
-const glow = (color: string) => flat('#000000', color);
+export const flat = (color: string, emissive = '#000000') => finish(color, emissive);
+export const glow = (color: string) => flat('#000000', color);
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 export const Box: React.FC<{s: V3; p: V3; c: string; e?: string; r?: number}> = ({s, p, c, e, r = 0}) => (
 	<mesh position={p} rotation={[0, r, 0]} material={flat(c, e)} castShadow receiveShadow geometry={rounded(s)} />
 );
-const Cyl: React.FC<{r: number; h: number; p: V3; c: string; n?: number; rot?: V3}> = ({r, h, p, c, n = 18, rot = [0, 0, 0]}) => (
+export const Cyl: React.FC<{r: number; h: number; p: V3; c: string; n?: number; rot?: V3}> = ({r, h, p, c, n = 18, rot = [0, 0, 0]}) => (
 	<mesh position={p} rotation={rot} material={flat(c)} castShadow><cylinderGeometry args={[r, r, h, n]} /></mesh>
 );
-const Tree: React.FC<{p: V3; s?: number; c?: string}> = ({p, s = 1, c = '#2f6b4f'}) => (
+export const Tree: React.FC<{p: V3; s?: number; c?: string}> = ({p, s = 1, c = '#2f6b4f'}) => (
 	<group position={p} scale={s}>
 		<Cyl r={.07} h={.7} p={[0, .35, 0]} c="#5b4030" n={10} />
 		<mesh position={[0, 1.05, 0]} material={flat(c)} castShadow><icosahedronGeometry args={[.45, 2]} /></mesh>
@@ -70,27 +71,27 @@ export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200
 	lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.1 + 4));
 	const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; texCache.set(k, t); return t;
 };
-const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: string; ink: string; on?: number}> = ({text, p, w, h, bg, ink, on = 1}) => (
+export const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: string; ink: string; on?: number}> = ({text, p, w, h, bg, ink, on = 1}) => (
 	<mesh position={p}><planeGeometry args={[w, h]} />
 		<meshBasicMaterial map={textTex(text, bg, ink, 1024, Math.round(1024 * h / w))} color={new THREE.Color(on, on, on)} toneMapped={false} /></mesh>
 );
 const SKY: Record<string, string> = {day: '#a9d3f0', dusk: '#f2a65a', night: '#141a33', evening: '#3a2a4a'};
-const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({time = 'day', k = 1, warm}) => (
+export const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({time = 'day', k = 1, warm}) => (
 	<>
 		<hemisphereLight args={[time === 'night' ? '#6f80c9' : warm ? '#fff1dc' : '#eef3ff', time === 'night' ? '#1b1530' : '#3b3450', (time === 'night' ? 1.1 : .95) * k]} />
 		<directionalLight position={[3, 7, 5]} intensity={(time === 'night' ? .8 : 1.3) * k} color={time === 'night' ? '#aab8ff' : time === 'dusk' ? '#ffcc99' : '#fff4e0'}
 			castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} shadow-camera-left={-8} shadow-camera-right={8} shadow-camera-top={8} shadow-camera-bottom={-8} />
 	</>
 );
-const Floor: React.FC<{c: string; s?: number; kind?: Surf}> = ({c, s = 40, kind}) => (
+export const Floor: React.FC<{c: string; s?: number; kind?: Surf}> = ({c, s = 40, kind}) => (
 	<mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={kind ? surface(kind, c, s, s) : flat(c)}><planeGeometry args={[s, s]} /></mesh>
 );
-const Wall: React.FC<{s: V3; p: V3; c: string; kind?: Surf}> = ({s, p, c, kind}) => (
+export const Wall: React.FC<{s: V3; p: V3; c: string; kind?: Surf}> = ({s, p, c, kind}) => (
 	<mesh position={p} receiveShadow castShadow geometry={rounded(s)}
 		material={kind ? surface(kind, c, s[0] > s[2] ? s[0] : s[2], s[1]) : flat(c)} />
 );
 // fk / wk: the floor's and the walls' surface (wood, tile, carpet, brick, ...)
-const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: number; o?: SetOpts; decor?: number[] | false; fk?: Surf; wk?: Surf}> = ({wall, floor, w = 12, d = 7, h = 4.2, o, decor = false, fk, wk = 'plaster'}) => (
+export const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: number; o?: SetOpts; decor?: number[] | false; fk?: Surf; wk?: Surf}> = ({wall, floor, w = 12, d = 7, h = 4.2, o, decor = false, fk, wk = 'plaster'}) => (
 	<group>
 		{decor && o?.variant !== undefined ? <Decor variant={o.variant} back={-d / 2} width={w} avoid={decor} /> : null}
 		<Floor c={o?.floor ?? floor} kind={fk} />
@@ -100,7 +101,7 @@ const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: n
 		<D.Trim w={w} d={d} h={h} c="#efe9df" />
 	</group>
 );
-const Chair: React.FC<{p: V3; r?: number; c?: string}> = ({p, r = 0, c = '#1b1b22'}) => <D.OfficeChair p={p} r={r} c={c} />;
+export const Chair: React.FC<{p: V3; r?: number; c?: string}> = ({p, r = 0, c = '#1b1b22'}) => <D.OfficeChair p={p} r={r} c={c} />;
 const Monitor: React.FC<{p: V3; r?: number; glowColor?: string}> = ({p, r = 0, glowColor = '#7fc8f8'}) => <D.Monitor p={p} r={r} glowColor={glowColor} />;
 
 export const Skyline: React.FC<{z?: number; n?: number; tower?: boolean}> = ({z = -14, n = 26, tower = true}) => {
@@ -721,5 +722,6 @@ export const SETS: Record<string, SetDef> = {
 	data_center: {C: DataCenter, marks: M({aisle: [0, -1.5, 0], far: [0, -4.5, 0]}), wide: {pos: [0, 1.7, 4], look: [0, 1.2, -4], fov: 44}},
 	port: {C: Port, marks: M({dock: [0, -1, 0]}), wide: {pos: [-3, 3, 8], look: [0, 2, -4], fov: 44}},
 	keynote: {C: Keynote, marks: M({stage: [0, -.2, 0], stage_l: [-1.6, -.2, .3], stage_r: [1.6, -.2, -.3]}), wide: {pos: [0, 1.6, 7], look: [0, 1.8, -1], fov: 40}},
+	...MORE_SETS,
 };
 export const SET_NAMES = Object.keys(SETS);

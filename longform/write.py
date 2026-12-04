@@ -48,9 +48,15 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
     home (sofa, tv), city (aerial skyline, no people), map_room (corner; a floor of tiny stores, opts.lit),
     courtroom (judge, stand, table_l, table_r), vault (table; cash stacks, opts.stacks), keynote (stage, stage_l, stage_r),
     restaurant (table, counter, booth), airport (gate, window; planes take off), bank (teller, vault), car_lot (cars, office),
-    data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane)
+    data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane),
+    garage (bench, table, door; where a startup begins), newsroom (anchor, anchor_2, wall; a TV studio, opts.screen
+    is the headline on the video wall, opts.ticker the crawl), press_conference (podium, podium_l, podium_r; reporters,
+    flashing cameras, opts.sign on the backdrop), interrogation (suspect, detective, door, mirror; a police room),
+    lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, piano, window, fireplace; the founder's
+    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past)
+  Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
   opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
-    wall screen: boardroom, keynote, trading_floor, office), ticker (trading_floor), products (list of hex colours),
+    wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),
     lit / stacks (0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. stores going dark)
   POSE: stand, walk, point, pitch (explaining, hands chopping the air), crossed, laugh, slump, arms_up (victory),
     head_in_hands, shrug, hands_hips, sit, sit_slump, phone (on a call), type, present (an open hand toward something),

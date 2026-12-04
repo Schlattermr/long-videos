@@ -49,6 +49,18 @@ const Passer: React.FC<{z: number; speed: number; t: number; look: Look; phase: 
 	const x = (((t * speed + phase * span) % span) - span / 2) * dir;
 	return <LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} />;
 };
+// a traveller pulling a wheeled case across the frame
+const Traveller: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]; c: string}> = ({z, speed, t, look, phase, dir = 1, span = 18, cast, c}) => {
+	if (!cast.every((p) => Math.abs(p[1] - z) > .7)) return null;
+	const x = (((t * speed + phase * span) % span) - span / 2) * dir;
+	return (<group>
+		<LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} />
+		<group position={[x - dir * .55, 0, z + .28]} rotation={[0, 0, dir * .35]}>
+			<D.Suitcase p={[0, 0, 0]} r={Math.PI / 2} c={c} />
+			<D.Cy r={.012} h={.55} p={[dir * .12, .85, 0]} rot={[0, 0, -dir * .35]} c="#22252f" n={6} />
+		</group>
+	</group>);
+};
 const Car: React.FC<{z: number; speed: number; t: number; color: string; phase: number; dir?: 1 | -1}> = ({z, speed, t, color, phase, dir = 1}) => {
 	const span = 34, x = (((t * speed + phase * span) % span) - span / 2) * dir;
 	return (
@@ -104,6 +116,65 @@ export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, 
 				const x = -4.5 + (i % 9) * 1.1, z = 2.2 + Math.floor(i / 9) * 1.1, sway = Math.sin(t * 1.4 + i) * .03;
 				return <mesh key={i} position={[x + sway, .95 + Math.floor(i / 9) * .2, z]} material={finish('#0c0e16')}><icosahedronGeometry args={[.22, 0]} /></mesh>;
 			})}</>);
+		case 'office':   // a colleague reading by the whiteboard and pacing; someone on the phone by the water cooler
+			return (<>
+				<Pacer a={[-4.8, -2.3]} b={[-2.6, -2.3]} speed={.5} t={t} look={LOOKS[2]} phase={.3} cast={cast} pause="read" />
+				{far([-4.9, 1.1], cast, 1.1) ? <LowPerson look={LOOKS[3]} pose="phone" t={t} pos={[-4.9, 0, 1.1]} rotY={.9} gesture={.5} phase={1.3} /> : null}
+			</>);
+		case 'restaurant':   // diners at the back tables, a waiter going between them
+			return (<>
+				{([[-3.3, -1.2, Math.PI / 2], [3.3, -1.2, -Math.PI / 2], [-.7, -1.6, Math.PI / 2], [.7, -1.6, -Math.PI / 2], [-1.9, -1.2, -Math.PI / 2]] as [number, number, number][])
+					.filter(([x, z]) => far([x, z], cast, 1)).slice(0, 4).map(([x, z, r], i) => (
+						<LowPerson key={i} look={LOOKS[i % 5]} pose={i % 3 === 1 ? 'laugh' : 'sit'} t={t + i} pos={[x, 0, z]} rotY={r} gesture={.5} phase={i * 1.9} />))}
+				<Pacer a={[-4.6, -.3]} b={[4.4, -.3]} speed={.8} t={t} look={LOOKS[4]} phase={.6} cast={cast} pause="clasp" />
+			</>);
+		case 'bank':   // tellers behind the glass, a queue between the ropes
+			return (<>
+				{([[-2, -2.35], [2, -2.35]] as V2[]).filter((p) => far(p, cast, 1)).map((p, i) => (
+					<LowPerson key={`t${i}`} look={LOOKS[i + 2]} pose={i ? 'type' : 'nod'} t={t + i} pos={[p[0], 0, p[1]]} rotY={0} gesture={.4} phase={i * 2.3} />))}
+				{([[-2.6, .9], [-2.6, 1.8], [-2.6, 2.7]] as V2[]).filter((p) => far(p, cast, 1)).map((p, i) => (
+					<LowPerson key={`q${i}`} look={LOOKS[(i + 1) % 5]} pose={(['clasp', 'phone', 'pockets'] as Pose[])[i]} t={t + i} pos={[p[0], 0, p[1]]} rotY={Math.PI} gesture={.4} phase={i * 1.4} />))}
+			</>);
+		case 'airport':   // travellers crossing with their cases
+			return (<>
+				<Traveller z={-1.7} speed={1.2} t={t} look={LOOKS[0]} phase={.15} cast={cast} c="#c1272d" />
+				<Traveller z={-1.2} speed={1.0} t={t} look={LOOKS[3]} phase={.55} dir={-1} cast={cast} c="#2a3a5a" />
+				<Passer z={2.9} speed={1.3} t={t} look={LOOKS[2]} phase={.8} cast={cast} />
+			</>);
+		case 'vault':
+			return far([-4.6, .9], cast, 1) ? <LowPerson look={LOOKS[1]} pose="behind_back" t={t} pos={[-4.6, 0, .9]} rotY={.6} gesture={.3} phase={.7} /> : null;
+		case 'data_center':
+			return <Pacer a={[0, -5.5]} b={[0, -3]} speed={.5} t={t} look={LOOKS[3]} phase={.2} cast={cast} pause="type" />;
+		case 'car_lot':
+			return <Pacer a={[-3.5, -2.2]} b={[3.5, -2.2]} speed={.6} t={t} look={LOOKS[4]} phase={.4} cast={cast} pause="present" />;
+		case 'garage':   // a co-founder heads-down at the folding table
+			return far([3, -1.6], cast, 1) ? <LowPerson look={LOOKS[3]} pose="type" t={t} pos={[3, 0, -1.6]} rotY={Math.PI} gesture={.4} phase={.4} /> : null;
+		case 'newsroom': {   // camera operators behind the cameras, a floor manager pacing with a count
+			const ops: [number, number, number][] = [[-3, 2.2, .45 + Math.PI], [3.2, 1.8, -.5 + Math.PI]];
+			return (<>
+				{ops.map(([x, z, r], i) => { const p: V2 = [x - Math.sin(r) * .75, z - Math.cos(r) * .75]; return far(p, cast, .9) ?
+					<LowPerson key={i} look={LOOKS[i + 1]} pose="pitch" t={t + i} pos={[p[0], 0, p[1]]} rotY={r} gesture={0} phase={i} /> : null; })}
+				<Pacer a={[4.4, -.4]} b={[4.4, 1.2]} speed={.4} t={t} look={LOOKS[0]} phase={.5} cast={cast} pause="count" />
+			</>);
+		}
+		case 'press_conference': {   // reporters in the rows, photographers behind their cameras
+			const seats: [number, number][] = [[-2.4, 1.6], [-1.6, 1.6], [1.6, 1.6], [3.2, 1.6], [-3.2, 2.6], [-1.6, 2.6], [2.4, 2.6], [1.6, 3.5]];
+			return (<>
+				{seats.filter((p) => far(p, cast, .9)).map(([x, z], i) => (
+					<LowPerson key={i} look={LOOKS[i % 5]} pose={i === 2 ? 'wave' : 'sit'} t={t + i} pos={[x, 0, z]} rotY={Math.PI} gesture={.4} phase={i * 1.7}
+						holds={i % 3 === 0 ? 'newspaper' : undefined} />))}
+				{([[-4.6, -1.8, .5], [4.4, -1.5, -.5], [4.7, .4, -.8]] as [number, number, number][]).map(([x, z, r], i) => {
+					const p: V2 = [x + Math.sin(r) * .45, z + Math.cos(r) * .45]; return far(p, cast, .9) ?
+						<LowPerson key={`p${i}`} look={LOOKS[(i + 2) % 5]} pose="pitch" t={t + i} pos={[p[0], 0, p[1]]} rotY={r + Math.PI} gesture={0} phase={i * 1.1} /> : null; })}
+			</>);
+		}
+		case 'lab':   // a technician at the far bench, another at the fume hood
+			return (<>
+				{far([3.3, -1.3], cast, 1) ? <LowPerson look={LOOKS[2]} pose="read" t={t} pos={[3.3, 0, -1.3]} rotY={0} gesture={.4} phase={.9} holds="folder" /> : null}
+				{far([2.3, -2.35], cast, 1) ? <LowPerson look={LOOKS[0]} pose="type" t={t} pos={[2.3, 0, -2.35]} rotY={Math.PI} gesture={.4} phase={2.1} /> : null}
+			</>);
+		case 'jet':   // a flight attendant up and down the aisle
+			return <Pacer a={[0, -4.8]} b={[0, -1.6]} speed={.45} t={t} look={LOOKS[1]} phase={.3} cast={cast} pause="clasp" />;
 		default:
 			return null;
 	}
