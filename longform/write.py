@@ -455,6 +455,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     # What the chapter writer needs: the story plan. Not the packaging round (ten titles, ten
     # thumbnail ideas with their 3D shots and image prompts, the rejected titles), the tags or the
     # other titles: thousands of tokens that would be sent again with every chapter.
+    scouted = _scout_photos(ep, out, sheet)
     skip = ("chapters", "packaging", "title_options", "tags", "hashtags", "_writing", "hook_options")
     outline = {k: v for k, v in out.items() if k not in skip} | {
         "chapters": [{k: v for k, v in ch.items() if k != "beats"} for ch in out["chapters"]]}
@@ -477,8 +478,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         shared = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"
                   "How to write a chapter: beats are 1-3 sentences (4-12 seconds spoken), each with the shot that fits "
                   "that line. Act out what people did in scenes (poses changing on the words that matter), and put "
-                  "evidence on the board. Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n"
-                  'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}\n\n')
+                  "evidence on the board. Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n" + scouted
+                  + 'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}\n\n')
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
                 + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words, and no "
                   f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}")
@@ -510,6 +511,29 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     ensure_ids(out)
     ep.save("script.json", out)
     return out
+
+
+def _scout_photos(ep: Episode, out: dict, sheet: dict) -> str:
+    """The photo subjects that really have free photos (searched before the chapters are written),
+    as an instruction for the chapter writer: '' if none could be checked."""
+    from . import media
+    if ep.has("media/scout.json"):
+        found = [(x["query"], x["photos"]) for x in ep.load("media/scout.json")]
+    else:
+        ideas = [x for x in sheet.get("photo_ideas") or [] if isinstance(x, str)]
+        people = [str(c.get("name")) for c in (out.get("cast") or {}).values() if isinstance(c, dict) and c.get("name")]
+        try:
+            found = media.scout(ep, people + ideas)
+        except Exception as e:
+            print(f"  photo scouting failed ({str(e)[:120]})", flush=True)
+            return ""
+    if not found:
+        return ""
+    return ("PHOTOS ON HAND: these subjects have free photos (searched just now), with how many different ones:\n"
+            + "".join(f"- {q!r}: {n}\n" for q, n in found)
+            + "Use photo items only for these subjects, with the query as written, and never ask for one subject more "
+              "often than its number (the episode never shows a photo twice: a repeat becomes a plain note). Anything "
+              "else goes on the board another way (a number, a quote, a note, a document) or in a scene.\n\n")
 
 
 def _clean_beats(beats) -> list:

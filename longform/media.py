@@ -38,6 +38,13 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
     junk = ("illustration", "drawing", "diagram", "logo", "map of", "postcard", "t-shirt", "screenshot")
     cands = [c for c in cands if not any(j in c["title"].lower() for j in junk) and photos.same_file(c) not in used]
     q = beat["visual"].get("query", "")
+    # A named subject (Michael Eisner, the Palais Brongniart): when some candidates name it, the
+    # ones that don't are dropped (a SXSW panel is not a photo of Eisner just because he was there).
+    names = named(q)
+    if names:
+        hits = [c for c in cands if names[0] in words(c["title"])]
+        if hits:
+            cands = hits
     cands = sorted(cands, key=lambda c: -relevance(q, c["title"]))   # stable: search order breaks ties
     if not llm.available() and cands and relevance(q, cands[0]["title"]) < 0.5:
         return None, None   # nothing that is clearly the right thing: a text card is better than a wrong photo
@@ -53,7 +60,9 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
     try:
         blocks = [{"type": "text", "text": (
             f"Narration: {beat.get('say', '')}\nWhat the picture should show: {beat['visual'].get('query')}\n"
-            f"{beat['visual'].get('want', '')}\nPick the photo that best shows this. Reply with JSON "
+            f"{beat['visual'].get('want', '')}\nPick the photo that best shows this. A named person, place, building "
+            "or product must be that very one, and the main subject of the picture (not someone beside them, a relative, "
+            "a book about them, or an event they attended). Reply with JSON "
             '{"pick": <number>, "fits": true|false}. fits=false if none of them actually shows it.')}]
         for i, (c, f) in enumerate(files, 1):
             blocks += [{"type": "text", "text": f"Photo {i}: {c['title']}"}, llm.image_block(f)]
@@ -70,6 +79,57 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
 _cache = None
 
 
+def words(text: str) -> set:
+    import re
+    return set(re.findall(r"[a-z0-9]+", str(text).lower()))
+
+
+GENERIC_NOUNS = {"castle", "hotel", "headquarters", "building", "park", "company", "village", "tower", "station", "bank",
+                 "store", "office", "factory", "plant", "airport", "street", "square", "center", "centre", "hall", "house",
+                 "museum", "stadium", "bridge", "inc", "corporation", "group", "ltd", "portrait", "photo", "logo", "entrance"}
+
+
+def named(query: str) -> list:
+    """The word a photo of the query's main subject must carry in its title, as a one-item list
+    ([] for a generic query): the main subject is the first run of capitalised words ('Michael
+    Eisner', 'Sleeping Beauty Castle', 'BNP Paribas'), and its word is the last of its first three
+    that isn't a common noun or a year ('eisner', 'beauty', 'paribas')."""
+    import re
+    toks = re.findall(r"[A-Za-z0-9][\w'.-]*", str(query))
+    run = []
+    for i, t in enumerate(toks):
+        if t[:1].isupper() or t[:1].isdigit() and run:
+            run.append(t)
+        elif run and t.lower() in ("de", "of", "la", "le", "du", "the", "and", "&"):
+            continue
+        elif run:
+            break
+    if not run or _generic(query):
+        return []
+    keys = [t.lower().strip(".'") for t in run[:3] if t.lower().strip(".'") not in GENERIC_NOUNS and len(t) > 1 and not t[:1].isdigit()]
+    return [keys[-1]] if keys else []
+
+
+def scout(ep: Episode, queries: list) -> list:
+    """Before the chapters are written: which photo subjects actually have free photos, searched
+    all at once. [(query, how many candidates)] for those that have any (saved to media/scout.json),
+    so the script asks only for photos that exist and doesn't ask for one subject more often than
+    there are pictures of it."""
+    from concurrent.futures import ThreadPoolExecutor
+    qs = list(dict.fromkeys(str(q).strip() for q in queries if str(q or "").strip()))[:40]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        found = list(pool.map(lambda q: photos.search(q, n=6, generic=_generic(q)), qs))
+    out = []
+    for q, cands in zip(qs, found):
+        names = named(q)
+        good = [c for c in cands if (not names or any(n in words(c["title"]) for n in names)) and relevance(q, c["title"]) >= .3]
+        if good:
+            out.append((q, len(good)))
+    ep.save("media/scout.json", [{"query": q, "photos": n} for q, n in out])
+    print(f"  photo scouting: {len(out)} of {len(qs)} subjects have free photos", flush=True)
+    return out
+
+
 def _generic(query: str) -> bool:
     """A query for a kind of thing (a warehouse, a toy aisle) rather than a named person, place
     or event: no capitalised word after the first."""
@@ -84,6 +144,19 @@ def gather(ep: Episode) -> dict:
     index = ep.load("media/index.json") if ep.has("media/index.json") else {}
     used = {v.get("file_key") or v["landing"] for v in index.values() if v}
     prints = [v["print"] for v in index.values() if v and v.get("print") is not None]
+    # every query searched first, all at once (each site still one request at a time); the
+    # choosing below then runs in order, so no photo is used twice
+    from concurrent.futures import ThreadPoolExecutor
+    todo = []
+    for ci, bi, beat in ep.beats():
+        shot = beat.get("shot") or {}
+        if shot.get("kind") == "scene":
+            continue
+        for i, item in enumerate(shot.get("items", [])):
+            if isinstance(item, dict) and item.get("type") == "photo" and f"{beat_id(ci, bi, beat)}:{i}" not in index:
+                todo += [q for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) and q]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(lambda q: photos.search(q, n=6, generic=_generic(q)), dict.fromkeys(todo)))
     for ci, bi, beat in ep.beats():
         shot = beat.get("shot") or {}
         if shot.get("kind") == "scene":   # as segments.py: every shot that isn't a 3D scene is a board
@@ -94,7 +167,7 @@ def gather(ep: Episode) -> dict:
             if not isinstance(item, dict) or item.get("type") != "photo" or key in index:
                 continue
             cands = []
-            for q in [item.get("query")] + list(item.get("alt_queries", [])):
+            for q in [item.get("query")] + list(item.get("alt_queries") or []):
                 if q:
                     have = {photos.same_file(x) for x in cands}
                     cands += [c for c in photos.search(q, n=6, generic=_generic(q)) if photos.same_file(c) not in have]

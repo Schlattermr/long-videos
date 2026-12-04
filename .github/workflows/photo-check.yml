@@ -8,7 +8,7 @@ on:
     inputs:
       queries:
         description: "Comma-separated searches"
-        default: "LEGO factory Billund, toy store aisle, Ole Kirk Christiansen, warehouse shelves"
+        default: "Michael Eisner, Sleeping Beauty Castle Disneyland Paris, LEGO factory Billund, toy store aisle, Alwaleed bin Talal"
 
 permissions:
   contents: read
@@ -17,6 +17,7 @@ env:
   OPENVERSE_CLIENT_ID: ${{ secrets.OPENVERSE_CLIENT_ID }}
   OPENVERSE_CLIENT_SECRET: ${{ secrets.OPENVERSE_CLIENT_SECRET }}
   PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+  PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
 
 jobs:
   check:
@@ -44,8 +45,10 @@ jobs:
           out = pathlib.Path(tempfile.mkdtemp())
           bad = 0
           for q in [x.strip() for x in os.environ["QUERIES"].split(",") if x.strip()]:
-              for name, fn in [("commons", lambda: photos.commons(q, n=4)), ("openverse", lambda: photos.openverse(q, n=4)),
-                               ("loc", lambda: photos.loc(q, n=4)), ("pexels", lambda: photos.pexels(q, n=4))]:
+              for name, fn in [("wikipedia", lambda: photos.wikipedia(q, n=4)), ("commons", lambda: photos.commons(q, n=4)),
+                               ("openverse", lambda: photos.openverse(q, n=4)), ("loc", lambda: photos.loc(q, n=4)),
+                               ("pexels", lambda: photos.pexels(q, n=4)), ("pixabay", lambda: photos.pixabay(q, n=4)),
+                               ("all", lambda: photos.search(q, n=6))]:
                   t = time.time()
                   try:
                       got = fn()

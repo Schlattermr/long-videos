@@ -1,7 +1,8 @@
 """Free-licensed photos for the episodes (adapted from short-videos).
 
-Searches Wikimedia Commons, Openverse (which indexes Flickr and more, with licenses), the
-Library of Congress (no known restrictions) and, for generic things, Pexels (PEXELS_API_KEY);
+Searches Wikipedia (the lead photo of the subject's article), Wikimedia Commons, Openverse (which
+indexes Flickr and more, with licenses), the Library of Congress (no known restrictions) and, for
+generic things, Pexels (PEXELS_API_KEY) and Pixabay (PIXABAY_API_KEY);
 requests are spaced out per site and wait as long as a site asks when it says to slow down.
 From these it keeps only photos anyone may reuse commercially with credit:
 public domain, CC0 and CC BY first, CC BY-SA only when nothing else turns up (its
@@ -17,7 +18,10 @@ import hashlib
 import html
 import os
 import re
+import threading
 import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
@@ -36,10 +40,12 @@ _last = {}        # host -> when we last asked it
 # Seconds between requests to one host. Wikimedia's image server turns away bursts and full-size
 # originals from scripts (429), so it gets the most room; the search APIs a little.
 GAP = {"upload.wikimedia.org": 2.0, "commons.wikimedia.org": 1.0, "api.openverse.org": 1.0,
-       "www.loc.gov": 1.0, "tile.loc.gov": 1.0, "api.pexels.com": 0.5}
+       "www.loc.gov": 1.0, "tile.loc.gov": 1.0, "api.pexels.com": 0.5,
+       "en.wikipedia.org": 0.5, "pixabay.com": 0.7}
 MAX_WAIT = 120    # longest we wait when a site asks us to slow down
 COOL_OFF = 900    # seconds a site that kept refusing is left alone (the other sources carry on)
 _cool = {}        # host -> until when
+_locks = defaultdict(threading.Lock)   # one request at a time per host, however many searches run at once
 
 
 def _get(url: str, params: dict, headers: dict, tries: int = 5, timeout: int = 30):
@@ -47,6 +53,11 @@ def _get(url: str, params: dict, headers: dict, tries: int = 5, timeout: int = 3
     fast (429 or 503) waiting as long as it asks (up to MAX_WAIT), or 10, 20, 40, 80 s when it
     doesn't say, before trying again. Returns the last response."""
     host = url.split("/")[2]
+    with _locks[host]:
+        return _get_one(host, url, params, headers, tries, timeout)
+
+
+def _get_one(host, url, params, headers, tries, timeout):
     if _cool.get(host, 0) > time.time():
         raise RuntimeError(f"{host} told us to slow down and still did after waiting: left alone for now")
     for k in range(tries):
@@ -162,6 +173,11 @@ def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
     except Exception as e:
         print(f"Commons search failed for {query!r}: {e}", flush=True)
         return []
+    return _commons_files(pages, n, allow_sa)
+
+
+def _commons_files(pages, n: int, allow_sa: bool, prefix: str = "") -> list:
+    """Commons file pages (with imageinfo) -> candidates: free licences only, big enough."""
     out = []
     for p in sorted(pages, key=lambda p: p.get("index", 0)):   # more are fetched than kept: most fail the licence check
         if len(out) >= n:
@@ -174,11 +190,60 @@ def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
               or (low.startswith("cc by") and ("sa" not in low or allow_sa)))
         if not ok or min(ii.get("width") or 0, ii.get("height") or 0) < MIN_SIDE:
             continue
-        out.append({"url": sized(ii.get("url") or "", ii.get("width") or 0), "title": p.get("title", "").removeprefix("File:").rsplit(".", 1)[0],
+        out.append({"url": sized(ii.get("url") or "", ii.get("width") or 0), "title": prefix + p.get("title", "").removeprefix("File:").rsplit(".", 1)[0],
                     "creator": _clean(meta.get("Artist", {}).get("value", "")) or "unknown",
                     "license": "Public domain" if "public domain" in low else lic,
                     "landing": ii.get("descriptionurl") or ii.get("url"), "source": "wikimedia"})
     return out
+
+
+def wikipedia(query: str, n: int = 3, allow_sa: bool = False) -> list:
+    """The lead photos of the English Wikipedia articles that match the query (free files on
+    Commons only): the surest picture of a named person, company, building or place. The
+    article's title leads the candidate's title, so the photo is known to be of that subject."""
+    try:
+        r = _get("https://en.wikipedia.org/w/api.php", {
+            "action": "query", "format": "json", "generator": "search", "gsrsearch": query, "gsrlimit": n,
+            "prop": "pageimages", "piprop": "name", "pilicense": "free", "redirects": 1}, {"User-Agent": UA})
+        r.raise_for_status()
+        arts = sorted(r.json().get("query", {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
+        names = {f"File:{a['pageimage']}": a.get("title", "") for a in arts if a.get("pageimage")}
+        if not names:
+            return []
+        r = _get(COMMONS, {"action": "query", "format": "json", "titles": "|".join(names), "prop": "imageinfo",
+                           "iiprop": "url|extmetadata|size"}, {"User-Agent": UA})
+        r.raise_for_status()
+        pages = [p for p in r.json().get("query", {}).get("pages", {}).values() if "missing" not in p]
+    except Exception as e:
+        print(f"Wikipedia search failed for {query!r}: {str(e)[:120]}", flush=True)
+        return []
+    order = list(names)
+    for p in pages:
+        p["index"] = order.index(p["title"]) if p.get("title") in order else 99
+    out = []
+    for p in pages:
+        out += [dict(c, source="wikipedia") for c in _commons_files([p], 1, allow_sa, prefix=f"{names.get(p.get('title'), '')}: ")]
+    return out
+
+
+def pixabay(query: str, n: int = 8) -> list:
+    """Pixabay stock photos (free to use, no credit required; set PIXABAY_API_KEY, free at
+    pixabay.com/api/docs): like Pexels, for generic pictures, never for named people or events."""
+    key = os.getenv("PIXABAY_API_KEY")
+    if not key:
+        return []
+    try:
+        r = _get("https://pixabay.com/api/", {"key": key, "q": query[:100], "image_type": "photo", "per_page": max(3, n),
+                                              "safesearch": "true", "min_width": MIN_SIDE}, {"User-Agent": UA})
+        r.raise_for_status()
+        hits = r.json().get("hits", [])
+    except Exception as e:
+        print(f"Pixabay search failed for {query!r}: {str(e)[:120].replace(key, '***')}", flush=True)
+        return []
+    return [{"url": x.get("largeImageURL") or x.get("webformatURL"), "title": x.get("tags") or "Untitled",
+             "creator": x.get("user") or "unknown", "license": "Pixabay Content License",
+             "landing": x.get("pageURL") or "", "source": "pixabay"}
+            for x in hits if min(x.get("imageWidth") or 0, x.get("imageHeight") or 0) >= MIN_SIDE and x.get("largeImageURL")]
 
 
 # Library of Congress collections whose photos are all public domain or "no known restrictions":
@@ -191,7 +256,9 @@ def loc(query: str, n: int = 8) -> list:
     """Library of Congress photos marked "no known restrictions" (no key needed): strong on
     American history, companies, places and people before the 1980s."""
     try:
-        r = _get("https://www.loc.gov/photos/", {"q": query, "fo": "json", "c": n}, {"User-Agent": UA}, timeout=75)   # slow to answer
+        # slow to answer, and often asks us to slow down: one try, and when it refuses it is left
+        # alone for a while (the other sources carry on) instead of waiting minutes on it
+        r = _get("https://www.loc.gov/photos/", {"q": query, "fo": "json", "c": n}, {"User-Agent": UA}, tries=1, timeout=45)
         r.raise_for_status()
         results = r.json().get("results", [])
     except Exception as e:
@@ -238,15 +305,24 @@ FREE = "cc0,pdm"  # need no credit at all
 
 
 def needs_credit(c: dict) -> bool:
-    return c.get("license") not in ("Public domain", "CC0", "Pexels License")
+    return c.get("license") not in ("Public domain", "CC0", "Pexels License", "Pixabay Content License")
+
+
+_searched = {}   # (query, n, free_only, generic) -> candidates: a query searched once a run (scouting, then the photo stage)
+_search_lock = threading.Lock()
 
 
 def search(query: str, n: int = 6, free_only: bool = False, generic: bool = False) -> list:
-    """Candidates for one query from every source, the same picture only once: Commons and
-    Openverse (Flickr and other collections), the Library of Congress, and Pexels for generic
-    pictures (generic=True, or when the others found little); share-alike only if the safe
-    licenses found too little. free_only: only photos that need no credit (public domain, CC0:
-    e.g. US government photos), unless that finds nothing."""
+    """Candidates for one query from every source, the same picture only once, best first:
+    Wikipedia's lead photo of the subject, Commons and Openverse (Flickr and other collections),
+    stock photos (Pexels, Pixabay) for generic pictures, and the Library of Congress only when the
+    others find almost nothing; share-alike only if the safe licenses found too little. The
+    sources are asked at the same time (each site still one request at a time). free_only: only
+    photos that need no credit (public domain, CC0: e.g. US government photos), unless that finds nothing."""
+    key = (query, n, free_only, generic)
+    with _search_lock:
+        if key in _searched:
+            return list(_searched[key])
     seen, out = set(), []
 
     def add(batch):
@@ -256,21 +332,33 @@ def search(query: str, n: int = 6, free_only: bool = False, generic: bool = Fals
                 seen.add(k)
                 out.append(c)
 
+    def ask(*calls):   # [(fn, args)] at once, results in the order given
+        with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+            for res in [pool.submit(fn, *args) for fn, args in calls]:
+                try:
+                    add(res.result())
+                except Exception as e:
+                    print(f"photo search failed ({str(e)[:120]})", flush=True)
+
     if free_only:
-        add([c for c in commons(query) if not needs_credit(c)] + openverse(query, FREE) + loc(query))
+        ask((lambda q: [c for c in commons(q) if not needs_credit(c)], (query,)), (openverse, (query, FREE)))
         if out:
             return out[:n]
-    add(commons(query))
+    stock = [(pexels, (query,)), (pixabay, (query,))]
     if generic:   # stock photos show everyday things well: they go before the long tail
-        add(pexels(query))
-    add(openverse(query))
-    if len(out) < n:
-        add(loc(query))
-    if not generic and len(out) < 3:
-        add(pexels(query))
+        ask((commons, (query,)), *stock, (openverse, (query,)))
+    else:
+        ask((wikipedia, (query,)), (commons, (query,)), (openverse, (query,)))
+        if len(out) < 3:
+            ask(*stock)
     if len(out) < 2:
-        add(commons(query, allow_sa=True) + openverse(query, FALLBACK))
-    return out[:n]
+        ask((loc, (query,)))
+    if len(out) < 2:
+        ask((wikipedia, (query, 3, True)), (commons, (query, 8, True)), (openverse, (query, FALLBACK)))
+    out = out[:n]
+    with _search_lock:
+        _searched[key] = list(out)
+    return out
 
 
 def _smaller(url: str) -> list:
