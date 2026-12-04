@@ -4,8 +4,9 @@ python -m longform render <slug>                          voice, photos, segment
 python -m longform plan [--topic ...] --slug S             the first night: topic to outline and packaging
 python -m longform prepare [--topic ...] --slug S --shards N   everything up to the render, and shards.json
                                                                (picks up after plan when its files are there)
-python -m longform render-shard <slug> <k>                     render one machine's share of the segments
-python -m longform finish <slug>                               join the segments, mix, package
+python -m longform render-shard <slug> <k>                     render one machine's share of the segments, then
+                                                               look at them and repair broken shots there
+python -m longform finish <slug>                               the machines' repairs merged in; join, mix, package
 python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck shots
                                                           voice voicecheck media plan segments assemble
 """
@@ -117,7 +118,7 @@ def main(argv=None):
     st.add_argument("slug")
     st.add_argument("stage")
     a = ap.parse_args(argv)
-    if a.cmd != "render-shard":   # the render machines don't use Claude
+    if a.cmd != "render-shard":   # (the render machines use Claude when they have it, for the visual check)
         from . import llm
         llm.require()
 
@@ -180,13 +181,20 @@ def main(argv=None):
         ep = Episode(a.slug)
         groups = ep.load("shards.json")
         if a.k < len(groups):
+            t0 = time.time()
             segments.render_all(ep, only=set(groups[a.k]))
+            print(f"   rendering took {time.time() - t0:.0f}s", flush=True)
+            t0 = time.time()
+            visual_check.check_shard(ep, a.k, groups[a.k])
+            print(f"   visual check and repairs took {time.time() - t0:.0f}s", flush=True)
     elif a.cmd == "finish":
         ep = Episode(a.slug)
         theme = scenes.pick_theme(ep.slug, ep.load("script.json").get("theme_name", ""))
+        merged = visual_check.merge(ep)   # before the join: the segments the machines re-rendered then match
         built = render.assemble(ep)
         meta = package.package(ep, theme, built)
-        visual_check.check(ep)
+        if merged is None:   # no machine checked its segments: look at the joined video here
+            visual_check.check(ep)
         record(ep, meta)
         save_usage(ep)   # the thumbnail ranking's and the visual check's calls, for the release notes
         print(f"Done: {meta['video']} ({meta['seconds'] / 60:.1f} min)", flush=True)

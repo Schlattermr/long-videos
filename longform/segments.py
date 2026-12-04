@@ -458,29 +458,49 @@ def sound_events(ep: Episode) -> list:
 
 FADE_IN, FADE_OUT = 1.0, 2.5   # seconds: the episode fades up from black and, after the outro, down to it
 
-SCENE_COST, BOARD_COST = 1.0, .35   # rough render cost per second of video (3D is the slow part)
+# Render cost per second of video, in scene-seconds (measured on the runners: about 28 s per second of
+# 3D scene, 3 s per second of board), and each segment's start-up (a browser, a bundle) on top.
+SCENE_COST, BOARD_COST, SEGMENT_COST = 1.0, .11, .5
 
 
 def shards(ep: Episode, n: int) -> list:
-    """Split the segments into at most n groups of consecutive segments with about the same
-    render cost, for rendering on several machines at once. A group never starts with a board
-    that opens on the previous scene's last frame: the two stay together."""
+    """Split the segments into n groups of consecutive segments (fewer only when there are too few
+    places to cut) so that the slowest group renders as fast as it can: the best split, not a greedy
+    one. A group never starts with a board that opens on the previous scene's last frame: the two
+    stay together (so a machine can re-render a repaired scene and the board after it by itself)."""
     segs = plan_segments(ep)
-    cost = [(SCENE_COST if s["kind"] == "scene" else BOARD_COST) * s["frames"] / FPS for s in segs]
-    target = sum(cost) / max(1, n)
-    groups, cur, acc = [], [], 0.0
-    for i, s in enumerate(segs):
-        can_cut = s["kind"] == "scene" or not (i and segs[i - 1]["kind"] == "scene")
-        if cur and can_cut and acc >= target and len(groups) < n - 1:
-            groups.append(cur)
-            cur, acc = [], 0.0
-        cur.append(i)
-        acc += cost[i]
-    if cur:
-        if groups and acc < .4 * target:
-            groups[-1] += cur   # a small leftover rides with the last group
-        else:
-            groups.append(cur)
+    m = len(segs)
+    if not m:
+        return []
+    cost = [(SCENE_COST if s["kind"] == "scene" else BOARD_COST) * s["frames"] / FPS + SEGMENT_COST for s in segs]
+    cuts = [i for i in range(1, m) if segs[i]["kind"] == "scene" or segs[i - 1]["kind"] != "scene"]
+    k = max(1, min(n, len(cuts) + 1))
+    pre = [0.0]
+    for c in cost:
+        pre.append(pre[-1] + c)
+    starts = [0] + cuts
+    # best[j][i]: the smallest possible slowest group when the segments before starts... i (a cut
+    # point, or m) are split into j groups; how[j][i] the start of the last of them
+    ends = cuts + [m]
+    inf = float("inf")
+    best = [{e: inf for e in ends} for _ in range(k + 1)]
+    how = [{e: 0 for e in ends} for _ in range(k + 1)]
+    for e in ends:
+        best[1][e] = pre[e]
+    for j in range(2, k + 1):
+        for e in ends:
+            for s in starts:
+                if 0 < s < e and best[j - 1][s] < inf:
+                    v = max(best[j - 1][s], pre[e] - pre[s])
+                    if v < best[j][e]:
+                        best[j][e], how[j][e] = v, s
+    j = max(x for x in range(1, k + 1) if best[x][m] < inf)
+    groups, e = [], m
+    while j > 1:
+        s = how[j][e]
+        groups.insert(0, list(range(s, e)))
+        e, j = s, j - 1
+    groups.insert(0, list(range(0, e)))
     return groups
 
 
@@ -507,12 +527,12 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
         kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free
         if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:
             print(f"  segment {n:02d} ({seg['kind']}, {seg['frames'] / FPS:.1f}s): unchanged", flush=True)
-        elif only is None and kept.exists() and not force:
+        elif kept.exists() and not force:
             shutil.copy(kept, out)
             sig_file.write_text(sig)
             print(f"  segment {n:02d} ({seg['kind']}, {seg['frames'] / FPS:.1f}s): rendered before", flush=True)
         else:
-            if only is None and out.exists() and sig_file.exists():   # keep the version being replaced (not on the render machines)
+            if out.exists() and sig_file.exists():   # keep the version being replaced
                 shutil.copy(out, ep.path("build", "segcache", f"{sig_file.read_text().strip()}.mp4"))
             print(f"  segment {n:02d} ({seg['kind']}, {len(seg['beats'])} beats, {seg['frames'] / FPS:.1f}s)", flush=True)
             if seg["kind"] == "scene":
@@ -525,8 +545,7 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
                             "-frames:v", str(seg["frames"]), *ENC, str(out)], check=True)
             raw.unlink(missing_ok=True)
             sig_file.write_text(sig)
-            if only is None:
-                shutil.copy(out, kept)
+            shutil.copy(out, kept)
         outs.append(out)
         prev_out = out
     return outs
