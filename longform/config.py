@@ -25,7 +25,7 @@ NICHE = os.getenv("NICHE", "business and money documentaries")
 # scriptwriter as what is working right now. Comma-separated in the env var.
 BREAKOUT_SEARCHES = [q.strip() for q in os.getenv("BREAKOUT_SEARCHES", "business documentary").split(",") if q.strip()]
 TARGET_MINUTES = float(os.getenv("TARGET_MINUTES", "14"))   # spoken length of an episode (12-16 is the plan)
-WORDS_PER_MINUTE = 178                                      # the narrator's pace at RATE
+WORDS_PER_MINUTE = 192                                      # the narrator's pace at RATE (measured: 2,237 words in 697 s)
 
 # Voice (edge = Microsoft's free read-aloud voices; azure = the same voices, official, needs a key).
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "edge")

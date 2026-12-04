@@ -228,6 +228,8 @@ jobs:
           HYPERFRAMES_SKIP_SKILLS=1 npm ci --no-audit --no-fund
           (cd remotion && npm ci --no-audit --no-fund)
           npx -y @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/.cache/puppeteer" > /dev/null
+          # Claude here ranks the thumbnails, looks at the finished video and repairs broken shots.
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then npm install -g @anthropic-ai/claude-code > /dev/null; fi
       - name: Join, mix, package
         run: python -u -m longform finish "${{ needs.prepare.outputs.slug }}"
       - name: Publish for review

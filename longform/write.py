@@ -407,7 +407,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                   "evidence on the board. Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n"
                   'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}\n\n')
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
-                + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words. {first}")
+                + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words, and no "
+                  f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}")
         user = llm.cached(shared, task)
         ch["beats"] = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000)["beats"]
         want, got = int(num(ch.get("words"), 250)), _spoken_words(ch["beats"])
@@ -417,7 +418,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
             print(f"  chapter {ci}: {got} of about {want} words; writing it out more fully", flush=True)
             longer = llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft had only {got} spoken words:\n"
                                   + json.dumps(ch["beats"], ensure_ascii=False)
-                                  + f"\n\nWrite the chapter again at about {want} spoken words. Add story, not padding: more "
+                                  + f"\n\nWrite the chapter again at no fewer than {want} spoken words (count them). Add story, not padding: more "
                                   "of what happened from the fact sheet (who, the numbers, what it led to), more scenes "
                                   "and board evidence. Same JSON shape."), max_tokens=32000).get("beats") or []
             if _spoken_words(longer) > got:
