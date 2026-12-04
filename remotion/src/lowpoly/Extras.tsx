@@ -1,6 +1,6 @@
 import React from 'react';
-import * as THREE from 'three';
-import {finish, rounded} from './Finish';
+import {finish} from './Finish';
+import * as D from './Detail';
 import {LowPerson, Look, Pose} from './Person';
 import {Box} from './Sets';
 
@@ -53,10 +53,7 @@ const Car: React.FC<{z: number; speed: number; t: number; color: string; phase: 
 	const span = 34, x = (((t * speed + phase * span) % span) - span / 2) * dir;
 	return (
 		<group position={[x, 0, z]} rotation={[0, dir > 0 ? 0 : Math.PI, 0]}>
-			<Box s={[1.9, .45, .9]} p={[0, .38, 0]} c={color} /><Box s={[1.0, .35, .8]} p={[-.1, .78, 0]} c={color} />
-			<mesh position={[.96, .42, .28]} material={finish('#fff3c0', '#fff3c0')}><primitive object={rounded([.04, .1, .16])} attach="geometry" /></mesh>
-			<mesh position={[.96, .42, -.28]} material={finish('#fff3c0', '#fff3c0')}><primitive object={rounded([.04, .1, .16])} attach="geometry" /></mesh>
-			{[-.6, .6].map((wx) => [-.42, .42].map((wz) => <Box key={`${wx}${wz}`} s={[.36, .36, .14]} p={[wx, .18, wz]} c="#15161c" />))}
+			<D.Car c={color} night />
 		</group>
 	);
 };
@@ -91,8 +88,8 @@ export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, 
 			const x = Math.sin(t * .35) * 4;
 			return (<>
 				<group position={[x, 0, 2.2]} rotation={[0, Math.cos(t * .35) > 0 ? Math.PI / 2 : -Math.PI / 2, 0]}>
-					<Box s={[1, .6, 1.6]} p={[0, .5, 0]} c="#f2c230" /><Box s={[.9, .9, .1]} p={[0, 1.3, -.5]} c="#222" />
-					<Box s={[.8, .05, .6]} p={[0, .3 + (Math.sin(t * .9) + 1) * .4, 1.1]} c="#333" /><Box s={[.5, .4, .5]} p={[0, .55 + (Math.sin(t * .9) + 1) * .4, 1.1]} c="#c49a64" />
+					<D.Forklift lift={(Math.sin(t * .9) + 1) * .4} />
+<Box s={[.5, .4, .5]} p={[0, .45 + (Math.sin(t * .9) + 1) * .4, 1.3]} c="#c49a64" />
 				</group>
 				<Pacer a={[-5, -1]} b={[-1.5, -1]} speed={.8} t={t} look={LOOKS[3]} phase={.5} cast={cast} pause="point" />
 			</>);

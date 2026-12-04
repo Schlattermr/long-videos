@@ -1,6 +1,7 @@
 import React, {useMemo} from 'react';
 import * as THREE from 'three';
 import {finish, rounded} from './Finish';
+import * as D from './Detail';
 import {Decor, Prop} from './Variety';
 
 // The low-poly set library. Every set is centred on the origin with the floor at y = 0 and
@@ -90,21 +91,11 @@ const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: n
 		<Box s={[w, h, .2]} p={[0, h / 2, -d / 2]} c={wall} />
 		<Box s={[.2, h, d]} p={[-w / 2, h / 2, 0]} c={wall} />
 		<Box s={[.2, h, d]} p={[w / 2, h / 2, 0]} c={wall} />
+		<D.Trim w={w} d={d} h={h} c="#efe9df" />
 	</group>
 );
-const Chair: React.FC<{p: V3; r?: number; c?: string}> = ({p, r = 0, c = '#1b1b22'}) => (
-	<group position={p} rotation={[0, r, 0]}>
-		<Box s={[.5, .08, .5]} p={[0, .48, 0]} c={c} /><Box s={[.5, .6, .08]} p={[0, .8, -.24]} c={c} />
-		<Cyl r={.04} h={.44} p={[0, .24, 0]} c="#444" n={5} />
-	</group>
-);
-const Monitor: React.FC<{p: V3; r?: number; glowColor?: string}> = ({p, r = 0, glowColor = '#7fc8f8'}) => (
-	<group position={p} rotation={[0, r, 0]}>
-		<Box s={[.55, .34, .04]} p={[0, .25, 0]} c="#14161f" />
-		<mesh position={[0, .25, .025]} material={glow(glowColor)}><planeGeometry args={[.5, .29]} /></mesh>
-		<Box s={[.06, .14, .06]} p={[0, .05, 0]} c="#14161f" />
-	</group>
-);
+const Chair: React.FC<{p: V3; r?: number; c?: string}> = ({p, r = 0, c = '#1b1b22'}) => <D.OfficeChair p={p} r={r} c={c} />;
+const Monitor: React.FC<{p: V3; r?: number; glowColor?: string}> = ({p, r = 0, glowColor = '#7fc8f8'}) => <D.Monitor p={p} r={r} glowColor={glowColor} />;
 
 export const Skyline: React.FC<{z?: number; n?: number; tower?: boolean}> = ({z = -14, n = 26, tower = true}) => {
 	const blds = useMemo(() => { seed = 11; return Array.from({length: n}, (_, i) => ({x: -13 + i * (27 / n) + rnd() * .3, h: 1.5 + rnd() * 5.5, w: .7 + rnd() * .5, c: ['#27324f', '#2e3b5c', '#222a42'][i % 3], win: Array.from({length: 14}, () => [rnd() - .5, rnd() < .45] as [number, boolean])})); }, [n]);
@@ -113,6 +104,9 @@ export const Skyline: React.FC<{z?: number; n?: number; tower?: boolean}> = ({z 
 			{blds.map((b, i) => (
 				<group key={i} position={[b.x, 0, (i % 3) * .6]}>
 					<Box s={[b.w, b.h, b.w]} p={[0, b.h / 2, 0]} c={b.c} />
+						<Box s={[b.w + .08, .1, b.w + .08]} p={[0, b.h + .05, 0]} c="#1a2036" />
+						{b.h > 4 ? <Box s={[b.w * .6, b.h * .12, b.w * .6]} p={[0, b.h * 1.06 + .1, 0]} c={b.c} /> : null}
+						{b.h > 5.5 ? <Box s={[.03, .8, .03]} p={[0, b.h * 1.12 + .5, 0]} c="#888" /> : null}
 					{b.win.slice(0, Math.floor(b.h * 2)).map(([x, on], k) => on ? (
 						<mesh key={k} position={[x * b.w * .6, .4 + k * .45, b.w / 2 + .01]} material={glow('#ffcf7a')}><planeGeometry args={[.12, .16]} /></mesh>) : null)}
 				</group>
@@ -134,11 +128,13 @@ const Office: SetDef['C'] = ({o}) => (
 		<Room wall={o.wall ?? '#d9cdb8'} floor="#6b5a4a" o={o} decor={[-2.5, -1.5, -.5, .5, 1.5, 2.5, 3.2]} />
 		<mesh position={[0, 2.4, -3.38]} material={flat(SKY[o.time ?? 'dusk'], o.time === 'night' ? '#141a33' : '#c86b3c')}><planeGeometry args={[6, 2.6]} /></mesh>
 		<group position={[0, 1.1, -3.36]} scale={[.42, .26, .3]}><Skyline z={0} /></group>
-		{[-3, -1, 1, 3].map((x) => <Box key={x} s={[.12, 2.7, .1]} p={[x, 2.4, -3.33]} c="#3b3346" />)}
-		<Box s={[2.6, .1, 1.1]} p={[1.6, .78, -1.4]} c="#4a2f22" /><Box s={[2.5, .7, .1]} p={[1.6, .4, -.9]} c="#3a241a" />
+		<D.WindowFrame w={6} h={2.6} p={[0, 2.4, -3.3]} c="#3b3346" panes={4} />
+		<group position={[1.6, 0, -1.4]} rotation={[0, Math.PI, 0]}><D.Desk w={2.6} d={1.1} h={.8} c="#4a2f22" /></group>
+		<D.B s={[.25, .3, .02]} p={[2.5, .95, -1.55]} c="#2a2420" r={.3} /><mesh position={[2.5, .95, -1.539]} rotation={[0, .3, 0]} material={flat('#c9b48a')}><planeGeometry args={[.2, .25]} /></mesh>
+		<D.Cy r={.04} h={.1} p={[.6, .85, -1.3]} c="#f4f4f4" />
 		<Chair p={[1.6, 0, -2.75]} /><Monitor p={[1.2, .83, -1.6]} r={Math.PI} />
 		{o.screen ? <Sign text={o.screen} p={[-3.5, 2.2, -3.38]} w={1.8} h={1.1} bg="#ffffff" ink="#2d5fb8" /> : null}
-		<Tree p={[-4.6, 0, -2.8]} c="#3f7d58" s={.9} />
+		<D.Plant p={[-4.6, 0, -2.8]} s={1.6} />
 	</group>
 );
 
@@ -148,13 +144,13 @@ const Boardroom: SetDef['C'] = ({o}) => (
 		<Light warm time={o.time} />
 		<Room wall={o.wall ?? '#4a5070'} floor="#2b2f3d" o={o} decor={[-1.2, 0, 1.2]} />
 		<pointLight position={[0, 3.4, -.4]} intensity={9} distance={9} color="#fff0dc" />
-		<Box s={[4.4, .1, 1.4]} p={[0, .76, -.9]} c="#5a3a26" />
-		<Box s={[.3, .7, .3]} p={[-1.6, .38, -.9]} c="#3a241a" /><Box s={[.3, .7, .3]} p={[1.6, .38, -.9]} c="#3a241a" />
+		<group position={[0, 0, -.9]}><D.Table w={4.4} d={1.4} h={.78} c="#5a3a26" /></group>
+		{[-1.5, -.5, .5, 1.5].map((x) => <group key={`g${x}`}><D.Cy r={.035} r2={.03} h={.14} p={[x + .3, .85, -1.25]} c="#cfe3ef" /><D.B s={[.21, .005, .29]} p={[x, .785, -1.3]} c="#f4f1ea" /></group>)}
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={x} p={[x, 0, -1.9]} />)}
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={-x} p={[x, 0, .1]} r={Math.PI} />)}
 		<Box s={[3.2, 1.7, .08]} p={[0, 2.3, -3.35]} c="#0d1020" />
 		<Sign text={o.screen ?? 'Q3 RESULTS'} p={[0, 2.3, -3.3]} w={3} h={1.55} bg="#0f1830" ink={o.accent ?? '#ffd23f'} />
-		{[-4, 4].map((x) => <Tree key={x} p={[x, 0, -2.8]} c="#3f7d58" s={.8} />)}
+		{[-4, 4].map((x) => <D.Plant key={x} p={[x, 0, -2.8]} s={1.5} />)}
 	</group>
 );
 
@@ -167,13 +163,10 @@ const Store: SetDef['C'] = ({o}) => {
 			<Room wall={o.wall ?? '#e9e4da'} floor="#cfc7b8" w={14} d={9} o={o} />
 			{[-3.6, -1.2, 3.6].map((x, k) => (
 				<group key={x} position={[x, 0, -1.6]}>
-					<Box s={[.5, 1.6, 3.6]} p={[0, .8, 0]} c="#d0d4dc" />
-					{[0, 1, 2].map((row) => [-1, 1].map((s) => Array.from({length: 7}, (_, n) => (
-						<Box key={`${row}${s}${n}`} s={[.12, .34, .38]} p={[s * .32, .4 + row * .48, -1.5 + n * .5]} c={pal[(n + row + k) % pal.length]} />))))}
+					<D.ShelfUnit len={3.6} rows={4} colors={pal} seed={k + 1} />
 				</group>
 			))}
-			<Box s={[1.6, .95, .7]} p={[1.6, .48, 1.2]} c={o.accent ?? '#1b3f99'} />
-			<Box s={[.4, .3, .3]} p={[1.9, 1.1, 1.2]} c="#22252f" />
+			<group position={[1.6, 0, 1.2]}><D.Counter w={1.6} h={.95} c={o.accent ?? '#1b3f99'} /><group position={[.3, .95, 0]} rotation={[0, Math.PI, 0]}><D.Register /></group></group>
 			<Sign text={o.sign ?? 'STORE'} p={[0, 3.3, -4.38]} w={6} h={1} bg={o.accent ?? '#1b3f99'} ink={o.signColor ?? '#ffd23f'} />
 			{[-3, 0, 3].map((x) => <mesh key={x} position={[x, 4.1, -1]} material={glow('#fff6dc')}><primitive object={rounded([1.4, .05, .4])} attach="geometry" /></mesh>)}
 		</group>
@@ -227,10 +220,9 @@ const Street: SetDef['C'] = ({o}) => {
 				{[-6, -3.5, -1, 1.5, 4, 6.5].map((x) => <Box key={x} s={[.9, .021, .12]} p={[x, .02, -3.9]} c="#c9b46a" />)}
 			</> : null}
 			{[-5, 5].map((x) => (
-				<group key={x} position={[x, 0, -1.8]}>
-					<Box s={[.08, 2.6, .08]} p={[0, 1.3, 0]} c="#22263a" />
-					<mesh position={[0, 2.62, .15]} material={glow(night ? '#ffcc7a' : '#666666')}><icosahedronGeometry args={[.14, 0]} /></mesh>
-					{night ? <pointLight position={[0, 2.4, .3]} intensity={6} distance={6} color="#ffbf6b" /> : null}
+				<group key={x} position={[x, 0, -2.5]} rotation={[0, Math.PI, 0]}>
+					<D.StreetLamp on={night} />
+					{night ? <pointLight position={[0, 2.8, .66]} intensity={7} distance={7} color="#ffbf6b" /> : null}
 				</group>
 			))}
 			<Tree p={[-3, 0, -2.55]} /><Tree p={[2.4, 0, -2.55]} s={1.2} /><Tree p={[6.5, 0, -2.55]} s={.9} />
@@ -245,7 +237,13 @@ const Storefront: SetDef['C'] = ({o, t}) => {
 		<group>
 			<Street o={{time: o.time ?? 'night', road: false}} t={t} />
 			<Box s={[7, 2.8, 2.5]} p={[0, 1.4, -3.2]} c={o.wall ?? '#2b3350'} />
-			<mesh position={[0, 1.1, -1.94]} material={flat('#000000', '#33467a')}><planeGeometry args={[5.4, 1.5]} /></mesh>
+			<mesh position={[-.6, 1.1, -1.94]} material={flat('#000000', '#33467a')}><planeGeometry args={[4.2, 1.5]} /></mesh>
+			<D.WindowFrame w={4.2} h={1.5} p={[-.6, 1.1, -1.91]} c="#d8d2c4" panes={3} />
+			<D.B s={[1.0, 1.9, .06]} p={[2.3, .95, -1.94]} c="#1c2230" /><D.B s={[.06, .2, .04]} p={[1.95, 1.0, -1.89]} c="#c9ccd2" />
+			<D.B s={[1.2, 2.05, .1]} p={[2.3, 1.0, -1.97]} c="#d8d2c4" />
+			<D.B s={[6.2, .05, .7]} p={[0, 1.98, -1.62]} c={o.accent ?? '#123a9c'} rx={.32} />
+			{[-.6, .6, -1.8, 1.8].map((x) => <D.Cy key={x} r={.06} h={.2} p={[x - .6, .45, -2.05]} c={['#e63946', '#e9c46a', '#2a9d8f', '#f4a261'][Math.abs(Math.round(x * 2)) % 4]} />)}
+			<D.Plant p={[-3.2, 0, -1.75]} s={1.2} /><D.Plant p={[3.2, 0, -1.75]} s={1.2} />
 			<Sign text={o.sign ?? 'STORE'} p={[0, 2.35, -1.93]} w={5} h={1} bg={o.accent ?? '#123a9c'} ink={o.signColor ?? '#ffd23f'} on={on} />
 		</group>
 	);
@@ -258,15 +256,11 @@ const Warehouse: SetDef['C'] = () => (
 		<Room wall="#6d6a63" floor="#8a8781" w={16} d={10} h={6} />
 		{[-4.5, -1.5, 1.5, 4.5].map((x) => (
 			<group key={x} position={[x, 0, -3]}>
-				{[0, 1.4, 2.8].map((y) => <Box key={y} s={[2.2, .08, 1.2]} p={[0, y + .2, 0]} c="#2f5aa8" />)}
-				{[-1.05, 1.05].map((s) => <Box key={s} s={[.08, 4, .08]} p={[s, 2, .55]} c="#e07a1f" />)}
-				{[0, 1.4, 2.8].map((y) => [-.6, 0, .6].map((bx) => <Box key={`${y}${bx}`} s={[.5, .5, .5]} p={[bx, y + .5, 0]} c={(y + bx) % 2 ? '#b08a5a' : '#c49a64'} />))}
+				<D.RackBay w={2.4} levels={3} fill={.9} />
 			</group>
 		))}
 		<group position={[2.6, 0, .8]} rotation={[0, -.6, 0]}>
-			<Box s={[1, .6, 1.6]} p={[0, .5, 0]} c="#f2c230" /><Box s={[.9, .9, .1]} p={[0, 1.3, -.5]} c="#222" />
-			<Box s={[.08, 2, .08]} p={[-.3, 1, .85]} c="#333" /><Box s={[.08, 2, .08]} p={[.3, 1, .85]} c="#333" />
-			<Box s={[.8, .05, .6]} p={[0, .3, 1.1]} c="#333" />
+			<D.Forklift />
 		</group>
 	</group>
 );
@@ -276,13 +270,11 @@ const Factory: SetDef['C'] = ({t}) => (
 		<color attach="background" args={['#1a1c22']} />
 		<Light k={.85} />
 		<Room wall="#4b5058" floor="#5a5d63" w={16} d={10} h={6} />
-		<Box s={[9, .5, 1]} p={[0, .55, -1.6]} c="#2e3138" />
-		{Array.from({length: 10}, (_, i) => { const x = ((i * 1.0 + t * .8) % 10) - 5; return <Box key={i} s={[.5, .4, .5]} p={[x, 1.0, -1.6]} c="#c49a64" />; })}
+		<group position={[0, 0, -1.6]}><D.Conveyor len={9} /></group>
+		{Array.from({length: 10}, (_, i) => { const x = ((i * 1.0 + t * .8) % 10) - 5; return Math.abs(x) < 4.4 ? <Box key={i} s={[.5, .36, .5]} p={[x, .96, -1.6]} c="#c49a64" /> : null; })}
 		{[-3, 2.5].map((x) => (
 			<group key={x} position={[x, 0, -3.2]}>
-				<Box s={[2, 2.4, 1.6]} p={[0, 1.2, 0]} c="#3d6b8f" />
-				<mesh position={[0, 1.6, .81]} material={glow('#9fe3c0')}><planeGeometry args={[.6, .4]} /></mesh>
-				<Cyl r={.18} h={3} p={[.7, 3.2, 0]} c="#6b6f78" n={6} />
+				<D.Machine />
 			</group>
 		))}
 		{[-4, 0, 4].map((x) => <mesh key={x} position={[x, 5.2, -1]} material={glow('#fff6dc')}><primitive object={rounded([1.4, .05, .4])} attach="geometry" /></mesh>)}
@@ -299,7 +291,7 @@ const TradingFloor: SetDef['C'] = ({o, t}) => {
 			<Room wall="#1f2433" floor="#2a2e38" w={16} d={10} h={5} />
 			{[-2.6, 0, 2.6].map((z, row) => [-4, -2, 0, 2, 4].map((x, k) => (
 				<group key={`${row}${k}`} position={[x, 0, z - 1.2]}>
-					<Box s={[1.7, .08, .8]} p={[0, .76, 0]} c="#3a3f4f" />
+					<D.Desk w={1.7} d={.8} h={.8} c="#3a3f4f" side={k % 2 ? 1 : -1} />
 					<Monitor p={[-.35, .8, -.2]} glowColor={(row + k) % 3 ? '#ff5a5a' : '#3ddc84'} />
 					<Monitor p={[.35, .8, -.2]} glowColor={(row * 2 + k) % 3 ? '#3ddc84' : '#ff5a5a'} />
 				</group>
@@ -316,11 +308,11 @@ const Home: SetDef['C'] = ({o, t}) => (
 		<Light warm time={o.time ?? 'night'} k={1.15} />
 		<pointLight position={[-.4, 1.8, .2]} intensity={5} distance={6} color="#ffe2b8" />
 		<Room wall={o.wall ?? '#b89f87'} floor="#7a5c44" o={o} decor={[1.6]} />
-		<group position={[-.4, 0, -1.4]}>
-			<Box s={[2.4, .45, .9]} p={[0, .3, 0]} c="#5a6b8c" /><Box s={[2.4, .6, .25]} p={[0, .75, -.35]} c="#4c5b78" />
-			{[-1.1, 1.1].map((x) => <Box key={x} s={[.25, .65, .9]} p={[x, .4, 0]} c="#4c5b78" />)}
-		</group>
-		<Box s={[1.6, .45, .5]} p={[-.4, .23, 1.1]} c="#3a2a1e" />
+		<group position={[-.4, 0, -1.4]}><D.Sofa c="#5a6b8c" w={2.5} /></group>
+		<D.B s={[3.2, .01, 2.2]} p={[-.4, .006, -.2]} c="#8a5a4a" rough={1} />
+		<group position={[-.4, 0, 1.1]}><D.Table w={1.4} d={.55} h={.42} c="#3a2a1e" leg="#2a1e14" /></group>
+		<D.Cy r={.05} h={.1} p={[-.7, .47, 1.1]} c="#f4f4f4" /><D.B s={[.3, .02, .22]} p={[-.1, .43, 1.12]} c="#c1272d" r={.3} />
+		<D.B s={[1.8, .45, .4]} p={[-.4, .23, 2.06]} c="#2a1e14" />
 		<Box s={[1.8, 1.0, .06]} p={[-.4, 1.0, 2.0]} c="#111" r={Math.PI} />
 		<mesh position={[-.4, 1.0, 1.96]} rotation={[0, Math.PI, 0]} material={glow(o.accent ?? '#5b8cff')}><planeGeometry args={[1.7, .92]} /></mesh>
 		<pointLight position={[-.4, 1.1, 1.6]} intensity={3 * (.75 + .25 * Math.sin(t * 6.1) * Math.sin(t * 2.3))} distance={4} color={o.accent ?? '#5b8cff'} />
@@ -389,9 +381,12 @@ const Courtroom: SetDef['C'] = ({o}) => (
 		<Box s={[3.4, 1.3, .9]} p={[0, .65, -2.4]} c="#4a2f1e" /><Box s={[3.6, .12, 1]} p={[0, 1.36, -2.4]} c="#3a2416" />
 		<Chair p={[0, .45, -2.95]} c="#2a1a10" />
 		<Box s={[1.1, 1.0, .8]} p={[2.6, .5, -1.6]} c="#4a2f1e" />
-		{[-2.4, -.8, .8, 2.4].map((x) => <Box key={x} s={[1.3, .5, .4]} p={[x, .25, 1.8]} c="#3a2416" />)}
+		{[-2.4, -.8, .8, 2.4].map((x) => <group key={x} position={[x, 0, 2.0]} rotation={[0, Math.PI, 0]}><D.Pew w={1.4} c="#3a2416" /></group>)}
+		{Array.from({length: 13}, (_, i) => <D.Cy key={`r${i}`} r={.025} h={.7} p={[-3 + i * .5, .35, 1.2]} c="#5a3a22" n={10} />)}
+		<D.B s={[6.2, .06, .08]} p={[0, .72, 1.2]} c="#4a2f1e" />
+		{[-1, 1].map((sx) => <group key={sx} position={[sx * 2.0, 0, -3]}><D.Cy r={.02} h={2.3} p={[0, 1.15, 0]} c="#c9a24a" n={8} /><D.B s={[.02, .7, .55]} p={[0, 1.95, .28]} c={sx < 0 ? '#2a4a8c' : '#a3302a'} rough={1} /></group>)}
 		<Box s={[.9, 1.1, .05]} p={[0, 2.6, -3.38]} c="#c9a24a" />
-		<Cyl r={.03} h={2.4} p={[-2.6, 1.2, -3]} c="#888" /><Box s={[.7, .45, .02]} p={[-2.25, 2.1, -3]} c="#2a4a8c" />
+
 	</group>
 );
 
@@ -403,7 +398,7 @@ const Vault: SetDef['C'] = ({o, t}) => {
 			<color attach="background" args={['#14161c']} />
 			<Light warm k={.85} />
 			<Room wall={o.wall ?? '#4a4e57'} floor="#3a3d45" o={o} decor={[2.8, 2]} />
-			<group position={[2.8, 0, -3.3]}><Cyl r={1.3} h={.3} p={[0, 1.5, 0]} c="#9aa0aa" n={10} rot={[Math.PI / 2, 0, 0]} /><Cyl r={.25} h={.4} p={[0, 1.5, .2]} c="#c9cfd8" n={8} rot={[Math.PI / 2, 0, 0]} /></group>
+			<group position={[2.8, 0, -3.3]}><Cyl r={1.3} h={.3} p={[0, 1.5, 0]} c="#9aa0aa" n={40} rot={[Math.PI / 2, 0, 0]} /><Cyl r={.25} h={.4} p={[0, 1.5, .2]} c="#c9cfd8" n={24} rot={[Math.PI / 2, 0, 0]} /></group>
 			<Box s={[3.6, .1, 1.4]} p={[0, .76, -.9]} c="#3a241a" />
 			<Box s={[3.4, .7, 1.2]} p={[0, .38, -.9]} c="#2b1b12" />
 			{bricks.slice(0, Math.round(bricks.length * share)).map((p, i) => <Box key={i} s={[.36, .09, .18]} p={p} c={i % 2 ? '#7fae6b' : '#8fbf78'} />)}
@@ -420,6 +415,8 @@ const Keynote: SetDef['C'] = ({o}) => (
 		<Floor c="#14161f" />
 		<Box s={[8, .3, 3.5]} p={[0, .15, -.6]} c="#1d2030" />
 		<Box s={[7, 3.6, .1]} p={[0, 2.6, -2.6]} c="#0a0c14" />
+		{Array.from({length: 16}, (_, i) => <mesh key={i} position={[-3.75 + i * .5, .2, 1.16]} material={glow('#5b8cff')}><planeGeometry args={[.3, .05]} /></mesh>)}
+		<D.B s={[.55, 1.05, .45]} p={[2.6, .82, .3]} c="#1d2030" /><D.B s={[.6, .05, .5]} p={[2.6, 1.37, .28]} c="#2a2e40" rx={-.2} />
 		<Sign text={o.screen ?? 'THE NEXT BIG THING'} p={[0, 2.6, -2.54]} w={6.6} h={3.3} bg={o.accent ?? '#101a3a'} ink="#ffffff" />
 	</group>
 );
@@ -432,11 +429,13 @@ const Restaurant: SetDef['C'] = ({o, t}) => (
 		<Room wall={o.wall ?? '#a8573a'} floor="#4a3a2a" o={o} decor={[0]} />
 		{[[-2.6, -1.2], [0, -1.6], [2.6, -1.2], [-1.3, .9], [1.3, .9]].map(([x, z], i) => (
 			<group key={i} position={[x, 0, z]}>
-				<Cyl r={.5} h={.06} p={[0, .74, 0]} c="#e9e4da" n={10} /><Cyl r={.06} h={.72} p={[0, .36, 0]} c="#333" />
-				<Chair p={[-.7, 0, 0]} r={Math.PI / 2} c="#5a3a22" /><Chair p={[.7, 0, 0]} r={-Math.PI / 2} c="#5a3a22" />
+				<Cyl r={.5} h={.05} p={[0, .745, 0]} c="#e9e4da" /><Cyl r={.05} h={.72} p={[0, .36, 0]} c="#333" /><Cyl r={.25} h={.03} p={[0, .015, 0]} c="#333" />
+				{[-1, 1].map((s) => <group key={s}><Cyl r={.12} h={.015} p={[s * .25, .78, 0]} c="#ffffff" /><Cyl r={.035} h={.12} p={[s * .25, .83, .18]} c="#cfe3ef" /></group>)}
+				<D.SideChair p={[-.7, 0, 0]} r={Math.PI / 2} c="#5a3a22" /><D.SideChair p={[.7, 0, 0]} r={-Math.PI / 2} c="#5a3a22" />
 			</group>
 		))}
-		<Box s={[4, 1.05, .7]} p={[0, .53, -2.9]} c="#3a2a1e" />
+		<group position={[0, 0, -2.9]}><D.Counter w={4} h={1.05} c="#3a2a1e" top="#2a1e14" /></group>
+		{[-1.4, -.5, .4, 1.3].map((x) => <group key={x} position={[x, 0, -2.3]}><Cyl r={.18} h={.06} p={[0, .72, 0]} c="#8a2a1a" /><Cyl r={.03} h={.7} p={[0, .36, 0]} c="#333" /><Cyl r={.16} h={.02} p={[0, .01, 0]} c="#333" /></group>)}
 		<Sign text={o.sign ?? 'OPEN'} p={[0, 3.1, -3.38]} w={3} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} on={.85 + .15 * Math.sin(t * 3)} />
 		{[-2, 0, 2].map((x) => <group key={x} position={[x, 3.4, -.5]}><Cyl r={.02} h={.8} p={[0, .3, 0]} c="#333" /><mesh material={glow('#ffcf8a')}><coneGeometry args={[.25, .25, 6]} /></mesh><pointLight position={[0, -.3, 0]} intensity={3} distance={4} color="#ffcf8a" /></group>)}
 	</group>
@@ -452,8 +451,8 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		<mesh position={[0, 1.8, -3.05]} material={new THREE.MeshStandardMaterial({color: '#9fd0ee', transparent: true, opacity: .35, roughness: .1})}><planeGeometry args={[16, 3.6]} /></mesh>
 		<group position={[(t * 1.5) % 30 - 15, 1.4 + Math.max(0, ((t * 1.5) % 30 - 5)) * .12, -9]} scale={1.4}><Prop p={{type: 'plane', pos: [0, 0], color: o.accent ?? '#1d4e89'}} t={t} /></group>
 		<group position={[3, 0, -6]} scale={1.2}><Prop p={{type: 'plane', pos: [0, 0], y: .6, color: o.accent ?? '#c1272d'}} t={t} /></group>
-		{[-4, -2.6, -1.2].map((x) => [0, 1].map((r) => <Chair key={`${x}${r}`} p={[x, 0, .5 + r * 1.1]} r={Math.PI} c="#2a3a5a" />))}
-		<Box s={[1.8, .9, .6]} p={[3.2, .45, 1]} c="#2b3350" />
+		{[-4, -2.6, -1.2].map((x) => [0, 1].map((r) => <D.SideChair key={`${x}${r}`} p={[x, 0, .5 + r * 1.1]} r={Math.PI} c="#2a3a5a" />))}
+		<group position={[3.2, 0, 1]}><D.Counter w={1.8} h={.95} c="#2b3350" /></group>
 		<Sign text={o.sign ?? 'GATE 12  DELAYED'} p={[3.2, 2.3, .2]} w={2.4} h={.6} bg="#0d1020" ink={o.signColor ?? '#ffd23f'} />
 	</group>
 );
@@ -463,8 +462,8 @@ const Bank: SetDef['C'] = ({o}) => (
 		<color attach="background" args={['#1a1a1e']} />
 		<Light warm k={.95} />
 		<Room wall={o.wall ?? '#cbbf9e'} floor="#8a8070" o={o} decor={[-2.4, -.8, .8, 2.4]} />
-		{[-3.6, 3.6].map((x) => <Cyl key={x} r={.3} h={4.2} p={[x, 2.1, -2.2]} c="#e9e4da" n={10} />)}
-		<Box s={[6, 1.1, .7]} p={[0, .55, -1.8]} c="#4a3a2a" />
+		{[-3.6, 3.6].map((x) => <group key={x} position={[x, 0, -2.2]}><D.Column h={4.2} /></group>)}
+		<group position={[0, 0, -1.8]}><D.Counter w={6} h={1.1} c="#4a3a2a" top="#d9cdb8" /></group>
 		{[-2, 0, 2].map((x) => <group key={x}><mesh position={[x, 1.55, -1.75]} material={new THREE.MeshStandardMaterial({color: '#bfe0ee', transparent: true, opacity: .35, roughness: .1})}><planeGeometry args={[1.6, .9]} /></mesh><Box s={[.05, 1, .05]} p={[x - .82, 1.6, -1.75]} c="#b08a3a" /></group>)}
 		<Sign text={o.sign ?? 'BANK'} p={[0, 3.3, -3.38]} w={3.4} h={.7} bg={o.accent ?? '#1d3f8f'} ink={o.signColor ?? '#e0b23a'} />
 		<group position={[4.4, 0, -2.6]}><Prop p={{type: 'gold_bars', pos: [0, 0], y: .9}} t={0} /><Box s={[.9, .9, .6]} p={[0, .45, 0]} c="#3a3d45" /></group>
@@ -479,6 +478,9 @@ const CarLot: SetDef['C'] = ({o, t}) => (
 		{[-6, -3, 0, 3, 6].map((x, i) => [-2.6, -5].map((z, k) => <Prop key={`${x}${z}`} p={{type: 'car', pos: [x, z], rot: Math.PI / 2, color: ['#c1272d', '#e9edf5', '#1d4e89', '#2b2b30', '#e9c46a', '#2a9d8f'][(i + k * 2) % 6]}} t={t} />))}
 		{[-7, -3.5, 0, 3.5, 7].map((x, i) => <group key={x} position={[x, 0, -7.5]}><Box s={[.06, 3, .06]} p={[0, 1.5, 0]} c="#888" /><Box s={[.03, .7, .5]} p={[0, 2.7, .28]} c={i % 2 ? '#c1272d' : '#1d4e89'} r={Math.sin(t * 3 + i) * .2} /></group>)}
 		<Box s={[6, 3, 3]} p={[0, 1.5, -10]} c={o.wall ?? '#e9edf5'} />
+		<mesh position={[-1, 1.2, -8.49]} material={new THREE.MeshStandardMaterial({color: '#2a3a4a', roughness: .1, metalness: .3})}><planeGeometry args={[3.2, 1.8]} /></mesh>
+		<D.WindowFrame w={3.2} h={1.8} p={[-1, 1.2, -8.46]} c="#c9ccd2" panes={4} />
+		<D.B s={[1, 2.1, .06]} p={[1.9, 1.05, -8.47]} c="#2a3a4a" />
 		<Sign text={o.sign ?? 'AUTO SALES'} p={[0, 3.4, -8.45]} w={5} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} />
 	</group>
 );
@@ -501,7 +503,7 @@ const Port: SetDef['C'] = ({o, t}) => (
 		<Light time={o.time ?? 'dusk'} />
 		<Floor c="#6a6e76" s={80} />
 		<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, .02, -9]} material={flat('#2a4a6a')}><planeGeometry args={[80, 10]} /></mesh>
-		{Array.from({length: 18}, (_, i) => <Box key={i} s={[2.0, .8, .8]} p={[-9 + (i % 6) * 3.4, .4 + Math.floor(i / 6) * .8, -5.5 - (i % 3) * .3]} c={['#c1272d', '#1d4e89', '#e9c46a', '#2a9d8f', '#f4a261', '#6a4c93'][(i * 7) % 6]} />)}
+		{Array.from({length: 18}, (_, i) => <group key={i} position={[-9 + (i % 6) * 3.4, Math.floor(i / 6) * .8, -5.5 - (i % 3) * .3]}><D.Container c={['#c1272d', '#1d4e89', '#e9c46a', '#2a9d8f', '#f4a261', '#6a4c93'][(i * 7) % 6]} /></group>)}
 		<group position={[4, 0, -6]}><Box s={[.4, 7, .4]} p={[-1.5, 3.5, 0]} c="#e0b23a" /><Box s={[.4, 7, .4]} p={[1.5, 3.5, 0]} c="#e0b23a" /><Box s={[6, .4, .5]} p={[0, 7, 0]} c="#e0b23a" />
 			<group position={[Math.sin(t * .4) * 2, 6, 0]}><Box s={[.05, 2 + Math.sin(t * .7), .05]} p={[0, -1, 0]} c="#222" /><Box s={[2.4, 1, 1]} p={[0, -2.6 - Math.sin(t * .7), 0]} c="#2a9d8f" /></group></group>
 		<Box s={[18, 2.5, 4]} p={[-2, 1, -11]} c="#2b2f3a" />
