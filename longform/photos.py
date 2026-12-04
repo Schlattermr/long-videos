@@ -258,7 +258,7 @@ def loc(query: str, n: int = 8) -> list:
     try:
         # slow to answer, and often asks us to slow down: one try, and when it refuses it is left
         # alone for a while (the other sources carry on) instead of waiting minutes on it
-        r = _get("https://www.loc.gov/photos/", {"q": query, "fo": "json", "c": n}, {"User-Agent": UA}, tries=1, timeout=45)
+        r = _get("https://www.loc.gov/photos/", {"q": query, "fo": "json", "c": n}, {"User-Agent": UA}, tries=1, timeout=20)
         r.raise_for_status()
         results = r.json().get("results", [])
     except Exception as e:
