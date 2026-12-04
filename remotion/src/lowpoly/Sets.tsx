@@ -1,6 +1,6 @@
 import React, {useMemo} from 'react';
 import * as THREE from 'three';
-import {finish, rounded} from './Finish';
+import {finish, rounded, glass} from './Finish';
 import * as D from './Detail';
 import {surface, chartTex, boardTex, Surf} from './Surfaces';
 import {Decor, Prop} from './Variety';
@@ -605,7 +605,7 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		<Floor c={o.floor ?? '#b8bcc4'} s={60} kind="tile" />
 		<Box s={[16, .2, .2]} p={[0, 3.6, -3]} c="#5a606b" />
 		{Array.from({length: 9}, (_, i) => <Box key={i} s={[.12, 3.6, .12]} p={[-8 + i * 2, 1.8, -3]} c="#5a606b" />)}
-		<mesh position={[0, 1.8, -3.05]} material={new THREE.MeshStandardMaterial({color: '#9fd0ee', transparent: true, opacity: .35, roughness: .1})}><planeGeometry args={[16, 3.6]} /></mesh>
+		<mesh position={[0, 1.8, -3.05]} material={glass('#9fd0ee', .35, .1, 0)}><planeGeometry args={[16, 3.6]} /></mesh>
 		<group position={[(t * 1.5) % 30 - 15, 1.4 + Math.max(0, ((t * 1.5) % 30 - 5)) * .12, -9]} scale={1.4}><Prop p={{type: 'plane', pos: [0, 0], color: o.accent ?? '#1d4e89'}} t={t} /></group>
 		<group position={[3, 0, -6]} scale={1.2}><Prop p={{type: 'plane', pos: [0, 0], y: .6, color: o.accent ?? '#c1272d'}} t={t} /></group>
 		{[-4, -2.6, -1.2].map((x) => [0, 1].map((r) => <D.SideChair key={`${x}${r}`} p={[x, 0, .5 + r * 1.1]} r={Math.PI} c="#2a3a5a" />))}
@@ -627,7 +627,7 @@ const Bank: SetDef['C'] = ({o}) => (
 		<Room wall={o.wall ?? '#cbbf9e'} floor="#8a8070" o={o} decor={[-2.4, -.8, .8, 2.4, -4.6, 4.6]} fk="marble" wk="panel" />
 		{[-3.6, 3.6].map((x) => <group key={x} position={[x, 0, -2.2]}><D.Column h={4.2} /></group>)}
 		<group position={[0, 0, -1.8]}><D.Counter w={6} h={1.1} c="#4a3a2a" top="#d9cdb8" /></group>
-		{[-2, 0, 2].map((x) => <group key={x}><mesh position={[x, 1.55, -1.75]} material={new THREE.MeshStandardMaterial({color: '#bfe0ee', transparent: true, opacity: .35, roughness: .1})}><planeGeometry args={[1.6, .9]} /></mesh><Box s={[.05, 1, .05]} p={[x - .82, 1.6, -1.75]} c="#b08a3a" /></group>)}
+		{[-2, 0, 2].map((x) => <group key={x}><mesh position={[x, 1.55, -1.75]} material={glass('#bfe0ee', .35, .1, 0)}><planeGeometry args={[1.6, .9]} /></mesh><Box s={[.05, 1, .05]} p={[x - .82, 1.6, -1.75]} c="#b08a3a" /></group>)}
 		{[-2, 0, 2].map((x) => <group key={`t${x}`}><Monitor p={[x + .35, 1.1, -2.0]} r={Math.PI} glowColor="#9fc6f0" /><D.PaperStack p={[x - .35, 1.1, -1.65]} n={3} r={.2} /></group>)}
 		<D.Stanchions a={[-3.4, .2]} b={[-3.4, 2.4]} n={4} /><D.Stanchions a={[-1.8, .2]} b={[-1.8, 2.4]} n={4} />
 		<group position={[-5.2, 0, .6]}><D.Table w={.8} d={1.4} h={1.05} c="#4a3a2a" leg="#2a1e14" /></group>
@@ -654,7 +654,7 @@ const CarLot: SetDef['C'] = ({o, t}) => (
 		{[-8.5, 8.5].map((x) => <group key={x} position={[x, 0, -6]}><D.Cy r={.08} h={6} p={[0, 3, 0]} c="#5a606b" /><D.B s={[1, .15, .4]} p={[0, 6, 0]} c="#3a3d45" /></group>)}
 		{[[-7.5, 0], [7.5, .5]].map(([x, z]) => <D.Cone key={x} p={[x, 0, z]} />)}
 		<Box s={[6, 3, 3]} p={[0, 1.5, -10]} c={o.wall ?? '#e9edf5'} />
-		<mesh position={[-1, 1.2, -8.49]} material={new THREE.MeshStandardMaterial({color: '#2a3a4a', roughness: .1, metalness: .3})}><planeGeometry args={[3.2, 1.8]} /></mesh>
+		<mesh position={[-1, 1.2, -8.49]} material={glass('#2a3a4a', 1, .1, .3)}><planeGeometry args={[3.2, 1.8]} /></mesh>
 		<D.WindowFrame w={3.2} h={1.8} p={[-1, 1.2, -8.46]} c="#c9ccd2" panes={4} />
 		<D.B s={[1, 2.1, .06]} p={[1.9, 1.05, -8.47]} c="#2a3a4a" />
 		<Sign text={o.sign ?? 'AUTO SALES'} p={[0, 3.4, -8.45]} w={5} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} />

@@ -48,6 +48,21 @@ TARGET_LUFS = float(os.getenv("TARGET_LUFS", "-14"))
 # Wikimedia (and others) want a way to reach the operator in the user agent: a URL or an email.
 # The project's public repository page is that URL (GitHub Actions sets GITHUB_REPOSITORY);
 # CONTACT (in the private settings.env), when set, is added as well.
-_REPO_URL = f"https://github.com/{os.getenv('GITHUB_REPOSITORY') or 'Schlattermr/long-videos'}"
+def _repo() -> str:
+    """owner/name of the repository this runs from: Actions says so; locally, the origin remote."""
+    if os.getenv("GITHUB_REPOSITORY"):
+        return os.environ["GITHUB_REPOSITORY"]
+    import re
+    import subprocess
+    try:
+        url = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "remote", "get-url", "origin"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        return ""
+    m = re.search(r"github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?$", url)
+    return m.group(1) if m else ""
+
+
+_REPO_URL = f"https://github.com/{_repo()}" if _repo() else ""
 USER_AGENT = ("long-videos-pipeline/1.0 (" + "; ".join(x for x in (_REPO_URL, os.getenv("CONTACT")) if x)
               + "; faceless documentary research)")

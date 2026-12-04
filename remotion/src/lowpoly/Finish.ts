@@ -23,3 +23,11 @@ export const rounded = (s: number[]): THREE.BufferGeometry => {
 	}
 	return geos.get(k)!;
 };
+
+// glass, water, film: see-through materials, cached like the rest (a new material on every
+// frame would pile up on the GPU over a long shot)
+export const glass = (color: string, opacity = 1, rough = .1, metal = 0): THREE.MeshStandardMaterial => {
+	const k = `glass|${color}|${opacity}|${rough}|${metal}`;
+	if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({color, roughness: rough, metalness: metal, transparent: opacity < 1, opacity}));
+	return mats.get(k)! as THREE.MeshStandardMaterial;
+};

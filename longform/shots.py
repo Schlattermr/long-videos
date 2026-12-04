@@ -175,14 +175,16 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         if not text and not str(it.get("headline") or "").strip():
             notes.append("article without text or headline: dropped")
             return None
-        it["text"] = text[:420]
+        if len(text) > 420:   # keep whole words, and show that it goes on
+            text = text[:420].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+        it["text"] = text
         hl = str(it.get("highlight") or "").strip()
         if hl and hl.lower() not in text.lower():   # the marker can only cross words that are there
             notes.append(f"article highlight {hl[:40]!r} isn't in its text: no highlight")
             it.pop("highlight", None)
-        if not it.get("source"):
-            notes.append("article without a source: shown as a quote")
-            it = {"type": "quote", "text": text or it.get("headline", ""), **({"at": it["at"]} if "at" in it else {}),
+        if not it.get("source"):   # not a quotation either: plain handwriting, no quote marks
+            notes.append("article without a source: shown as a note")
+            it = {"type": "note", "text": it.get("headline") or text, **({"at": it["at"]} if "at" in it else {}),
                   **({"on": it["on"]} if "on" in it else {})}
     elif t == "chapter":
         if not it.get("title") and 0 <= chapter < len(titles["chapters"]):

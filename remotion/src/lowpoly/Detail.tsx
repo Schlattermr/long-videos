@@ -1,6 +1,6 @@
 import React from 'react';
 import * as THREE from 'three';
-import {finish, rounded} from './Finish';
+import {finish, rounded, glass} from './Finish';
 
 // Furniture and objects built from their real parts (legs, drawers, cushions, frames, wheels,
 // bracing) instead of single blocks, shared by the sets and props. Each faces +z unless noted,
@@ -403,7 +403,7 @@ export const WaterCooler: React.FC<{p: V3; r?: number}> = ({p, r}) => (
 		<B s={[.32, .95, .32]} p={[0, .475, 0]} c="#e9e4da" rough={.4} />
 		<B s={[.2, .12, .04]} p={[0, .78, .16]} c="#bfc4cc" />
 		{[-1, 1].map((s) => <B key={s} s={[.03, .05, .04]} p={[s * .05, .74, .18]} c={s < 0 ? '#2a6bc1' : '#c1272d'} />)}
-		<mesh position={[0, 1.15, 0]} material={new THREE.MeshStandardMaterial({color: '#8fc8ee', transparent: true, opacity: .55, roughness: .05})}><cylinderGeometry args={[.14, .14, .42, 20]} /></mesh>
+		<mesh position={[0, 1.15, 0]} material={glass('#8fc8ee', .55, .05, 0)}><cylinderGeometry args={[.14, .14, .42, 20]} /></mesh>
 		<Cy r={.06} h={.06} p={[0, .97, 0]} c="#8fc8ee" />
 	</At>
 );
@@ -586,7 +586,7 @@ export const Pallet: React.FC<{p: V3; r?: number; load?: string; h?: number}> = 
 		{load ? <>
 			<B s={[1.1, h, .95]} p={[0, .13 + h / 2, 0]} c={load} rough={.9} />
 			{[.25, .5, .75].map((y) => <B key={y} s={[1.12, .012, .97]} p={[0, .13 + h * y, 0]} c={shadeTape(load)} rough={.9} />)}
-			<mesh position={[0, .13 + h / 2, .48]} material={new THREE.MeshStandardMaterial({color: '#ffffff', transparent: true, opacity: .18, roughness: .1})}><planeGeometry args={[1.12, h]} /></mesh>
+			<mesh position={[0, .13 + h / 2, .48]} material={glass('#ffffff', .18, .1, 0)}><planeGeometry args={[1.12, h]} /></mesh>
 			<B s={[.2, .14, .005]} p={[.3, .13 + h * .6, .478]} c="#f4f1ea" />
 		</> : null}
 	</At>
@@ -656,7 +656,7 @@ export const Fridge: React.FC<{p: V3; r?: number; doors?: number; seed?: number}
 				{Array.from({length: Math.round(w / .1)}, (_, i) => { const c = cols[Math.floor(rnd() * cols.length)]; return <Cy key={i} r={.035} h={.24} p={[-w / 2 + .07 + i * .1, .43 + sh * .36, .05 + (i % 2) * .08]} c={c} n={10} />; })}
 			</group>)}
 			{Array.from({length: doors}, (_, d) => { const x = -w / 2 + (d + .5) * .7; return <group key={d}>
-				<mesh position={[x, 1.05, .34]} material={new THREE.MeshStandardMaterial({color: '#e8f4ff', transparent: true, opacity: .1, roughness: .05})}><planeGeometry args={[.66, 1.75]} /></mesh>
+				<mesh position={[x, 1.05, .34]} material={glass('#e8f4ff', .1, .05, 0)}><planeGeometry args={[.66, 1.75]} /></mesh>
 				{[-1, 1].map((sx) => <B key={sx} s={[.04, 1.8, .03]} p={[x + sx * .33, 1.05, .34]} c="#3a3d45" />)}
 				<B s={[.03, .5, .04]} p={[x + .26, 1.1, .37]} c="#d0d4dc" />
 			</group>; })}
@@ -744,7 +744,7 @@ export const BusShelter: React.FC<{p: V3; r?: number; ad?: string}> = ({p, r, ad
 	<At p={p} r={r}>
 		{[-1, 1].map((s) => [-.6, .6].map((z) => <B key={`${s}${z}`} s={[.06, 2.3, .06]} p={[s * 1.4, 1.15, z * .0 + (z < 0 ? -.6 : .55)]} c="#3a3d45" />))}
 		<B s={[3.0, .08, 1.4]} p={[0, 2.34, 0]} c="#3a3d45" />
-		<mesh position={[0, 1.2, -.62]} material={new THREE.MeshStandardMaterial({color: '#cfe3ef', transparent: true, opacity: .25, roughness: .05})}><planeGeometry args={[2.8, 2.1]} /></mesh>
+		<mesh position={[0, 1.2, -.62]} material={glass('#cfe3ef', .25, .05, 0)}><planeGeometry args={[2.8, 2.1]} /></mesh>
 		<B s={[.06, 1.7, 1.1]} p={[1.4, 1.1, 0]} c={ad} />
 		<mesh position={[1.37, 1.1, 0]} rotation={[0, -Math.PI / 2, 0]} material={glowMat('#f4e7c0')}><planeGeometry args={[1, 1.6]} /></mesh>
 		{[0, 1, 2].map((k) => <B key={k} s={[1.8, .035, .1]} p={[-.3, .48, -.4 + k * .11]} c="#7a5230" />)}
@@ -885,7 +885,7 @@ export const Chalkboard: React.FC<{p: V3; r?: number; w?: number; h?: number}> =
 
 export const Candle: React.FC<{p: V3; t?: number}> = ({p, t = 0}) => (
 	<group position={p}>
-		<Cy r={.035} h={.05} p={[0, .025, 0]} c="#cfe3ef" n={12} mat={new THREE.MeshStandardMaterial({color: '#cfe3ef', transparent: true, opacity: .6, roughness: .1})} />
+		<Cy r={.035} h={.05} p={[0, .025, 0]} c="#cfe3ef" n={12} mat={glass('#cfe3ef', .6, .1, 0)} />
 		<Cy r={.022} h={.04} p={[0, .03, 0]} c="#f4f1ea" n={10} />
 		<mesh position={[0, .07, 0]} scale={[1, 1.6 + Math.sin(t * 13) * .2, 1]} material={glowMat('#ffb347')}><sphereGeometry args={[.012, 8, 6]} /></mesh>
 	</group>
