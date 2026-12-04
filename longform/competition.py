@@ -145,8 +145,9 @@ def brief(ep: Episode, for_research: bool = False) -> str:
         if ins.get("angle"):
             lines.append(f"The angle they left open: {ins['angle']}")
     if c.get("breakouts"):
-        lines.append("Recent breakouts in our niche (small channels, big views); titles that are working now, "
-                     "to learn from, not copy:")
+        lines.append("Recent breakouts in our niche (small channels, big views): title FORMATS that are proven to work "
+                     "right now. Steal the format (the sentence frame, e.g. 'How I Accidentally ___', 'The ___ That "
+                     "___', 'Why ___ Is Secretly ___') and fill it with our story; never copy their words or topic:")
         lines += [f"- \"{b['title']}\" ({b['views']:,} views, channel {b['subs']:,} subs)" for b in c["breakouts"][:10]]
     if c.get("tags"):
         lines.append("Tags the existing videos use (pick the relevant ones for ours, plus our own): " + ", ".join(c["tags"]))

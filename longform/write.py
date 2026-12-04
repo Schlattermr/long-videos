@@ -144,6 +144,14 @@ TITLE_RULES = (
     "(the stakes, the twist, a reaction: 'OWNERS PAID', 'TOO POPULAR'), at most 3 words and none of the "
     "title's words. Its big number is the title's number, or another figure from the fact sheet, and money in it "
     "is in US dollars only ('$120M', never '800M kr' or '€50M').\n")
+# Good titles are stolen: a title format that already got millions of views (a breakout's, or
+# this channel's own best) is reused with our story in it, and kept while it keeps working.
+STEAL = ("How to write a good title: steal it. Before writing, look at the breakout titles and this channel's own "
+         "results above and pick out the title FORMATS that are proven (the frame, like 'How I Accidentally ___', "
+         "'The ___ That Destroyed ___', 'Why ___ Is Secretly ___'). At least 7 of the titles must fill one of those "
+         "proven formats with this story (a famous name and our number in the blanks, the rules above still apply); "
+         "the rest may try new formats. If one of our own formats got far more views than the others, use it again. "
+         "Copy the frame, never another video's topic or wording.\n")
 # Title and thumbnail rules partly after yt-package in github.com/Jakeschincariol/youtube-agent-skill (MIT).
 
 # Story structures for the outline; an episode never reuses the last two episodes' structures.
@@ -394,6 +402,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 + (f"  Recent titles (don't reuse their wording): {json.dumps(recent_titles, ensure_ascii=False)}\n" if recent_titles else "")
                 + competition.brief(ep)
                 + channel_stats.brief()
+                + STEAL
                 + f"\n{VISUALS}\n\n"
                 'Reply with JSON: {"structure":"' + "|".join(allowed) + '",'
                 '"title":"final YouTube title","title_options":["3 alternatives"],'
@@ -544,11 +553,14 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     try:
         cands = llm.ask_json(PACKAGING_SYSTEM, f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\n"
                              f"Fact sheet:\n{facts}\n\n{rivals}\n{channel_stats.brief()}{TITLE_RULES}\n"
+                             + STEAL +
                              f"Write {n} different titles and {n} different thumbnails. Vary the angle: the money, the "
                              "villain or the mistake, the twist, the human cost, the open question. A thumbnail is a picture "
                              "with one big number and up to 3 huge bold words on a coloured block on one side. "
                              + _thumb_kinds(out) + "\n\n"
-                             "Reply with JSON: {\"titles\":[\"...\"],\"thumbnails\":[{\"kind\":\"image|scene|photo\","
+                             "Reply with JSON: {\"titles\":[{\"title\":\"...\",\"format\":\"the proven frame it fills, like "
+                             "'How ___ Accidentally ___', or 'new'\",\"from\":\"the breakout or our own video the format "
+                             "is stolen from, or ''\"}],\"thumbnails\":[{\"kind\":\"image|scene|photo\","
                              "\"image_prompt\":\"for an image: the picture, described for an image model\","
                              "\"text\":\"up to 3 words\",\"number\":\"short, like $5B\",\"side\":\"left|right: where the "
                              "words go\",\"shot\":{\"set\":\"...\",\"opts\":{},\"camera\":{\"preset\":\"close|medium|low|"
@@ -559,7 +571,13 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     except Exception as e:
         print(f"  packaging skipped ({str(e)[:120]})", flush=True)
         return
-    titles = [t for t in dict.fromkeys(str(t).strip() for t in cands.get("titles", [])) if t]
+    fmt = {}
+    for t in cands.get("titles", []):
+        if isinstance(t, dict) and str(t.get("title", "")).strip():
+            fmt[str(t["title"]).strip()] = (str(t.get("format") or "new").strip(), str(t.get("from") or "").strip())
+        elif isinstance(t, str) and t.strip():
+            fmt[t.strip()] = ("new", "")
+    titles = list(fmt)
     thumbs = [t for t in cands.get("thumbnails", []) if isinstance(t, dict) and t.get("text")
               and not foreign_money(f"{t.get('number', '')} {t['text']}")]   # thumbnails show US dollars only
     good = [t for t in titles if not title_problem(t)]
@@ -567,11 +585,16 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
         print(f"  packaging: {len(good)} usable titles, {len(thumbs)} thumbnails; keeping the outline's", flush=True)
         return
     try:
-        pick = llm.ask_json(PACKAGING_SYSTEM, f"{rivals}\nTitles:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(good)) +
+        pick = llm.ask_json(PACKAGING_SYSTEM, f"{rivals}\n{channel_stats.brief()}\nTitles:\n" + "\n".join(
+                            f"{i}. {t} (format: {fmt[t][0]}" + (f", stolen from \"{fmt[t][1]}\"" if fmt[t][1] else "") + ")"
+                            for i, t in enumerate(good)) +
                             "\n\nThumbnails:\n" + "\n".join(f"{i}. {t.get('number', '')} {t['text']} (photo: "
                                                            f"{_thumb_desc(t)}; {t.get('idea', '')})" for i, t in enumerate(thumbs)) +
                             "\n\nRank them for click-through next to the competing videos above: which title and thumbnail, "
-                            "seen together, make a viewer most need to click? The thumbnail must say what the title doesn't. "
+                            "seen together, make a viewer most need to click? A title in a format that is proven to work "
+                            "(a breakout's, or our own best video's) beats an untested one unless the untested one is clearly "
+                            "stronger. "
+                            "The thumbnail must say what the title doesn't. "
                             'Reply with JSON: {"titles":[indexes, best first],"thumbnails":[indexes, best first],"why":"one sentence"}',
                             max_tokens=8000, plan=True)
     except Exception as e:
@@ -587,10 +610,13 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     if paired[0].get("side"):
         keep.pop("side", None)
     out["title"], out["title_options"] = title, ranked_titles[1:4]
+    out["title_format"], out["title_format_from"] = fmt.get(title, ("new", ""))
     out["thumbnail"] = {k: paired[0][k] for k in ("kind", "text", "number", "photo_query", "shot", "image_prompt", "side") if paired[0].get(k)} | keep
     out["packaging"] = {"titles": ranked_titles, "thumbnails": paired, "rejected_titles":
                         [[t, title_problem(t)] for t in titles if title_problem(t)], "why": pick.get("why", "")}
-    print(f"  packaging: {len(good)}/{len(titles)} titles and {len(thumbs)} thumbnails; chose {title!r} with "
+    out["packaging"]["formats"] = {t: list(fmt[t]) for t in ranked_titles}
+    print(f"  packaging: {len(good)}/{len(titles)} titles and {len(thumbs)} thumbnails; chose {title!r} "
+          f"(format {out['title_format']!r}) with "
           f"{paired[0].get('number', '')} {paired[0]['text']!r}", flush=True)
 
 

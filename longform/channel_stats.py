@@ -137,6 +137,8 @@ def brief() -> str:
         if v.get("biggest_drop_at"):
             said = said_at(script, v["biggest_drop_s"]) if script and v.get("biggest_drop_s") is not None else ""
             parts.append(f"biggest drop at {v['biggest_drop_at']}" + (f", during the line \"{said[:160]}\"" if said else ""))
+        if script.get("title_format"):
+            parts.append(f"title format \"{script['title_format']}\"")
         if script.get("hook"):
             parts.append(f"it opened with \"{script['hook']}\"")
         if v.get("traffic"):
@@ -147,4 +149,21 @@ def brief() -> str:
            "avoid what the weakest did):"] + [line(v) for v in best[:6]]
     if len(best) > 6:
         out += ["Weakest:"] + [line(v) for v in best[-3:]]
+    fmts = formats(vids)
+    if fmts:
+        out.append("Title formats this channel has used, best average views first (a format that works gets used "
+                   "again, with a new story in it, until it stops working):")
+        out += [f"- \"{f}\": {n} video(s), {avg:,} views on average" for f, n, avg in fmts]
     return "\n".join(out) + "\n"
+
+
+def formats(vids: list | None = None) -> list:
+    """[(title format, videos, average views)] for our own long videos, best first."""
+    if vids is None:
+        vids = [v for v in load().get("videos", []) if v.get("views") and (v.get("seconds", 0) >= 480 or not v.get("seconds"))]
+    by: dict = {}
+    for v in vids:
+        f = _script_for(v.get("title", "")).get("title_format")
+        if f:
+            by.setdefault(f, []).append(v["views"])
+    return sorted(((f, len(x), round(sum(x) / len(x))) for f, x in by.items()), key=lambda r: -r[2])

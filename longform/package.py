@@ -382,7 +382,8 @@ def package(ep: Episode, theme: dict, built: dict) -> dict:
     script_md(ep)
     pk = sc.get("packaging") or {}
     others = [t for t in (pk.get("titles") or sc.get("title_options", [])) if t != sc["title"]][:9]
-    meta = {"title": sc["title"], "title_options": others,
+    meta = {"title": sc["title"], "title_format": sc.get("title_format", ""), "title_format_from": sc.get("title_format_from", ""),
+            "title_options": others,
             "thumbnail_options": [f"{t.get('number', '')} {t.get('text', '')}".strip() for t in (pk.get("thumbnails") or [])[MAX_RENDERED:10]],
             "tags": sc.get("tags", []),
             "seconds": built["seconds"], "video": built["file"], "thumbnail": thumb, "thumbnails": thumbs,

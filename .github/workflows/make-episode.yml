@@ -242,6 +242,7 @@ jobs:
           TITLE="$(python -c "import json;print(json.load(open('$D/meta.json'))['title'])")"
           {
             echo "**Title** (chosen first, then the runners-up):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in [m['title']]+m['title_options']))"
+            python -c "import json;m=json.load(open('$D/meta.json'));f=m.get('title_format');src=m.get('title_format_from');print('\nTitle format: **%s**%s\n' % (f, ' (stolen from: %s)' % src if src else '')) if f else None"
             echo; echo "**Thumbnails:** thumbnail.png is posted with the video. thumbnail-2.png and thumbnail-3.png are the runners-up: in YouTube Studio open the video, click the thumbnail, choose **Test & Compare**, and add them, so YouTube shows each to viewers and keeps the one with the most watch time."
             echo; echo "**Other thumbnail ideas** (not rendered):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in m.get('thumbnail_options', [])) or '- none')"
             echo; echo "**Description** (paste into YouTube):"; echo '```'; cat "$D/description.txt"; echo '```'

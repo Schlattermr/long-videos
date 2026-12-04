@@ -38,7 +38,8 @@ def record(ep: Episode, meta: dict):
              for t in ep.load("timeline.json") if beats.get(t["id"], {}).get("say")]
     (STATE / "scripts").mkdir(parents=True, exist_ok=True)
     (STATE / "scripts" / f"{ep.slug}.json").write_text(json.dumps(
-        {"title": meta["title"], "hook": ep.load("script.json").get("hook", ""), "lines": lines}, indent=1, ensure_ascii=False))
+        {"title": meta["title"], "title_format": ep.load("script.json").get("title_format", ""),
+         "hook": ep.load("script.json").get("hook", ""), "lines": lines}, indent=1, ensure_ascii=False))
 
 
 def save_usage(ep: Episode):
