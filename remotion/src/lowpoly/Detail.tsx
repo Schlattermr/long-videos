@@ -360,7 +360,7 @@ export const FilingCabinet: React.FC<{p: V3; r?: number; c?: string; drawers?: n
 export const Bookshelf: React.FC<{p: V3; r?: number; w?: number; h?: number; c?: string; seed?: number}> = ({p, r, w = 1.2, h = 2, c = '#5a3a26', seed = 1}) => {
 	const rnd = pick(seed), shelves = Math.round(h / .4), items: React.ReactNode[] = [];
 	for (let s = 0; s < shelves; s++) {
-		const y = .05 + s * (h - .05) / shelves + .02; let x = -w / 2 + .06;
+		const y = .045 + s * (h - .05) / shelves; let x = -w / 2 + .06;
 		while (x < w / 2 - .1) {
 			const t = rnd();
 			if (t < .08) { items.push(<Cy key={items.length} r={.05} h={.14} p={[x + .06, y + .07, 0]} c={BOOKS[Math.floor(rnd() * 4)]} n={14} />); x += .15; continue; }
@@ -452,8 +452,8 @@ export const WallClock: React.FC<{p: V3; r?: number; s?: number; t?: number}> = 
 		<Cy r={.2} h={.05} p={[0, 0, .025]} rot={[Math.PI / 2, 0, 0]} c="#22252f" n={28} />
 		<Cy r={.18} h={.052} p={[0, 0, .028]} rot={[Math.PI / 2, 0, 0]} c="#f4f1ea" n={28} />
 		{Array.from({length: 12}, (_, k) => <B key={k} s={[.012, k % 3 ? .02 : .035, .004]} p={[Math.sin(k * Math.PI / 6) * .15, Math.cos(k * Math.PI / 6) * .15, .056]} rz={-k * Math.PI / 6} c="#22252f" />)}
-		<group position={[0, 0, .058]} rotation={[0, 0, -2.1 - t * .002]}><B s={[.016, .1, .004]} p={[0, .045, 0]} c="#22252f" /></group>
-		<group position={[0, 0, .06]} rotation={[0, 0, -5.2 - t * .1]}><B s={[.01, .14, .004]} p={[0, .065, 0]} c="#22252f" /></group>
+		<group position={[0, 0, .058]} rotation={[0, 0, -2.1 - t * Math.PI * 2 / 43200]}><B s={[.016, .1, .004]} p={[0, .045, 0]} c="#22252f" /></group>
+		<group position={[0, 0, .06]} rotation={[0, 0, -5.2 - t * Math.PI * 2 / 3600]}><B s={[.01, .14, .004]} p={[0, .065, 0]} c="#22252f" /></group>
 		<group position={[0, 0, .062]} rotation={[0, 0, -t * 6.28 / 60]}><B s={[.004, .15, .003]} p={[0, .06, 0]} c="#c1272d" /></group>
 	</At>
 );
@@ -646,17 +646,20 @@ export const Fridge: React.FC<{p: V3; r?: number; doors?: number; seed?: number}
 	const rnd = pick(seed), w = doors * .7, cols = ['#c1272d', '#2a6bc1', '#e9c46a', '#3ddc84', '#f4a261', '#e9e4da'];
 	return (
 		<At p={p} r={r}>
-			<B s={[w + .08, 2.1, .7]} p={[0, 1.05, 0]} c="#22252f" />
-			<mesh position={[0, 1.1, .3]} material={glowMat('#dfefff')}><planeGeometry args={[w - .04, 1.8]} /></mesh>
-			{[0, 1, 2, 3, 4].map((s) => <group key={s}>
-				<B s={[w - .04, .015, .5]} p={[0, .3 + s * .38, .05]} c="#b9bcc2" />
-				{Array.from({length: Math.round(w / .1)}, (_, i) => { const c = cols[Math.floor(rnd() * cols.length)]; return <Cy key={i} r={.035} h={.24} p={[-w / 2 + .07 + i * .1, .43 + s * .38, .22]} c={c} n={10} />; })}
+			{/* a hollow cabinet (back, sides, top, base) so the lit shelves show through the glass */}
+			<B s={[w + .08, 2.1, .04]} p={[0, 1.05, -.33]} c="#22252f" />
+			{[-1, 1].map((sx) => <B key={sx} s={[.04, 2.1, .7]} p={[sx * (w / 2 + .02), 1.05, 0]} c="#22252f" />)}
+			<B s={[w + .08, .2, .7]} p={[0, 2.0, 0]} c="#22252f" /><B s={[w + .08, .15, .7]} p={[0, .075, 0]} c="#22252f" />
+			<mesh position={[0, 1.05, -.305]} material={glowMat('#dfefff')}><planeGeometry args={[w - .04, 1.75]} /></mesh>
+			{[0, 1, 2, 3, 4].map((sh) => <group key={sh}>
+				<B s={[w - .04, .015, .55]} p={[0, .3 + sh * .36, -.02]} c="#b9bcc2" />
+				{Array.from({length: Math.round(w / .1)}, (_, i) => { const c = cols[Math.floor(rnd() * cols.length)]; return <Cy key={i} r={.035} h={.24} p={[-w / 2 + .07 + i * .1, .43 + sh * .36, .05 + (i % 2) * .08]} c={c} n={10} />; })}
 			</group>)}
-			{Array.from({length: doors}, (_, d) => <group key={d}>
-				<mesh position={[-w / 2 + (d + .5) * .7, 1.1, .352]} material={new THREE.MeshStandardMaterial({color: '#e8f4ff', transparent: true, opacity: .12, roughness: .05})}><planeGeometry args={[.66, 1.9]} /></mesh>
-				<B s={[.7, 1.96, .03]} p={[-w / 2 + (d + .5) * .7, 1.1, .35]} c="#3a3d45" />
-				<B s={[.03, .5, .04]} p={[-w / 2 + (d + .5) * .7 + .28, 1.15, .38]} c="#d0d4dc" />
-			</group>)}
+			{Array.from({length: doors}, (_, d) => { const x = -w / 2 + (d + .5) * .7; return <group key={d}>
+				<mesh position={[x, 1.05, .34]} material={new THREE.MeshStandardMaterial({color: '#e8f4ff', transparent: true, opacity: .1, roughness: .05})}><planeGeometry args={[.66, 1.75]} /></mesh>
+				{[-1, 1].map((sx) => <B key={sx} s={[.04, 1.8, .03]} p={[x + sx * .33, 1.05, .34]} c="#3a3d45" />)}
+				<B s={[.03, .5, .04]} p={[x + .26, 1.1, .37]} c="#d0d4dc" />
+			</group>; })}
 			<B s={[w + .08, .25, .02]} p={[0, 2.0, .36]} c="#c1272d" />
 		</At>
 	);
@@ -675,7 +678,7 @@ export const Stanchions: React.FC<{a: [number, number]; b: [number, number]; n?:
 			{pts.slice(1).map(([x, z], i) => {
 				const [px, pz] = pts[i], len = Math.hypot(x - px, z - pz);
 				return <group key={i} position={[(x + px) / 2, .82, (z + pz) / 2]} rotation={[0, -Math.atan2(z - pz, x - px), 0]}>
-					<mesh rotation={[0, 0, Math.PI / 2]} material={finish(rope, '#000000', .9)}><torusGeometry args={[len / 2, .02, 6, 20, Math.PI]} /></mesh>
+					<group position={[0, .12, 0]} scale={[1, Math.min(.5, .14 / (len / 2)), 1]}><mesh rotation={[0, 0, Math.PI]} material={finish(rope, '#000000', .9)}><torusGeometry args={[len / 2, .02, 6, 24, Math.PI]} /></mesh></group>
 				</group>;
 			})}
 		</group>
@@ -725,7 +728,8 @@ export const Bollard: React.FC<{p: V3; c?: string}> = ({p, c = '#22263a'}) => (
 );
 export const BikeRack: React.FC<{p: V3; r?: number; bike?: string}> = ({p, r, bike}) => (
 	<At p={p} r={r}>
-		{[-.4, 0, .4].map((x) => <mesh key={x} position={[x, .4, 0]} material={finish('#9aa0aa', '#000000', .35)} castShadow><torusGeometry args={[.32, .025, 6, 18, Math.PI]} /></mesh>)}
+		{[-.4, 0, .4].map((x) => <group key={`p${x}`}>{[-1, 1].map((e) => <Cy key={e} r={.025} h={.45} p={[x + e * .32, .225, 0]} c="#9aa0aa" n={8} mat={metal('#9aa0aa')} />)}</group>)}
+		{[-.4, 0, .4].map((x) => <mesh key={x} position={[x, .45, 0]} material={finish('#9aa0aa', '#000000', .35)} castShadow><torusGeometry args={[.32, .025, 6, 18, Math.PI]} /></mesh>)}
 		{bike ? <group position={[0, 0, .1]} rotation={[0, Math.PI / 2, 0]}>
 			{[-1, 1].map((s) => <mesh key={s} position={[s * .5, .33, 0]} material={finish('#111111', '#000000', .8)}><torusGeometry args={[.32, .025, 6, 24]} /></mesh>)}
 			<Cy r={.02} h={.75} p={[0, .55, 0]} rot={[0, 0, Math.PI / 2]} c={bike} n={6} />
@@ -820,10 +824,10 @@ export const Truss: React.FC<{p: V3; len: number; lights?: number; aim?: number}
 export const Speaker: React.FC<{p: V3; r?: number; h?: number}> = ({p, r, h = 1.4}) => (
 	<At p={p} r={r}>
 		<B s={[.6, h, .5]} p={[0, h / 2, 0]} c="#16181f" rough={.9} />
-		{Array.from({length: Math.max(1, Math.round(h / .6))}, (_, i) => <group key={i}>
-			<Cy r={.22} h={.02} p={[0, .35 + i * .6, .25]} rot={[Math.PI / 2, 0, 0]} c="#2a2c33" n={20} />
-			<Cy r={.08} h={.03} p={[0, .35 + i * .6, .26]} rot={[Math.PI / 2, 0, 0]} c="#3a3d45" n={14} />
-		</group>)}
+		{Array.from({length: Math.max(1, Math.floor((h - .1) / .55))}, (_, i) => { const n = Math.max(1, Math.floor((h - .1) / .55)); return <group key={i}>
+			<Cy r={.22} h={.02} p={[0, (i + .5) * h / n, .25]} rot={[Math.PI / 2, 0, 0]} c="#2a2c33" n={20} />
+			<Cy r={.08} h={.03} p={[0, (i + .5) * h / n, .26]} rot={[Math.PI / 2, 0, 0]} c="#3a3d45" n={14} />
+		</group>; })}
 	</At>
 );
 

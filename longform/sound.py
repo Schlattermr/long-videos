@@ -1,8 +1,11 @@
 """Sound design: a whoosh on every whip pan, a paper slap when something lands, a stamp thud, a
 pen scratch when handwriting appears, a pin for photos, an impact for chapter cards, typewriter
-keys for timelines and a till for money. All are synthesized (nothing to license) unless a
-recording is in assets/sfx/<effect>/ (whoosh, slap, stamp, scratch, pin, impact, typewriter,
-cash), which then replaces the synthesized sound; several files in one folder take turns. And the
+keys for timelines, a till for money, a pop when a note or label pops up, a camera flash on a
+quick cut, a glitch when something is crossed out, a marker squeak for a highlight, and a riser
+that builds into a chapter card or a stamp (it ends on the moment, so it starts before it).
+All are synthesized (nothing to license) unless a recording is in assets/sfx/<effect>/ (whoosh,
+slap, stamp, scratch, pin, impact, typewriter, cash, pop, flash, glitch, riser, marker), which
+then replaces the synthesized sound; several files in one folder take turns. And the
 chain that makes the free voice sound like a narrator (presence EQ, compression, de-essing).
 
 The events come from segments.sound_events (every slap, stamp, scribble and whip, timed to
@@ -19,7 +22,9 @@ VOICE_CHAIN = ("highpass=f=70,equalizer=f=220:t=q:w=1:g=-2,equalizer=f=3400:t=q:
                "equalizer=f=9000:t=q:w=1:g=1.5,deesser=i=0.35,"
                "acompressor=threshold=-20dB:ratio=3:attack=5:release=90:makeup=3")
 LEVEL = {"whoosh": .22, "slap": .20, "stamp": .38, "scratch": .07,
-         "pin": .20, "impact": .40, "typewriter": .12, "cash": .25}
+         "pin": .20, "impact": .40, "typewriter": .12, "cash": .25,
+         "pop": .16, "flash": .07, "glitch": .12, "riser": .14, "marker": .09}
+ENDS_ON_EVENT = {"riser"}   # these finish at the event's time instead of starting there
 # Effects that have no synthesized version play this one instead, until a recording is added.
 FALLBACK = {"pin": "slap", "impact": "slap", "typewriter": "scratch", "cash": "slap"}
 MAX_SECONDS = 2.5   # longer recordings are cut (with a short fade) so they don't run over the narration
@@ -78,6 +83,24 @@ def _effects(seed: int = 7) -> dict:
     n = int(.55 * SR); t = np.arange(n) / SR
     hiss = np.diff(rng.standard_normal(n + 1))
     out["scratch"] = hiss * np.abs(np.sin(2 * np.pi * 7 * t)) * np.minimum(1, t / .03) * np.exp(-t / .5)
+    n = int(.07 * SR); t = np.arange(n) / SR   # a pop: a quick falling blip with a click on the front
+    f = 900 - 400 * t / t[-1]
+    out["pop"] = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / .02) + .4 * rng.standard_normal(n) * np.exp(-t / .002)
+    n = int(.16 * SR); t = np.arange(n) / SR   # a flash: a bright burst of high noise, like a shutter
+    out["flash"] = np.diff(rng.standard_normal(n + 1)) * np.exp(-t / .035) * np.minimum(1, t / .003)
+    n = int(.3 * SR); t = np.arange(n) / SR   # a glitch: stuttering square tones and noise chunks
+    g = np.zeros(n); k = 0
+    while k < n:
+        L = int(rng.uniform(.012, .04) * SR); seg = np.arange(min(L, n - k)) / SR
+        g[k:k + len(seg)] = (np.sign(np.sin(2 * np.pi * rng.uniform(200, 1800) * seg)) if rng.random() < .6
+                             else rng.standard_normal(len(seg))) * (0 if rng.random() < .2 else 1)
+        k += L
+    out["glitch"] = g * np.exp(-t / .2)
+    n = int(1.6 * SR); t = np.arange(n) / SR   # a riser: noise opening up and a tone sweeping up, swelling to the end
+    u = t / t[-1]
+    out["riser"] = (_lowpass(rng.standard_normal(n), .01 + .3 * u ** 2) * .8 + .5 * np.sin(2 * np.pi * np.cumsum(180 + 900 * u ** 2) / SR)) * u ** 2.2 * np.minimum(1, (t[-1] - t) / .03 + .02)
+    n = int(.35 * SR); t = np.arange(n) / SR   # a marker: a squeaky stroke across paper
+    out["marker"] = _lowpass(np.diff(rng.standard_normal(n + 1)), .5) * np.sqrt(np.clip(np.sin(np.pi * t / t[-1]), 0, 1)) * (1 + .3 * np.sin(2 * np.pi * 2300 * t))
     for k, v in out.items():
         out[k] = v / (np.max(np.abs(v)) or 1) * LEVEL[k]
     return out
@@ -98,8 +121,10 @@ def sfx_track(events: list, seconds: float, out: Path) -> Path:
             x = fx.get(kind, fx.get(FALLBACK.get(kind, ""), None))
         if x is None:
             continue
-        i = int(t * SR)
-        if i >= n:
+        i = int(t * SR) - (len(x) if kind in ENDS_ON_EVENT else 0)
+        if i < 0:
+            x, i = x[-i:], 0
+        if i >= n or not len(x):
             continue
         x = x[: n - i]
         if kind == "whoosh":

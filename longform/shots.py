@@ -19,7 +19,7 @@ from .episode import Episode, beat_id, num
 
 REMOTION = ROOT / "remotion" / "src" / "lowpoly"
 BOARD_TYPES = {"photo", "note", "stamp", "sticky", "quote", "number", "dots", "chart", "timeline", "list", "compare",
-               "chapter", "title", "strike"}
+               "chapter", "title", "strike", "article"}
 OVERLAY_TYPES = {"label", "tag", "counter", "stamp", "sticky", "checklist", "title"}
 CAMERA = {"wide", "medium", "close", "two_shot", "over_shoulder", "low", "high"}
 MOVES = {"push", "pull", "pan_left", "pan_right", "orbit", "crane_up", "crane_down", "still"}
@@ -27,7 +27,8 @@ HOLDS = {"phone", "briefcase", "newspaper", "coffee", "cash", "folder"}
 MAX_ITEMS = 3
 # Words Claude sometimes uses for a real name (checked before the closest-spelling match).
 ALIASES = {"graph": "chart", "line_chart": "chart", "bar_chart": "chart", "image": "photo", "picture": "photo",
-           "text": "note", "handwriting": "note", "headline": "note", "card": "note", "stat": "number", "figure": "number",
+           "text": "note", "handwriting": "note", "headline": "article", "newspaper": "article",
+           "news": "article", "clipping": "article", "news_article": "article", "press": "article", "card": "note", "stat": "number", "figure": "number",
            "big_number": "number", "counter": "number", "checklist": "list", "bullets": "list", "versus": "compare",
            "vs": "compare", "comparison": "compare", "dates": "timeline", "chapter_card": "chapter", "title_card": "title",
            "crossed_out": "strike", "angry": "hands_hips", "frustrated": "hands_hips", "sad": "slump", "defeated": "slump",
@@ -169,6 +170,20 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
     elif t == "photo" and not (it.get("query") or "").strip():
         notes.append("photo without a search: shown as a note")
         it = {"type": "note", "text": it.get("caption") or ""}
+    elif t == "article":
+        text = str(it.get("text") or it.get("quote") or "").strip()
+        if not text and not str(it.get("headline") or "").strip():
+            notes.append("article without text or headline: dropped")
+            return None
+        it["text"] = text[:420]
+        hl = str(it.get("highlight") or "").strip()
+        if hl and hl.lower() not in text.lower():   # the marker can only cross words that are there
+            notes.append(f"article highlight {hl[:40]!r} isn't in its text: no highlight")
+            it.pop("highlight", None)
+        if not it.get("source"):
+            notes.append("article without a source: shown as a quote")
+            it = {"type": "quote", "text": text or it.get("headline", ""), **({"at": it["at"]} if "at" in it else {}),
+                  **({"on": it["on"]} if "on" in it else {})}
     elif t == "chapter":
         if not it.get("title") and 0 <= chapter < len(titles["chapters"]):
             it["title"] = titles["chapters"][chapter]

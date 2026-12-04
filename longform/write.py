@@ -81,6 +81,10 @@ BOARD: {"kind": "board", "items": [ITEM, ...]}  1-3 items per beat
     | {"type": "list", "title": "...", "items": [{"text": "...", "on": "word", "mark": "tick" | "cross" | "none"}]}
     | {"type": "compare", "left": {"label": "1994", "value": "$8.4B"}, "right": {"label": "2011", "value": "$320M"}}
     | {"type": "strike", "text": "not quite."} (crosses out the previous note in the same beat)
+    | {"type": "article", "source": "The Wall Street Journal", "date": "March 2019", "headline": "the real headline",
+       "text": "1-3 real sentences from that article, word for word", "highlight": "the words in text that matter"}
+       (a news clipping: a marker sweeps across the highlight and the camera pushes in to read it. Only real reporting
+       from the fact sheet, its exact wording; the strongest evidence moments, 2-5 per episode)
     | {"type": "chapter", "number": 2, "title": "..."} | {"type": "title", "kicker": "A business documentary", "title": "..."}
   Numbers, charts, quotes and dates must come from the fact sheet.
 
@@ -148,7 +152,7 @@ TITLE_RULES = (
 # this channel's own best) is reused with our story in it, and kept while it keeps working.
 STEAL = ("How to write a good title: steal it. Before writing, look at the breakout titles and this channel's own "
          "results above and pick out the title FORMATS that are proven (the frame, like 'How I Accidentally ___', "
-         "'The ___ That Destroyed ___', 'Why ___ Is Secretly ___'). At least 7 of the titles must fill one of those "
+         "'The ___ That Destroyed ___', 'Why ___ Is Secretly ___'). Most of the titles (in a list of ten, at least 7) must fill one of those "
          "proven formats with this story (a famous name and our number in the blanks, the rules above still apply); "
          "the rest may try new formats. If one of our own formats got far more views than the others, use it again. "
          "Copy the frame, never another video's topic or wording.\n")
@@ -717,7 +721,9 @@ def factcheck(ep: Episode) -> dict:
               "A claim that is unsupported, exaggerated, or wrong in a number, date or name must be fixed. Opinions and "
               "framing are fine if fair. Quotes must be word for word.")
     user = (f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nScript beats:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
-            "Check every beat (narration, and the numbers, dates and quotes in its shot). Any amount in a currency other "
+            "Check every beat (narration, and the numbers, dates and quotes in its shot). An article item's headline and "
+            "text must be that outlet's real published wording (search for it): fix them to the exact words, or replace "
+            "the item with a quote or note if they can't be found. Any amount in a currency other "
             "than US dollars must also be given in US dollars, in the narration and on screen (on screen the dollar "
             "figure leads): add the conversion where it is missing. Reply with JSON: "
             '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{"items" and/or "paper", '

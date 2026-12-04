@@ -47,7 +47,10 @@ def refresh() -> dict:
         if not vid:
             continue
         a = p.get("analytics") or {}
-        videos.append({"id": vid, "title": "", "published": (p.get("publishedAt") or "")[:10], "seconds": 0,
+        # the listing's own title (or the post text's first line), so older videos without a
+        # retention call still match their saved script and its title format
+        title = str(p.get("title") or (p.get("content") or "").strip().split("\n")[0])[:150]
+        videos.append({"id": vid, "title": title, "published": (p.get("publishedAt") or "")[:10], "seconds": 0,
                        "views": int(a.get("views") or 0), "likes": int(a.get("likes") or 0),
                        "comments": int(a.get("comments") or 0), "impressions": a.get("impressions"),
                        "avg_view_pct": None, "ctr": None})
@@ -58,7 +61,7 @@ def refresh() -> dict:
         except Exception as e:
             print(f"  retention for {v['id']} skipped ({str(e)[:120]})", flush=True)
             continue
-        v["title"], v["seconds"] = r.get("title") or "", int(r.get("durationSeconds") or 0)
+        v["title"], v["seconds"] = r.get("title") or v["title"], int(r.get("durationSeconds") or 0)
         pts = [(float(c.get("elapsedVideoTimeRatio") or 0), float(c.get("audienceWatchRatio") or 0),
                 c.get("relativeRetentionPerformance")) for c in r.get("retentionCurve") or []]
         if not pts:
@@ -137,7 +140,7 @@ def brief() -> str:
         if v.get("biggest_drop_at"):
             said = said_at(script, v["biggest_drop_s"]) if script and v.get("biggest_drop_s") is not None else ""
             parts.append(f"biggest drop at {v['biggest_drop_at']}" + (f", during the line \"{said[:160]}\"" if said else ""))
-        if script.get("title_format"):
+        if _fmt_key(script.get("title_format", "")):
             parts.append(f"title format \"{script['title_format']}\"")
         if script.get("hook"):
             parts.append(f"it opened with \"{script['hook']}\"")
@@ -162,8 +165,21 @@ def formats(vids: list | None = None) -> list:
     if vids is None:
         vids = [v for v in load().get("videos", []) if v.get("views") and (v.get("seconds", 0) >= 480 or not v.get("seconds"))]
     by: dict = {}
+    names: dict = {}
     for v in vids:
-        f = _script_for(v.get("title", "")).get("title_format")
-        if f:
-            by.setdefault(f, []).append(v["views"])
-    return sorted(((f, len(x), round(sum(x) / len(x))) for f, x in by.items()), key=lambda r: -r[2])
+        f = _script_for(v.get("title", "")).get("title_format", "")
+        k = _fmt_key(f)
+        if k:   # untested ("new") titles aren't a format
+            by.setdefault(k, []).append(v["views"])
+            names.setdefault(k, f)
+    return sorted(((names[k], len(x), round(sum(x) / len(x))) for k, x in by.items()), key=lambda r: -r[2])
+
+
+def _fmt_key(f: str) -> str:
+    """A title format reduced to its frame, so 'How I Accidentally ___' and 'how ___ accidentally
+    [X]' count as one; '' for none or 'new'."""
+    k = re.sub(r"\[[^\]]*\]|_+|\b[xyn]\b|\$n\b", "_", str(f).lower())
+    k = re.sub(r"\b(i|we|they|he|she)\b", "_", k)
+    k = re.sub(r"[^a-z_ ]+", " ", k)
+    k = re.sub(r"\s+", " ", re.sub(r"(_\s*)+", "_ ", k)).strip()
+    return "" if k in ("", "new", "_") else k

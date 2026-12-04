@@ -28,6 +28,12 @@
   .sticky { background: #ffe066; padding: 34px 40px; filter: drop-shadow(0 14px 14px rgba(0,0,0,.35)); }
   svg.ink { position: absolute; overflow: visible; pointer-events: none; }
   svg.ink path, svg.ink polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .clip { font-family: Georgia, "Times New Roman", "DejaVu Serif", serif; color: #1d1b19; }
+  .clip mark { background: linear-gradient(transparent 12%, rgba(255, 221, 51, .85) 12%, rgba(255, 221, 51, .85) 88%, transparent 88%) no-repeat;
+               background-size: 0% 100%; color: inherit; padding: 0 .08em; }
+  .leak { position: absolute; inset: 0; pointer-events: none; opacity: 0; mix-blend-mode: screen;
+          background: radial-gradient(ellipse 60% 80% at 12% 30%, rgba(255, 140, 40, .85), transparent 70%),
+                      radial-gradient(ellipse 40% 60% at 90% 80%, rgba(255, 60, 90, .55), transparent 70%); }
   .vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.5) 100%); }
 </style>
 </head>
@@ -36,6 +42,7 @@
   <div id="stage" class="clip" data-start="0" data-duration="__DURATION__" style="position:absolute;inset:0">
     <div id="world"></div>
     <div class="vig"></div>
+    <div class="leak" id="leak"></div>
   </div>
 </div>
 <script>
@@ -217,6 +224,25 @@ const R = {
     paperBox(`<div style="font-family:Inter;font-weight:700;letter-spacing:.4em;font-size:28px;color:${RED};text-transform:uppercase;text-align:center;padding-top:50px">${esc(it.kicker ?? "")}</div>
       <div style="font-family:Anton;font-size:130px;color:${INK};text-transform:uppercase;text-align:center;line-height:1.02;padding:10px 60px 50px">${esc(it.title)}</div>`, b.x, b.y, b.w, 0, -1, it.at);
   },
+  // a newspaper or web article clipping: the source, the headline, a paragraph; a marker then
+  // sweeps across the line that matters (it.highlight, a phrase from the text)
+  article(it, b) {
+    const text = esc(it.text ?? ""), hl = esc(it.highlight ?? "");
+    const k = hl ? text.toLowerCase().indexOf(hl.toLowerCase()) : -1;
+    const body = k < 0 ? text : `${text.slice(0, k)}<mark>${text.slice(k, k + hl.length)}</mark>${text.slice(k + hl.length)}`;
+    const rot = it.rot ?? (rnd() - .5) * 3;
+    const el = paperBox(`<div class="clip" style="padding:54px 70px 64px">
+        <div style="font:700 26px Inter;letter-spacing:.22em;text-transform:uppercase;color:#7a2a22;border-bottom:3px solid #1d1b19;padding-bottom:16px;display:flex;justify-content:space-between">
+          <span>${esc(it.source ?? "")}</span><span style="color:#6a645a;font-weight:500">${esc(it.date ?? "")}</span></div>
+        ${it.headline ? `<div style="font-weight:700;font-size:${String(it.headline).length > 70 ? 58 : 70}px;line-height:1.08;margin:26px 0 22px">${esc(it.headline)}</div>` : '<div style="height:26px"></div>'}
+        <div style="font-size:40px;line-height:1.5;column-count:${String(it.text ?? "").length > 260 ? 2 : 1};column-gap:56px">${body}</div>
+      </div>`, b.x, b.y, b.w, 0, rot, it.at, "background-color:#f3efe4");
+    const m = el.querySelector("mark");
+    if (m) {
+      tl.to(m, { backgroundSize: "100% 100%", duration: Math.min(1.1, .35 + hl.length * .012), ease: "power1.inOut" }, it.at + MARK_DELAY);
+      el._mark = m;
+    }
+  },
   strike(it, b, cluster) {
     const target = cluster.boxes[it.target ?? cluster.boxes.length - 2];
     if (!target) return;
@@ -225,9 +251,10 @@ const R = {
   },
 };
 
+const MARK_DELAY = 1.1;   // seconds after an article lands that its marker starts (segments.ARTICLE_MARK_DELAY)
 // ---- layout: each beat is a cluster on the board; items are boxed within it
 const SIZES = { photo: [900, 600], number: [880, 420], dots: [1200, 760], chart: [1250, 820], timeline: [1500, 620], list: [820, 0],
-                compare: [1400, 520], chapter: [1300, 0], title: [1500, 0], sticky: [560, 0], quote: [600, 0], note: [620, 0], stamp: [500, 0], strike: [0, 0] };
+                compare: [1400, 520], article: [1150, 0], chapter: [1300, 0], title: [1500, 0], sticky: [560, 0], quote: [600, 0], note: [620, 0], stamp: [500, 0], strike: [0, 0] };
 const CAM = [];
 let X = 300;
 const clusters = [];
@@ -285,6 +312,16 @@ clusters.forEach((c, k) => {
     const el = ADDED[before], b = c.boxes[i];
     if (el && b && !b.h) b.h = el.offsetHeight || 0;   // a note or list grows with its text: use its real height
   });
+  // an article's highlighted line: once the marker is across it, the camera pushes in to read it
+  c.items.forEach((it, i) => {
+    const el = it.type === "article" && it.highlight ? ADDED.find(d => d._mark) : null;
+    if (!el || c.mark) return;
+    const m = el._mark, b = c.boxes[i];
+    let ox = 0, oy = 0;
+    for (let n = m; n && n !== el; n = n.offsetParent) { ox += n.offsetLeft; oy += n.offsetTop; }
+    el._mark = null;   // each article's mark is used once
+    c.mark = { t: it.at + MARK_DELAY + .2, x: b.x + ox + m.offsetWidth / 2, y: b.y + oy + m.offsetHeight / 2 };
+  });
   const solid = c.items.map((it, i) => [it, c.boxes[i]]).filter(([it, b]) => !["stamp", "strike"].includes(it.type) && b.w > 0);
   solid.forEach(([it, b], i) => { if (i) string(solid[i - 1][1], b, it.at + .25); });
   // don't arrive at an empty patch of board: wait until just before the first item appears
@@ -293,7 +330,11 @@ clusters.forEach((c, k) => {
   const arrive = [t0 + (prev ? (c.beat.whip ? .22 : .42) : 0), c.cx, c.cy, c.zoom * .96, k % 2 ? .5 : -.5];
   if (prev) CAM.push([t0, ...prev.slice(1)]);   // hold, then a quick move as the beat starts
   CAM.push(arrive);
-  prev = [Math.max(arrive[0] + .1, c.beat.end), c.cx + 40, c.cy + 10, c.zoom * 1.03, 0];
+  if (c.mark && c.mark.t > arrive[0] + .3 && c.mark.t < c.beat.end - .6) {   // push in on the highlighted line
+    const z = Math.min(1.5, c.zoom * 1.6);
+    CAM.push([c.mark.t, c.cx, c.cy, c.zoom * .98, arrive[4] * .5], [c.mark.t + 1.1, c.mark.x, c.mark.y, z, 0]);
+    prev = [Math.max(c.mark.t + 1.2, c.beat.end), c.mark.x + 25, c.mark.y, z * 1.03, 0];
+  } else prev = [Math.max(arrive[0] + .1, c.beat.end), c.cx + 40, c.cy + 10, c.zoom * 1.03, 0];
   CAM.push(prev);
 });
 // the whole board as a recap: once the last piece is up, the camera pulls back to show it all
@@ -325,7 +366,7 @@ function camAt(t) {
   const span = b[0] - a[0], move = span <= 0 ? 0 : ez(Math.min(1, Math.max(0, (t - a[0]) / span)));
   return [lerp(a[1], b[1], move), lerp(a[2], b[2], move), lerp(a[3], b[3], move), lerp(a[4], b[4], move)];
 }
-const stage = document.getElementById("stage");
+const stage = document.getElementById("stage"), leak = document.getElementById("leak");
 function applyCam(t) {
   const [x, y, z, r] = camAt(t), [x0, y0, z0] = camAt(Math.max(0, t - 1 / 30));
   const hx = Math.sin(t * .7) * 9 + Math.sin(t * 1.9) * 3, hy = Math.cos(t * .6) * 7;
@@ -335,6 +376,8 @@ function applyCam(t) {
   const whip = DATA.exit_whip ? Math.pow(Math.max(0, 1 - (D - t) / .22), 2) : 0;
   const blur = Math.min(14, speed * .35) + whip * 22;
   stage.style.filter = blur > .4 ? `blur(${blur.toFixed(1)}px)` : "none";
+  // a warm light leak washes over the fastest moves (a whip between clusters, the whip out)
+  leak.style.opacity = Math.min(.55, Math.max(0, (speed - 18) * .012) + whip * .5).toFixed(3);
   stage.style.transform = whip ? `translateX(${-260 * whip}px) scale(${1 + whip * .06})` : "none";
 }
 tl.to(cam, { t: D, duration: D, ease: "none", onUpdate: () => applyCam(cam.t) }, 0);
