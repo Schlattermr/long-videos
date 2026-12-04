@@ -179,6 +179,12 @@ def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
     return out
 
 
+# Library of Congress collections whose photos are all public domain or "no known restrictions":
+# Farm Security Administration / Office of War Information (fsa, fsac), Carol Highsmith (highsm),
+# Harris & Ewing (hec), National Photo Company (npcc), Bain News Service (ggbain), Detroit Publishing (det).
+LOC_FREE = {"fsa", "fsac", "highsm", "hec", "npcc", "ggbain", "det"}
+
+
 def loc(query: str, n: int = 8) -> list:
     """Library of Congress photos marked "no known restrictions" (no key needed): strong on
     American history, companies, places and people before the 1980s."""
@@ -190,20 +196,19 @@ def loc(query: str, n: int = 8) -> list:
         print(f"Library of Congress search failed for {query!r}: {str(e)[:120]}", flush=True)
         return []
     out = []
-    for x in results:
-        rights = " ".join(x.get("rights_advisory") or [] if isinstance(x.get("rights_advisory"), list)
-                          else [str(x.get("rights_advisory") or "")]).lower()
-        if "no known restrictions" not in rights:
+    for x in results:   # the search results carry no rights statement: only collections that are free as a whole
+        if x.get("access_restricted"):
             continue
         best, size = None, 0
-        for u in x.get("image_url") or []:   # several sizes, each "...jpg#h=600&w=800"
+        for u in x.get("image_url") or []:   # several sizes, each "...v.jpg#h=729&w=1024"
             m = re.search(r"#h=(\d+)&w=(\d+)", u)
             h, w = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
             if min(h, w) > size:
                 best, size = u.split("#")[0], min(h, w)
-        if not best or size < MIN_SIDE * 0.8:
+        coll = re.search(r"/service/pnp/([a-z]+)/", best or "")
+        if not best or not coll or coll.group(1) not in LOC_FREE or size < MIN_SIDE * 0.8:
             continue
-        out.append({"url": best, "title": _clean(str(x.get("title") or "Untitled")), "creator": "Library of Congress",
+        out.append({"url": best, "title": _clean(str(x.get("title") or "Untitled")).strip("[]"), "creator": "Library of Congress",
                     "license": "Public domain", "landing": x.get("url") or x.get("id") or best, "source": "loc"})
     return out
 
