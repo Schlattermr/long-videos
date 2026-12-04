@@ -69,9 +69,9 @@ const draw = (kind: Surf, c: string): HTMLCanvasElement => {
 		g.globalAlpha = 1; noise(5000, .04, 1.5);
 	} else if (kind === 'marble') {
 		for (let i = 0; i < 14; i++) {
-			g.strokeStyle = shade(c, r() < .5 ? -.12 : .1); g.globalAlpha = .45; g.lineWidth = .8 + r() * 2.2; g.beginPath();
+			g.strokeStyle = shade(c, r() < .5 ? -.06 : .08); g.globalAlpha = .22; g.lineWidth = .6 + r() * 1.2; g.beginPath();
 			let x = r() * N, y = 0; g.moveTo(x, y);
-			while (y < N) { x += (r() - .5) * 60; y += 20 + r() * 40; g.lineTo(x, y); }
+			while (y < N) { x += (r() - .5) * 30; y += 30 + r() * 50; g.lineTo(x, y); }
 			g.stroke();
 		}
 		g.globalAlpha = 1; g.fillStyle = shade(c, -.1);

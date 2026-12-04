@@ -526,7 +526,6 @@ const Vault: SetDef['C'] = ({o, t}) => {
 			<group position={[2.8, 1.5, -3.15]}>
 				{Array.from({length: 12}, (_, i) => <D.Cy key={i} r={.07} h={.1} p={[Math.cos(i * Math.PI / 6) * 1.05, Math.sin(i * Math.PI / 6) * 1.05, .05]} rot={[Math.PI / 2, 0, 0]} c="#c9cfd8" n={14} />)}
 				{[0, 1, 2].map((k) => <D.B key={k} s={[.06, 1.1, .05]} p={[0, 0, .4]} rz={k * Math.PI / 3 + t * .05} c="#c9cfd8" />)}
-				<D.Cy r={.4} h={.06} p={[.6, .7, .2]} rot={[Math.PI / 2, 0, 0]} c="#3a3d45" n={24} />
 			</group>
 			<D.DepositWall p={[-3.1, 0, -3.25]} cols={8} rows={7} />
 			<D.SecurityCam p={[-5.9, 3.5, -2.8]} r={Math.PI / 2} />
@@ -611,12 +610,12 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		<group position={[3, 0, -6]} scale={1.2}><Prop p={{type: 'plane', pos: [0, 0], y: .6, color: o.accent ?? '#c1272d'}} t={t} /></group>
 		{[-4, -2.6, -1.2].map((x) => [0, 1].map((r) => <D.SideChair key={`${x}${r}`} p={[x, 0, .5 + r * 1.1]} r={Math.PI} c="#2a3a5a" />))}
 		<group position={[3.2, 0, 1]}><D.Counter w={1.8} h={.95} c="#2b3350" /></group>
-		<D.Screen p={[-5.6, 2.3, -1.2]} r={Math.PI / 5} w={2.4} h={1.4} map={boardTex(['FLIGHT | TO | GATE | STATUS', 'UA 204 | DENVER | 12 | DELAYED', 'DL 88 | ATLANTA | 14 | BOARDING', 'AA 1430 | DALLAS | 9 | ON TIME', 'B6 615 | BOSTON | 11 | CANCELLED', 'WN 37 | CHICAGO | 15 | ON TIME'])} />
-		<D.Cy r={.05} h={1.6} p={[-5.6, .8, -1.25]} c="#3a3d45" n={10} />
+		<D.Screen p={[-4.4, 2.55, -2.6]} w={2.4} h={1.4} map={boardTex(['FLIGHT | TO | GATE | STATUS', 'UA 204 | DENVER | 12 | DELAYED', 'DL 88 | ATLANTA | 14 | BOARDING', 'AA 1430 | DALLAS | 9 | ON TIME', 'B6 615 | BOSTON | 11 | CANCELLED', 'WN 37 | CHICAGO | 15 | ON TIME'])} />
+		{[-1, 1].map((s) => <D.Cy key={s} r={.03} h={1.15} p={[-4.4 + s * .9, 3.8, -2.6]} c="#3a3d45" n={8} />)}
 		{[[-4.4, 1.2, '#1d4e89'], [-2.25, .2, '#c1272d'], [-1.7, 2.2, '#2a2c33']].map(([x, z, c], i) => <D.Suitcase key={i} p={[x as number, 0, z as number]} r={i * .6} c={c as string} />)}
 		<D.Stanchions a={[2.2, 2.0]} b={[4.4, 2.0]} n={4} rope="#1d3f8f" />
 		{[-6.4, 6.4].map((x) => <D.Plant key={x} p={[x, 0, -2.4]} s={1.6} />)}
-		<group position={[-.4, 0, 2.4]}><D.Bin /></group>
+		<group position={[5.8, 0, -.6]}><D.Bin /></group>
 		<Sign text={o.sign ?? 'GATE 12  DELAYED'} p={[3.2, 2.3, .2]} w={2.4} h={.6} bg="#0d1020" ink={o.signColor ?? '#ffd23f'} />
 	</group>
 );
