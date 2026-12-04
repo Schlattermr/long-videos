@@ -17,6 +17,17 @@ the investigation board (photos, handwriting, stamps, numbers). Use scenes for w
 and places, numbers, charts, dates, quotes). Aim for about 55% scenes and 45% board, mostly in
 runs of 2-5 beats of the same kind (consecutive beats of one kind become one continuous segment).
 
+Variety matters: 14 minutes of the same look gets dull. Vary the rhythm (a single quick board beat
+between scenes, then a long run of five; never a strict scene, board, scene, board pattern), use
+many different sets across the episode (no set for more than about a fifth of the scenes), change
+the camera preset and move from one scene beat to the next, and mix the board's item types (not
+always a note beside a number). Real photos make it feel like a documentary: about half the
+board beats should carry one, around 12-20 in an episode, every one a different picture (never
+the same photo twice). Named people, buildings, products and documents first; for everyday
+things (a warehouse, a toy aisle, a factory floor, a 1950s street) a photo is good too. After a
+long stretch of evidence, a board beat can add "recap": true to pull back over the whole board
+(once or twice an episode, on a line that sums up).
+
 Keep the screen moving: in every scene beat give the people something to do: 1-3 pose changes
 on the words that carry the meaning, a walk in or out, a turn to face someone, a laugh. Walks
 around furniture are routed automatically. Beats over ~6.5 s get a second camera angle
@@ -59,7 +70,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
     and "until": "beat" (default) | "next" | "segment" | a number of beats
 
 BOARD: {"kind": "board", "items": [ITEM, ...]}  1-3 items per beat
-  ITEM: {"type": "photo", "query": "Wikimedia Commons search: a real named person, building, product or place",
+  ITEM: {"type": "photo", "query": "photo search (Wikimedia Commons, Flickr, Library of Congress, stock): a real named person, building, product or place, or an everyday thing",
           "alt_queries": ["broader"], "caption": "handwritten under it"}
     | {"type": "note", "text": "handwriting", "color": "red" | "blue"}
     | {"type": "stamp", "text": "BANKRUPT"} | {"type": "sticky", "text": "quote", "by": "who"}
