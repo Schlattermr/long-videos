@@ -29,7 +29,7 @@ import subprocess
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import llm, shots
+from . import llm, segments, shots
 from .config import SCENES
 from .episode import Episode, beat_id
 
@@ -137,9 +137,12 @@ def _judge(batch: list) -> list:
     out = []
     for p in ans.get("problems", []) if isinstance(ans, dict) else []:
         try:
-            fr = batch[int(p.get("frame")) - 1]
-        except (TypeError, ValueError, IndexError):
+            k = int(p.get("frame"))
+        except (TypeError, ValueError):
             continue
+        if not 1 <= k <= len(batch):   # frame 0 would otherwise be read as the last one
+            continue
+        fr = batch[k - 1]
         out.append({"id": fr["id"], "time": fr["time"], "at": _clock(fr["time"]), "severity": "serious" if p.get("severity") == "serious" else "minor",
                     "what": str(p.get("what", ""))[:200], "say": fr["say"][:160], "file": str(fr["file"])})
     return out
@@ -226,9 +229,10 @@ def _photo_pool(ep: Episode, bid: str, shot: dict) -> dict:
             if isinstance(it, dict) and it.get("type") == "photo" and f"{bid}:{i}" in media}
 
 
-def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> dict:
+def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
     """Photos are found per item position: when a repaired board moves or drops items, the
-    downloaded pictures follow their query; a photo with no picture becomes its caption as a note."""
+    downloaded pictures follow their query; a photo with no picture becomes its caption as a note.
+    (the shot, media/index.json as it should then be)"""
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
     for k in [k for k in media if k.startswith(bid + ":")]:
         media.pop(k)
@@ -240,8 +244,7 @@ def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> dict:
             else:
                 it = {"type": "note", "text": it.get("caption") or it.get("query") or ""}
         items.append(it)
-    ep.save("media/index.json", media)
-    return dict(new, items=[it for it in items if it.get("type") != "note" or str(it.get("text", "")).strip()])
+    return dict(new, items=[it for it in items if it.get("type") != "note" or str(it.get("text", "")).strip()]), media
 
 
 def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
@@ -256,13 +259,14 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
     new = dict(new, kind=kind)   # a change of kind would move the segment boundaries
     titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
     new, _ = shots.fix_shot(new, sc.get("cast") or {}, titles, ci)
-    if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind == "board" and not new["items"]):
-        return False   # a chapter card's length depends on it being one; the timeline must not move
+    media = None
     if kind == "board":
-        new = _photos_follow(ep, bid, new, pool)
-    if new == old:
-        return False
+        new, media = _photos_follow(ep, bid, new, pool)
+    if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind == "board" and not new["items"]) or new == old:
+        return False   # (a chapter card's length depends on it being one: the timeline must not move)
     beat["shot"] = new
+    if media is not None:
+        ep.save("media/index.json", media)
     ep.save("script.json", sc)
     return True
 
@@ -312,6 +316,7 @@ def repair(ep: Episode, report: dict) -> dict:
         state[bid] = {"orig": copy.deepcopy(beats[bid].get("shot") or {}), "best": copy.deepcopy(beats[bid].get("shot") or {}),
                       "pool": _photo_pool(ep, bid, beats[bid].get("shot")), "rank": RANK[p["severity"]], "problem": p, "problems": [p], "tries": [], "before": str(before),
                       "after": None, "how": None}
+    known = {bid: RANK[p["severity"]] for bid, p in worst.items()}   # each beat's worst problem so far
     dirty = False   # script.json differs from what was last rendered
     for rnd in range(REPAIR_ROUNDS + 1):
         last = rnd == REPAIR_ROUNDS
@@ -323,29 +328,44 @@ def repair(ep: Episode, report: dict) -> dict:
             try:
                 new = shots.fallback(s["orig"], beat.get("say", ""), cast) if last else \
                     _ask_fix(dict(beat, shot=s["best"]), s["problem"], s["tries"], cast)
+                if new and _apply(ep, bid, new, s["pool"]):
+                    changed[bid] = "plain version" if last else "rewritten"
             except Exception as e:
                 print(f"  visual repair: {bid} not rewritten ({str(e)[:120]})", flush=True)
-                continue
-            if new and _apply(ep, bid, new, s["pool"]):
-                changed[bid] = "plain version" if last else "rewritten"
         if not changed:
             continue
         print(f"  visual repair round {rnd + 1}: re-rendering {len(changed)} beat(s)", flush=True)
         render.rejoin(ep)
         dirty = False
-        frs = frames(ep, only=set(changed), tag=f"r{rnd}-")
+        # A change can move what the neighbouring beats show (a board keeps earlier items up, and a board
+        # after a scene opens on its last frame), so every beat of the segments touched is looked at again.
+        segs = segments.plan_segments(ep)
+        seg_of = {bid: k for k, sg in enumerate(segs) for bid, _, _ in sg["beats"]}
+        touched = {seg_of[b] for b in changed}
+        touched |= {k + 1 for k in touched if k + 1 < len(segs) and segs[k]["kind"] == "scene"}
+        recheck = {bid for k in touched for bid, _, _ in segs[k]["beats"]}
+        frs = frames(ep, only=recheck, tag=f"r{rnd}-")
         files = {f["id"]: str(f["file"]) for f in frs}
-        after = _look(frs) + scan(ep, only=set(changed))
+        after = _look(frs) + scan(ep, only=recheck)
         now = _worst(after)
+        worse = {}   # segment -> a neighbour's problem that wasn't there before
+        for bid, p in now.items():
+            if bid not in changed and p["severity"] == "serious" and known.get(bid, 0) < 2:   # (minor: could be noise)
+                k = seg_of[bid] if seg_of[bid] in {seg_of[c] for c in changed} else seg_of[bid] - 1
+                if RANK[p["severity"]] > RANK[(worse.get(k) or {}).get("severity")]:
+                    worse[k] = dict(p, what=f"the change broke a nearby beat ({p['at']}): {p['what']}")
         sc = ep.load("script.json")
         for bid, how in changed.items():
             s = state[bid]
             shot = _find(sc, bid)[1]["shot"]
             p = now.get(bid)
+            if RANK[(worse.get(seg_of[bid]) or {}).get("severity")] > RANK[(p or {}).get("severity")]:
+                p = worse[seg_of[bid]]
             r = RANK[(p or {}).get("severity")]
             if r < s["rank"] or (last and r <= s["rank"]):   # better (the plain version: no worse)
                 s.update(best=copy.deepcopy(shot), rank=r, how=how, after=files.get(bid),
                          problem=p or s["problem"], problems=[q for q in after if q["id"] == bid])
+                known[bid] = r
             else:   # no better: back to the best version so far, and tell the next try what went wrong
                 s["tries"].append({"what": (p or {}).get("what", "no better"), "shot": shot})
                 if p:

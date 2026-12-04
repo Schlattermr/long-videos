@@ -87,6 +87,14 @@ def _number(q: dict, key: str = "value") -> bool:
     return True
 
 
+def _list(xs) -> list:
+    return xs if isinstance(xs, list) else []
+
+
+def _dicts(xs) -> list:
+    return [x for x in _list(xs) if isinstance(x, dict)]
+
+
 def _text_of(it: dict) -> str:
     for k in ("text", "label", "title", "caption", "value", "query"):
         if isinstance(it.get(k), (str, int, float)) and str(it[k]).strip():
@@ -111,7 +119,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         t = it["type"]
     if t == "number" and not _number(it):
         notes.append(f"number {it.get('value')!r} has no digits: shown as a note")
-        it = {"type": "note", "text": _text_of(it)}
+        it = {"type": "note", "text": str(it.get("label") or (it.get("value") if isinstance(it.get("value"), str) else ""))}
     elif t == "dots":
         for k in ("count", "to"):
             if k in it and not _number(it, k):
@@ -121,13 +129,13 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
             it = {"type": "note", "text": it.get("label") or it.get("final_note") or ""}
     elif t == "chart":
         pts = []
-        for p in it.get("points") or []:
+        for p in _list(it.get("points")):
             if isinstance(p, dict):
                 p = [p.get("label") or p.get("x") or p.get("year"), p.get("value") if "value" in p else p.get("y")]
             if isinstance(p, (list, tuple)) and len(p) >= 2:
                 q = {"v": p[1]}
                 if _number(q, "v"):
-                    pts.append([str(p[0]), q["v"]])
+                    pts.append(["" if p[0] is None else str(p[0]), q["v"]])
         if len(pts) < 2:
             notes.append("chart with fewer than 2 usable points: shown as a note")
             it = {"type": "note", "text": it.get("title") or ""}
@@ -136,7 +144,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
             notes.append("chart points put in [label, number] form")
     elif t == "timeline":
         evs = []
-        for e in it.get("events") or []:
+        for e in _list(it.get("events")):
             if isinstance(e, dict):
                 e = [e.get("year") or e.get("date") or e.get("label"), e.get("event") or e.get("text")]
             if isinstance(e, (list, tuple)) and len(e) >= 2 and e[1]:
@@ -147,7 +155,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         if evs != it.get("events"):
             it["events"] = evs
     elif t == "list":
-        rows = [{"text": r} if isinstance(r, str) else r for r in it.get("items") or []]
+        rows = [{"text": r} if isinstance(r, str) else r for r in _list(it.get("items"))]
         rows = [r for r in rows if isinstance(r, dict) and r.get("text")]
         if not rows:
             notes.append("list without items: shown as a note")
@@ -176,8 +184,10 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
     """(the shot in a shape the renderers draw correctly, [what was changed])."""
     cat = catalogue()
     notes = []
-    shot = dict(shot or {})
+    shot = dict(shot) if isinstance(shot, dict) else {}
     if shot.get("kind") == "scene":
+        if not isinstance(shot.get("opts"), dict):
+            shot.pop("opts", None)
         s = shot.get("set")
         shot["set"] = _closest(s, cat["sets"], "office")
         if shot["set"] != s:
@@ -185,7 +195,7 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
         marks = cat["sets"][shot["set"]]
         names = {str(v.get("name", "")).lower(): k for k, v in cast.items() if isinstance(v, dict)}
         actors, taken = [], set()
-        for a in shot.get("cast") or []:
+        for a in _dicts(shot.get("cast")):
             a = dict(a)
             if a.get("id") not in cast:   # an id that isn't in the cast: match it by name, else drop it
                 hit = difflib.get_close_matches(str(a.get("id", "")).lower(), list(names) + list(cast), n=1, cutoff=0.6)
@@ -204,10 +214,16 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             taken.add(m)
             a["mark"] = m
             a["pose"] = _closest(a.get("pose"), cat["poses"], "stand")
-            a["then"] = [dict(c, pose=_closest(c.get("pose"), cat["poses"], "stand")) for c in a.get("then") or []
-                         if isinstance(c, dict)]
+            a["then"] = [dict(c, pose=_closest(c.get("pose"), cat["poses"], "stand")) for c in _dicts(a.get("then"))]
+            if isinstance(a.get("walk"), str):   # "walk": "left" means walk to that mark
+                a["walk"] = {"to": a["walk"]}
             if isinstance(a.get("walk"), dict):
-                a["walk"]["to"] = _closest(a["walk"].get("to"), marks, "center")
+                a["walk"] = dict(a["walk"], to=_closest(a["walk"].get("to"), marks, "center"),
+                                 seconds=min(max(num(a["walk"].get("seconds"), 2.2), 0.5), 6.0))
+            elif "walk" in a:
+                a.pop("walk")
+            if not isinstance(a.get("laugh"), (dict, bool, type(None))):
+                a["laugh"] = True
             if a.get("holds") and a["holds"] not in HOLDS:
                 notes.append(f"{a['id']} can't hold {a['holds']!r}")
                 a.pop("holds")
@@ -218,14 +234,15 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
                 a.pop("face")
         shot["cast"] = actors
         props = []
-        for p in shot.get("props") or []:
+        for p in _dicts(shot.get("props")):
             t = _closest(p.get("type"), cat["props"], None)
             if not t:
                 notes.append(f"dropped prop {p.get('type')!r}")
                 continue
             props.append(dict(p, type=t, at=_closest(p.get("at"), marks, "center")))
         shot["props"] = props
-        cam = dict(shot.get("camera") or {})
+        cam = shot.get("camera")
+        cam = dict(cam) if isinstance(cam, dict) else {"preset": cam} if isinstance(cam, str) else {}
         cam["preset"] = _closest(cam.get("preset"), CAMERA, "medium" if actors else "wide")
         ids = [a["id"] for a in actors]
         if cam.get("subject") not in ids:
@@ -240,17 +257,20 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             cam["move"] = _closest(cam["move"], MOVES, "push")
         shot["camera"] = {k: v for k, v in cam.items() if v is not None}
         paper = []
-        for p in shot.get("paper") or []:
-            p = dict(p)
+        for p in _list(shot.get("paper")):
+            p = {"type": "label", "text": p} if isinstance(p, str) else dict(p) if isinstance(p, dict) else None
+            if not p:
+                continue
             if p.get("type") not in OVERLAY_TYPES:
                 p["type"] = _closest(p.get("type"), OVERLAY_TYPES, "label")
-            if p["type"] in ("tag", "counter") and "value" in p and not _number(p):
+            if p["type"] in ("tag", "counter") and not _number(p):   # no number to show: a label
                 p = {"type": "label", "text": _text_of(p), "place": p.get("place", "bottom_left")}
             if p["type"] == "counter" and "from" in p and not _number(p, "from"):
                 p.pop("from")
             if p["type"] == "checklist":
-                p["items"] = [{"text": r} if isinstance(r, str) else r for r in p.get("items") or [] if r]
-            if _text_of(p) or p["type"] in ("tag", "counter", "checklist"):
+                p["items"] = [{"text": r} if isinstance(r, str) else r for r in _list(p.get("items"))
+                              if (isinstance(r, str) and r.strip()) or (isinstance(r, dict) and r.get("text"))]
+            if (p["type"] == "checklist" and p["items"]) or (p["type"] != "checklist" and (_text_of(p) or p["type"] in ("tag", "counter"))):
                 paper.append(p)
         shot["paper"] = paper
     else:
@@ -258,7 +278,11 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             notes.append(f"kind {shot.get('kind')!r} -> 'board'")
         shot["kind"] = "board"
         items = []
-        for it in shot.get("items") or []:
+        for it in _list(shot.get("items")):
+            if isinstance(it, str):
+                it = {"type": "note", "text": it}
+            if not isinstance(it, dict):
+                continue
             it = _board_item(dict(it), titles, chapter, notes)
             if it:
                 items.append(it)
@@ -274,7 +298,7 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
     don't change), one person standing in the same set, or one clean note on the board with the
     beat's main words."""
     if (shot or {}).get("kind") == "scene":
-        who = next((a["id"] for a in shot.get("cast") or [] if a.get("id") in cast), None)
+        who = next((a["id"] for a in _dicts(shot.get("cast")) if a.get("id") in cast), None)
         return {"kind": "scene", "set": _closest(shot.get("set"), catalogue()["sets"], "office"),
                 "camera": {"preset": "medium" if who else "wide", "move": "push", **({"subject": who} if who else {})},
                 "cast": [{"id": who, "mark": "center", "pose": "think"}] if who else []}

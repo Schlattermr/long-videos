@@ -314,8 +314,11 @@ def _texts(items: list) -> list:
     """The words an overlay or board item puts on screen."""
     out = []
     for it in items or []:
+        if not isinstance(it, dict):
+            continue
         bits = [str(it[k]) for k in TEXT_KEYS if isinstance(it.get(k), (str, int, float)) and str(it[k]).strip()]
-        bits += [str(x) for x in it.get("items", []) if isinstance(x, str)]
+        bits += [str(x.get("text") if isinstance(x, dict) else x) for x in it.get("items") or []
+                 if isinstance(x, str) or (isinstance(x, dict) and x.get("text"))]   # list and checklist rows
         if bits:
             out.append(f"{it.get('type', 'text')}: " + " / ".join(bits))
     return out
@@ -325,7 +328,7 @@ def _visual(shot: dict) -> str:
     if shot.get("kind") == "scene":
         cam = shot.get("camera") or {}
         cast = ", ".join(f"{c.get('id')} ({c.get('pose', 'stand')}"
-                         + (f", holding {c['hold']}" if c.get("hold") else "")
+                         + (f", holding {c['holds']}" if c.get("holds") else "")
                          + (f", walks to {c['walk'].get('to')}" if isinstance(c.get("walk"), dict) else "") + ")"
                          for c in shot.get("cast", []))
         props = ", ".join(str(p.get("type")) for p in shot.get("props", []))
