@@ -33,14 +33,21 @@ export const PaperCard: React.FC<{u: number; w?: number; rot?: number; seed?: nu
 		</div>
 	));
 
-// How wide a line of handwriting is (the fonts are loaded before anything renders; a rough
-// width per letter when there's no canvas).
-let ctx: CanvasRenderingContext2D | null | undefined;
+// How wide a line of handwriting is, measured in the page itself with the real font (the fonts
+// are loaded before anything renders); a rough width per letter outside a browser.
+const widths = new Map<string, number>();
 const measure = (text: string, size: number) => {
-	if (ctx === undefined) ctx = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
-	if (!ctx) return text.length * size * .45;
-	ctx.font = `${size}px Caveat`;
-	return ctx.measureText(text).width;
+	if (typeof document === 'undefined') return text.length * size * .45;
+	const k = `${size}|${text}`;
+	if (!widths.has(k)) {
+		const el = document.createElement('span');
+		el.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-family:Caveat;font-size:${size}px`;
+		el.textContent = text;
+		document.body.appendChild(el);
+		widths.set(k, el.getBoundingClientRect().width);
+		el.remove();
+	}
+	return widths.get(k)!;
 };
 // Words in lines no wider than width (a word longer than a line gets a line of its own).
 export const wrap = (text: string, size: number, width: number): string[] => {
@@ -55,10 +62,21 @@ export const wrap = (text: string, size: number, width: number): string[] => {
 
 // Handwriting, written left to right over dur seconds. With a width, long text wraps onto more
 // lines, written one after the other (each its share of the time), so nothing runs off the paper.
-export const Hand: React.FC<{u: number; size: number; color?: string; dur?: number; width?: number; children: React.ReactNode; style?: React.CSSProperties}> = ({u, size, color = INK, dur = .8, width, children, style}) => {
+// strike: seconds since a red line started crossing it out (each line just as long as its words).
+export const Hand: React.FC<{u: number; size: number; color?: string; dur?: number; width?: number; strike?: number; children: React.ReactNode; style?: React.CSSProperties}> = ({u, size, color = INK, dur = .8, width, strike, children, style}) => {
 	if (u < 0) return null;
-	const line = (text: React.ReactNode, v: number, key?: number) => (
-		<div key={key} style={{fontFamily: 'Caveat', fontSize: size, color, lineHeight: 1.08, whiteSpace: 'nowrap', paddingRight: '0.25em', clipPath: `inset(-20% ${100 - clamp(v) * 100}% -20% 0)`, ...style}}>{text}</div>);
+	// The strike sits in the same box as the words, so it is exactly as long as they are.
+	const line = (text: React.ReactNode, v: number, key?: number) => {
+		const k = strike === undefined ? -1 : clamp((strike - (key ?? 0) * .25) / .4);
+		return (
+			<div key={key} style={{fontFamily: 'Caveat', fontSize: size, color, lineHeight: 1.08, whiteSpace: 'nowrap', paddingRight: '0.25em', clipPath: `inset(-20% ${100 - clamp(v) * 100}% -20% 0)`, ...style}}>
+				<span style={{position: 'relative', display: 'inline-block'}}>{text}
+					{k > 0 ? <svg viewBox="0 0 100 60" preserveAspectRatio="none" style={{position: 'absolute', left: -4, width: 'calc(100% + 8px)', top: size * .56 - 30, height: 60, overflow: 'visible',
+						clipPath: `inset(-100% ${k < 1 ? 100 - k * 100 : -10}% -100% -10%)`}}>
+						<path d="M0,32 C20,20 45,40 65,26 C82,16 92,34 100,28" fill="none" stroke={RED} strokeWidth={size / 6.5} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg> : null}
+				</span>
+			</div>);
+	};
 	if (!width || typeof children !== 'string') return line(children, u / dur);
 	const lines = wrap(children, size, width);
 	if (lines.length === 1) return line(children, u / dur);
@@ -96,8 +114,7 @@ export const Checklist: React.FC<{u: number; t: number; items: {text: string; at
 		{items.map((it, i) => (
 			<div key={i} style={{position: 'relative', minHeight: 86, display: 'flex', alignItems: 'center'}}>
 				{it.mark !== 'cross' ? <Marker u={t - it.at - .6} d="M5,30 L25,52 L60,5" w={70} h={60} color="#2b8a3e" width={7} dur={.25} style={{left: -6, top: 14}} /> : null}
-				<div style={{marginLeft: 70}}><Hand u={t - it.at} size={52} color={it.mark === 'cross' ? RED : INK} width={530}>{it.text}</Hand></div>
-				{it.mark === 'cross' ? <Marker u={t - it.at - .9} d="M0,30 C120,10 260,50 380,20 C480,0 540,40 590,30" w={600} h={60} width={8} dur={.5} style={{left: 60, top: 14}} /> : null}
+				<div style={{marginLeft: 70}}><Hand u={t - it.at} size={52} color={it.mark === 'cross' ? RED : INK} width={530} strike={it.mark === 'cross' ? t - it.at - .9 : undefined}>{it.text}</Hand></div>
 			</div>
 		))}
 	</PaperCard>

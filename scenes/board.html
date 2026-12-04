@@ -88,12 +88,12 @@ function note(text, x, y, size, rot, at, color = INK, maxw = 0) {
   const el = add(`<div class="hand" style="font-size:${size}px;color:${color};${maxw ? `white-space:normal;width:${maxw}px` : "white-space:nowrap"}">${esc(text)}</div>`, x, y, 0, 0, rot);
   write(el, at, Math.min(1.4, .25 + String(text).length * .035)); return el;
 }
-function ink(d, x, y, w, h, color, width, at, dur = .5) {
+function ink(d, x, y, w, h, color, width, at, dur = .5, parent = world) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   el.setAttribute("class", "ink"); el.setAttribute("width", w); el.setAttribute("height", h);
   el.style.left = x + "px"; el.style.top = y + "px";
   el.innerHTML = `<path d="${d}" stroke="${color}" stroke-width="${width}" pathLength="100" stroke-dasharray="100 120" stroke-dashoffset="110"/>`;
-  world.appendChild(el);
+  parent.appendChild(el);
   tl.to(el.querySelector("path"), { strokeDashoffset: 0, duration: dur, ease: "power1.inOut" }, at);
   return el;
 }
@@ -121,7 +121,7 @@ const R = {
     if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14, 54, rot * .6, it.at + .5, SURF_INK);
     if (it.credit) { const c = add(`<div style="font:500 16px Inter;color:rgba(255,255,255,.75);white-space:nowrap">${esc(it.credit)}</div>`, b.x + 20, b.y + b.h - 34, 0, 0, rot); tl.set(c, { opacity: 0 }, 0); tl.set(c, { opacity: 1 }, it.at + .3); }
   },
-  note(it, b) { note(it.text, b.x, b.y, it.size ?? 76, it.rot ?? -2, it.at, it.color === "red" ? RED : it.color === "blue" ? BLUE : SURF_INK, b.w); },
+  note(it, b) { it._el = note(it.text, b.x, b.y, it.size ?? 76, it.rot ?? -2, it.at, it.color === "red" ? RED : it.color === "blue" ? BLUE : SURF_INK, b.w); },
   stamp(it, b) {
     const el = add(`<div class="stamp" style="font-size:${it.size ?? 120}px">${esc(it.text)}</div>`, b.x, b.y, 0, 0, it.rot ?? -12);
     hide(el); tl.fromTo(el, { opacity: 0, scale: 2.2 }, { opacity: .92, scale: 1, duration: .18, ease: "power4.in" }, it.at);
@@ -254,9 +254,25 @@ const R = {
   strike(it, b, cluster) {
     // the item just before the strike in its cluster (not the cluster's second-to-last: a strike
     // followed by more items would otherwise cross out its own empty box)
-    const target = cluster.boxes[it.target ?? cluster.items.indexOf(it) - 1];
+    const ti = it.target ?? cluster.items.indexOf(it) - 1;
+    const target = cluster.boxes[ti], hand = cluster.items[ti]?._el?.querySelector(".hand");
     if (!target) return;
-    ink(`M0,30 L${target.w},24`, target.x - 10, target.y + (target.h ? target.h / 2 - 30 : 20), target.w + 20, 60, RED, 9, it.at, .45);
+    const text = hand && hand.firstChild;
+    if (text && text.nodeType === 3 && hand.offsetWidth) {
+      // a handwritten note: one line through each of its lines, as long as that line's words
+      const r = document.createRange(); r.selectNodeContents(hand);
+      const box = hand.getBoundingClientRect(), k = box.width / hand.offsetWidth || 1;
+      const lines = [];
+      for (const q of r.getClientRects()) {
+        const y = (q.top - box.top) / k, x = (q.left - box.left) / k, w = q.width / k, h = q.height / k;
+        const same = lines.find(l => Math.abs(l.y - y) < h / 2);
+        if (same) { const x2 = Math.max(same.x + same.w, x + w); same.x = Math.min(same.x, x); same.w = x2 - same.x; }
+        else if (w > 4) lines.push({ x, y, w, h });
+      }
+      lines.forEach((l, i) => ink(`M0,32 C${l.w * .3},22 ${l.w * .6},38 ${l.w + 12},28`, l.x - 6, l.y + l.h * .45 - 30, l.w + 12, 60, RED, 9, it.at + i * .25, .4, hand.parentNode));
+    } else {
+      ink(`M0,30 L${target.w},24`, target.x - 10, target.y + (target.h ? target.h / 2 - 30 : 20), target.w + 20, 60, RED, 9, it.at, .45);
+    }
     if (it.text) note(it.text, target.x + target.w * .5, target.y + (target.h || 90) + 10, 72, -6, it.at + .5, RED);
   },
 };
