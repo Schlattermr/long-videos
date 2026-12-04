@@ -59,6 +59,10 @@ def _tidy(beat: dict) -> bool:
     an object, a plain string where a board item belongs (it becomes a handwritten note), and cast,
     paper or prop entries that aren't objects (dropped). Returns whether anything changed."""
     changed = False
+    if not isinstance(beat.get("say"), str):   # narration is always text (None, a number or a list would break .strip())
+        say = beat.get("say")
+        beat["say"] = " ".join(map(str, say)) if isinstance(say, list) else ("" if say is None else str(say))
+        changed = True
     shot = beat.get("shot")
     if not isinstance(shot, dict):
         beat["shot"], changed = {}, shot is not None

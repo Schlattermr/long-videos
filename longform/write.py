@@ -483,17 +483,17 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words, and no "
                   f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}")
         user = llm.cached(shared, task)
-        ch["beats"] = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000)["beats"]
+        ch["beats"] = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000).get("beats"))
         want, got = int(num(ch.get("words"), 250)), _spoken_words(ch["beats"])
         if got < SHORT_CHAPTER * want:
             # Chapters tend to come back short of their share, and the episode then runs minutes under
             # its length: one more pass, with more of the story (not padding).
             print(f"  chapter {ci}: {got} of about {want} words; writing it out more fully", flush=True)
-            longer = llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft had only {got} spoken words:\n"
+            longer = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft had only {got} spoken words:\n"
                                   + json.dumps(ch["beats"], ensure_ascii=False)
                                   + f"\n\nWrite the chapter again at no fewer than {want} spoken words (count them). Add story, not padding: more "
                                   "of what happened from the fact sheet (who, the numbers, what it led to), more scenes "
-                                  "and board evidence. Same JSON shape."), max_tokens=32000).get("beats") or []
+                                  "and board evidence. Same JSON shape."), max_tokens=32000).get("beats"))
             if _spoken_words(longer) > got:
                 ch["beats"] = longer
         spoken = [b for b in ch["beats"] if b.get("say", "").strip()]
@@ -509,6 +509,14 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     out.pop("_writing", None)
     ensure_ids(out)
     ep.save("script.json", out)
+    return out
+
+
+def _clean_beats(beats) -> list:
+    """The beats Claude wrote, keeping only objects, with the narration always a string."""
+    out = [b for b in (beats if isinstance(beats, list) else []) if isinstance(b, dict)]
+    for b in out:
+        b["say"] = str(b.get("say") or "")
     return out
 
 
@@ -714,10 +722,11 @@ def fix_titles(out: dict, facts: str):
 
 
 def factcheck(ep: Episode) -> dict:
-    llm.STAGE["name"] = "factcheck"
     """Checks every factual beat against the sources and applies the fixes. Saves the report."""
+    llm.STAGE["name"] = "factcheck"
     if ep.has("factcheck.json"):
         return ep.load("factcheck.json")
+    ep.beats()   # gives every beat its id (saved) before the script is loaded and edited here
     sc, sheet = ep.load("script.json"), ep.load("research.json")
     # Only the parts of a shot that can state a fact (board items and paper overlays: numbers, dates,
     # quotes, labels); the 3D staging (set, camera, cast and poses, props) has none and is most of a
@@ -726,7 +735,7 @@ def factcheck(ep: Episode) -> dict:
         shot = shot or {}
         return {k: shot[k] for k in ("kind", "items", "paper") if shot.get(k)}
     beats = [{"id": beat_id(ci, bi, b), "say": b.get("say", ""), "shot": checkable(b.get("shot")), "facts": b.get("facts", [])}
-             for ci, bi, b in ep.beats()]
+             for ci, ch in enumerate(sc["chapters"]) for bi, b in enumerate(ch["beats"])]
     system = ("You are a strict fact-checker for a documentary. Check claims against the cited sources and the web. "
               "A claim that is unsupported, exaggerated, or wrong in a number, date or name must be fixed. Opinions and "
               "framing are fine if fair. Quotes must be word for word.")
@@ -758,9 +767,10 @@ def factcheck(ep: Episode) -> dict:
 
 def usd_pass(ep: Episode, sc: dict, sheet: dict):
     """Code's check after the fact-check: any beat still naming foreign money without its US
-    dollar value (narration or on screen) goes back to Claude once with just that to fix."""
+    dollar value (narration or on screen) goes back to Claude once with just that to fix. Works on
+    sc as given (the fact-checked script, not yet saved), never the copy on disk."""
     todo = []
-    for ci, bi, b in ep.beats():
+    for ci, bi, b in ((ci, bi, b) for ci, ch in enumerate(sc["chapters"]) for bi, b in enumerate(ch["beats"])):
         screen = json.dumps((b.get("shot") or {}).get("items") or [], ensure_ascii=False)
         if needs_usd(b.get("say", "")) or (foreign_money(screen) and not re.search(r"\$", screen)):
             todo.append({"id": beat_id(ci, bi, b), "say": b.get("say", ""), "items": (b.get("shot") or {}).get("items")})

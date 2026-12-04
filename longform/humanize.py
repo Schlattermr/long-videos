@@ -111,7 +111,9 @@ def humanize(ep: Episode) -> dict:
         except Exception as e:
             print(f"  humanize: chapter {ci} skipped ({str(e)[:120]})", flush=True)
             continue
-        new = {x.get("line"): str(x.get("say", "")).strip() for x in ans.get("lines", []) if isinstance(x, dict)}
+        # line numbers as ints (Claude sometimes writes "3")
+        new = {int(x["line"]): str(x.get("say") or "").strip() for x in ans.get("lines") or []
+               if isinstance(x, dict) and re.fullmatch(r"\s*\d+\s*", str(x.get("line")))}
         before = sum(len(_words(b["say"])) for _, b in lines)
         proposed = {i: new[i] for i in range(len(lines)) if new.get(i) and new[i] != lines[i][1]["say"]}
         after = before + sum(len(_words(t)) - len(_words(lines[i][1]["say"])) for i, t in proposed.items())

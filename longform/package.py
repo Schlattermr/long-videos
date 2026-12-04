@@ -140,10 +140,11 @@ def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.I
     yellow = os.getenv("THUMB_YELLOW", "#FFD400")
     col = lambda c: {"yellow": yellow, "accent": accent}.get(c, c)
     from .write import foreign_money
-    if th.get("number") and not foreign_money(th["number"]):   # thumbnails show US dollars only
+    number = str(th.get("number") or "")
+    if number and not foreign_money(number):   # thumbnails show US dollars only
         fn = ImageFont.truetype(font, 210)
-        x = 1280 - margin - d.textlength(th["number"], font=fn) if right else margin
-        d.text((x, y), th["number"], font=fn, fill=col(style["number"]), stroke_width=9, stroke_fill="black")
+        x = 1280 - margin - d.textlength(number, font=fn) if right else margin
+        d.text((x, y), number, font=fn, fill=col(style["number"]), stroke_width=9, stroke_fill="black")
         y += 255
     words = (th.get("text") or title).upper()
     lines = textwrap.wrap(words, 12)[:3]

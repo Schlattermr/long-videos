@@ -252,7 +252,9 @@ const R = {
     it._el = el;
   },
   strike(it, b, cluster) {
-    const target = cluster.boxes[it.target ?? cluster.boxes.length - 2];
+    // the item just before the strike in its cluster (not the cluster's second-to-last: a strike
+    // followed by more items would otherwise cross out its own empty box)
+    const target = cluster.boxes[it.target ?? cluster.items.indexOf(it) - 1];
     if (!target) return;
     ink(`M0,30 L${target.w},24`, target.x - 10, target.y + (target.h ? target.h / 2 - 30 : 20), target.w + 20, 60, RED, 9, it.at, .45);
     if (it.text) note(it.text, target.x + target.w * .5, target.y + (target.h || 90) + 10, 72, -6, it.at + .5, RED);

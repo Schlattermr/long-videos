@@ -52,7 +52,7 @@ const Rig: React.FC<{cam: Cam}> = ({cam}) => {
 
 const useFont = (family: string, file: string) => {
 	const [h] = React.useState(() => delayRender(family));
-	React.useEffect(() => { new FontFace(family, `url(${staticFile(file)})`).load().then((f) => { document.fonts.add(f); continueRender(h); }); }, [family, file, h]);
+	React.useEffect(() => { new FontFace(family, `url(${staticFile(file)})`).load().then((f) => { document.fonts.add(f); continueRender(h); }).catch(() => continueRender(h)); }, [family, file, h]);
 };
 
 // Where an actor stands at time t (marks, or walking between them) and which way they face.

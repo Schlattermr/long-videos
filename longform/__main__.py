@@ -1,13 +1,13 @@
 """python -m longform make [--topic "..."] [--slug ...]   the whole episode, resuming where it stopped
-python -m longform render <slug>                          voice, photos, clips, assembly and package only
+python -m longform render <slug>                          voice, photos, segments, assembly and package only
                                                           (for a script written or edited by hand)
 python -m longform plan [--topic ...] --slug S             the first night: topic to outline and packaging
 python -m longform prepare [--topic ...] --slug S --shards N   everything up to the render, and shards.json
                                                                (picks up after plan when its files are there)
 python -m longform render-shard <slug> <k>                     render one machine's share of the segments
 python -m longform finish <slug>                               join the segments, mix, package
-python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck voice voicecheck
-                                                          media plan clips assemble package
+python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck shots
+                                                          voice voicecheck media plan segments assemble
 """
 import argparse
 import json
@@ -136,7 +136,9 @@ def main(argv=None):
         produce(ep)
         save_usage(ep)
     elif a.cmd == "render":
-        produce(Episode(a.slug))
+        ep = Episode(a.slug)
+        produce(ep)
+        save_usage(ep)
     elif a.cmd == "plan":
         refresh_stats()
         ep = Episode(a.slug)

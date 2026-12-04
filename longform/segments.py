@@ -19,7 +19,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import looks
+from . import looks, shots
 from .config import FPS, ROOT, SCENES
 from .episode import Episode, beat_id
 from .scenes import headless_shell
@@ -229,7 +229,10 @@ def thumbnail_props(ep: Episode, shot: dict) -> dict:
     """A thumbnail idea's scene ("shot": set, camera, cast with poses, props) as Segment props:
     one still shot, everyone already in their pose."""
     script = ep.load("script.json")
-    cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items()}
+    # checked like any beat's scene (a real set, poses and props, cast entries that are objects)
+    titles = {"episode": script.get("title", ""), "chapters": [c.get("title", "") for c in script.get("chapters", [])]}
+    shot, _ = shots.fix_shot(dict(shot if isinstance(shot, dict) else {}, kind="scene"), script.get("cast") or {}, titles, 0)
+    cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items() if isinstance(v, dict)}
     look = looks.look_for(ep.slug, script)
     actors = []
     for a in shot.get("cast", []):
