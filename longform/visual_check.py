@@ -83,9 +83,10 @@ def frames(ep: Episode, only: set | None = None, tag: str = "") -> list:
 
 
 def scan(ep: Episode, only: set | None = None) -> list:
-    """Every frame of the video, without Claude: ffmpeg finds black stretches (half a second or more)
-    and frozen ones (1.5 s or more without a pixel changing: the renders always move, even a held
-    chapter card drifts). Each is a serious problem on the beat it falls in."""
+    """Every frame of the video, without Claude: ffmpeg finds black stretches (half a second or more
+    of near pure black: a night scene is dark, but not that dark) and frozen ones (1.5 s or more
+    without a pixel changing: the renders always move, even a held chapter card drifts). Each is a
+    serious problem on the beat it falls in."""
     video = ep.dir / "final" / "episode.mp4"
     timeline = ep.load("timeline.json")
     total = sum(t["seconds"] for t in timeline)
@@ -94,7 +95,7 @@ def scan(ep: Episode, only: set | None = None) -> list:
     spans = []
     for start, dur in windows:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(video), "-an",
-                            "-vf", "blackdetect=d=0.5:pix_th=0.10,freezedetect=n=0.001:d=1.5", "-f", "null", "-"],
+                            "-vf", "blackdetect=d=0.5:pix_th=0.05,freezedetect=n=0.001:d=1.5", "-f", "null", "-"],
                            capture_output=True, text=True)
         spans += [("black", start + float(a), start + float(b))
                   for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", r.stderr)]
