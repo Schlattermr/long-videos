@@ -1,5 +1,5 @@
-"""Photos for the photo beats: searched on Wikimedia Commons and Openverse (free licences only),
-chosen, downloaded, and credited. Results go to media/index.json, keyed by beat id."""
+"""Photos for the photo beats: searched on Wikimedia Commons, Openverse, the Library of Congress
+and Pexels (free licences only), chosen, downloaded, and credited. Results go to media/index.json, keyed by beat id."""
 import json
 
 from . import llm, photos
@@ -122,10 +122,12 @@ def gather(ep: Episode) -> dict:
 
 
 def credits(ep: Episode) -> list:
+    """The photos whose licence asks for a credit (CC BY and CC BY-SA, mostly from Wikimedia Commons
+    and Openverse). Public domain (the Library of Congress's), CC0 and Pexels photos need none."""
     index = ep.load("media/index.json") if ep.has("media/index.json") else {}
     seen, out = set(), []
     for v in index.values():
-        if v and v["landing"] not in seen:
+        if v and v.get("needs_credit", True) and v["landing"] not in seen:
             seen.add(v["landing"])
             out.append(f"{v['credit']}: {v['landing']}")
     return out

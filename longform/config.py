@@ -35,11 +35,9 @@ BEAT_GAP = float(os.getenv("BEAT_GAP", "0.2"))        # silence after a beat voi
 CHAPTER_GAP = float(os.getenv("CHAPTER_GAP", "0.4"))  # extra silence after a chapter card
 
 # Video.
-W, H, FPS = 1920, 1080, 30
+FPS = 30   # the video is 1920x1080
 CRF = os.getenv("CRF", "20")
 X264_PRESET = os.getenv("X264_PRESET", "veryfast")
-SCENE_WORKERS = int(os.getenv("SCENE_WORKERS", "2"))  # graphic scenes rendered at once
-SCENE_QUALITY = os.getenv("SCENE_QUALITY", "standard")  # HyperFrames quality: draft for quick tests
 
 # Audio mix.
 MUSIC_VOLUME = float(os.getenv("MUSIC_VOLUME", "0.10"))

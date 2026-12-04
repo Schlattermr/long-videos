@@ -1,24 +1,11 @@
-"""Graphic scenes (charts, numbers, timelines, quotes, chapter cards) rendered by HyperFrames.
-
-Each graphic beat gets its own small HyperFrames project in clips/<beat>/, made from
-scenes/scene.html with the beat's JSON filled in, and is rendered to a short MP4. Scenes are
-independent, so they render in parallel and a failed one is simply rendered again.
-
-The episode's theme (colours and fonts) is chosen once per episode from THEMES, so episodes
-don't share one look, while a single episode stays consistent.
-"""
-import json
+"""The episode's theme (colours and fonts, chosen once per episode from THEMES, so episodes
+don't share one look while a single episode stays consistent), and the headless Chrome the
+board renders (segments.py) capture with."""
 import os
 import random
-import shutil
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .config import FPS, ROOT, SCENE_QUALITY, SCENE_WORKERS, SCENES
-
-GRAPHIC_TYPES = {"title", "chapter", "stat", "line_chart", "bar_chart", "timeline", "quote", "fact",
-                 "compare", "list", "custom"}
+from .config import ROOT
 
 THEMES = {
     "ledger":    {"vars": {"bg": "#0b1320", "bg2": "#15233a", "ink": "#f3efe6", "muted": "#8a96a8", "accent": "#e8b04a", "accent2": "#e0604e", "display": "Anton", "body": "Inter"}, "grain": True},
@@ -32,29 +19,6 @@ THEMES = {
 def pick_theme(seed: str, name: str = "") -> dict:
     name = name if name in THEMES else random.Random(seed).choice(sorted(THEMES))
     return {"name": name, **THEMES[name]}
-
-
-def _node_bin() -> str:
-    local = ROOT / "node_modules" / ".bin" / "hyperframes"
-    return str(local) if local.exists() else "hyperframes"
-
-
-def build_project(folder: Path, scene: dict, theme: dict, duration: float) -> Path:
-    """A HyperFrames project for one scene: index.html plus links to the shared fonts and GSAP."""
-    folder.mkdir(parents=True, exist_ok=True)
-    html = (SCENES / "scene.html").read_text()
-    data = json.dumps(scene, ensure_ascii=False).replace("</", "<\\/")
-    html = (html.replace("__DURATION__", f"{duration:.3f}").replace("__SCENE_JSON__", data)
-                .replace("__THEME_JSON__", json.dumps(theme)))
-    if scene.get("type") == "custom" and scene.get("css"):
-        html = html.replace("/*CUSTOM_CSS*/", scene["css"])
-    (folder / "index.html").write_text(html)
-    assets = folder / "assets"
-    if not assets.exists():
-        assets.mkdir()
-        os.symlink(SCENES / "assets" / "fonts", assets / "fonts")
-        shutil.copy(ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", assets / "gsap.min.js")
-    return folder
 
 
 def headless_shell() -> str:
@@ -71,34 +35,3 @@ def headless_shell() -> str:
             if hits:
                 return str(hits[-1])
     return ""
-
-
-def render_scene(folder: Path, out: Path, quality: str = SCENE_QUALITY) -> Path:
-    tmp = out.with_name(out.stem + ".hf.mp4")
-    cmd = [_node_bin(), "render", "-q", quality, "-f", str(FPS), "-w", "2", "-o", str(tmp)]
-    env = {**os.environ, "HYPERFRAMES_SKIP_SKILLS": "1", "HYPERFRAMES_TELEMETRY": "0", "DO_NOT_TRACK": "1"}
-    if headless_shell():
-        env["PRODUCER_HEADLESS_SHELL_PATH"] = headless_shell()
-    r = subprocess.run(cmd, cwd=folder, capture_output=True, text=True, env=env, timeout=1800)
-    if r.returncode != 0 or not tmp.exists():
-        raise RuntimeError(f"HyperFrames failed for {folder.name}: {(r.stderr or r.stdout)[-1500:]}")
-    return tmp
-
-
-def render_many(jobs: list, workers: int = SCENE_WORKERS) -> dict:
-    """jobs: [(folder, out_path)]. Returns {out_path: error or None}."""
-    results = {}
-
-    def one(job):
-        folder, out = job
-        try:
-            render_scene(folder, out)
-            return out, None
-        except Exception as e:
-            return out, str(e)
-
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for out, err in pool.map(one, jobs):
-            results[out] = err
-            print(f"  scene {Path(out).stem}: {'failed: ' + err[:200] if err else 'ok'}", flush=True)
-    return results

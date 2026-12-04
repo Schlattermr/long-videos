@@ -65,11 +65,6 @@ def narration(ep: Episode, timeline: list) -> Path:
     return out
 
 
-def pick_music(ep: Episode) -> Path:
-    """The episode's main track (kept for anything that wants one track)."""
-    return music_plan(ep)[0][2]
-
-
 def music_plan(ep: Episode) -> list:
     """[(start, end, track)]: a different track for each chapter, so 14 minutes don't sit on one
     loop. A chapter's mood is its "music_mood" (documentary or tense), else the episode's; tracks

@@ -166,18 +166,18 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> 
 	const box: React.CSSProperties = {position: 'absolute', opacity: out, ...(PLACES[where] ?? PLACES.top)};
 	let inner: React.ReactNode = null;
 	if (p.type === 'label') inner = (
-		<PaperCard u={u} rot={rot} seed={i + 3}><Hand u={u - .25} size={64}>{p.text}</Hand>{p.sub ? <Hand u={u - .7} size={40} color="#5a4a2a">{p.sub}</Hand> : null}</PaperCard>);
+		<PaperCard u={u} rot={rot} seed={i + 3}><Hand u={u - .25} size={64} width={820}>{p.text}</Hand>{p.sub ? <Hand u={u - .7} size={40} color="#5a4a2a" width={820}>{p.sub}</Hand> : null}</PaperCard>);
 	else if (p.type === 'tag' || p.type === 'counter') {
 		const from = p.from ?? 0, to = p.value ?? 0;
 		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - p.at - .3) : 1.8));
 		inner = (
 			<PaperCard u={u} rot={rot} seed={i + 5}>
 				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{(p.prefix ?? '') + fmt(p.decimals ? v : roundTo(v, to), p.decimals ?? 0) + (p.suffix ?? '')}</div>
-				{p.text ? <Hand u={u - .4} size={46} style={{textAlign: 'center'}}>{p.text}</Hand> : null}
+				{p.text ? <Hand u={u - .4} size={46} width={700} style={{textAlign: 'center'}}>{p.text}</Hand> : null}
 			</PaperCard>);
 	} else if (p.type === 'stamp') inner = <Stamp u={u} size={96} rot={p.rot ?? -12} text={p.text ?? 'NO'} />;
 	else if (p.type === 'sticky') inner = (
-		<Sticky u={u} w={560} rot={rot}><Hand u={u - .2} size={54} dur={1} style={{whiteSpace: 'normal'}}>{p.text}</Hand>
+		<Sticky u={u} w={560} rot={rot}><Hand u={u - .2} size={54} dur={1} width={480}>{p.text}</Hand>
 			{p.by ? <div style={{fontFamily: 'Caveat', fontSize: 32, color: '#5a4a2a', marginTop: 10, opacity: clamp((u - 1) / .4)}}>&mdash; {p.by}</div> : null}</Sticky>);
 	else if (p.type === 'checklist') inner = <Checklist u={u} t={t} items={p.items ?? []} rot={rot} title={p.text} />;
 	else if (p.type === 'title') inner = (

@@ -33,16 +33,50 @@ export const PaperCard: React.FC<{u: number; w?: number; rot?: number; seed?: nu
 		</div>
 	));
 
-// Handwriting, written left to right over dur seconds.
-export const Hand: React.FC<{u: number; size: number; color?: string; dur?: number; children: React.ReactNode; style?: React.CSSProperties}> = ({u, size, color = INK, dur = .8, children, style}) => (
-	u < 0 ? null : <div style={{fontFamily: 'Caveat', fontSize: size, color, lineHeight: 1.08, whiteSpace: 'nowrap', paddingRight: '0.25em', clipPath: `inset(-20% ${100 - clamp(u / dur) * 100}% -20% 0)`, ...style}}>{children}</div>
-);
+// How wide a line of handwriting is (the fonts are loaded before anything renders; a rough
+// width per letter when there's no canvas).
+let ctx: CanvasRenderingContext2D | null | undefined;
+const measure = (text: string, size: number) => {
+	if (ctx === undefined) ctx = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+	if (!ctx) return text.length * size * .45;
+	ctx.font = `${size}px Caveat`;
+	return ctx.measureText(text).width;
+};
+// Words in lines no wider than width (a word longer than a line gets a line of its own).
+export const wrap = (text: string, size: number, width: number): string[] => {
+	const lines: string[] = [];
+	for (const w of text.split(/\s+/).filter(Boolean)) {
+		const last = lines[lines.length - 1];
+		if (last !== undefined && measure(`${last} ${w}`, size) <= width) lines[lines.length - 1] = `${last} ${w}`;
+		else lines.push(w);
+	}
+	return lines.length ? lines : [''];
+};
 
-export const Stamp: React.FC<{u: number; size: number; rot: number; text: string}> = ({u, size, rot, text}) => (
-	u < 0 ? null : (
+// Handwriting, written left to right over dur seconds. With a width, long text wraps onto more
+// lines, written one after the other (each its share of the time), so nothing runs off the paper.
+export const Hand: React.FC<{u: number; size: number; color?: string; dur?: number; width?: number; children: React.ReactNode; style?: React.CSSProperties}> = ({u, size, color = INK, dur = .8, width, children, style}) => {
+	if (u < 0) return null;
+	const line = (text: React.ReactNode, v: number, key?: number) => (
+		<div key={key} style={{fontFamily: 'Caveat', fontSize: size, color, lineHeight: 1.08, whiteSpace: 'nowrap', paddingRight: '0.25em', clipPath: `inset(-20% ${100 - clamp(v) * 100}% -20% 0)`, ...style}}>{text}</div>);
+	if (!width || typeof children !== 'string') return line(children, u / dur);
+	const lines = wrap(children, size, width);
+	if (lines.length === 1) return line(children, u / dur);
+	// longer lines take longer to write; the whole text still takes a little more than dur per line
+	const total = lines.reduce((n, l) => n + l.length, 0) || 1;
+	const per = dur * Math.min(lines.length, 3) / total;
+	let at = 0;
+	return <div>{lines.map((l, i) => { const v = (u - at) / Math.max(.2, l.length * per); at += l.length * per; return line(l, v, i); })}</div>;
+};
+
+// A stamp's word: smaller when it's long, so a stamp never runs off the screen.
+export const Stamp: React.FC<{u: number; size: number; rot: number; text: string}> = ({u, size: big, rot, text}) => {
+	const size = big * Math.min(1, 10 / Math.max(1, text.length));
+	return u < 0 ? null : (
 		<div style={{fontFamily: 'Anton', fontSize: size, color: RED, border: `${size / 12}px solid ${RED}`, padding: `0 ${size / 4}px`, whiteSpace: 'nowrap',
 			letterSpacing: '.06em', opacity: clamp(u / .18) * .95, transform: `rotate(${rot}deg) scale(${2.2 - 1.2 * clamp(u / .18)})`, background: 'rgba(255,250,240,.82)'}}>{text}</div>
-	));
+	);
+};
 
 export const Sticky: React.FC<{u: number; w: number; rot: number; children: React.ReactNode}> = ({u, w, rot, children}) => (
 	u < 0 ? null : <div style={{width: w, background: '#ffe066', padding: '30px 36px', filter: 'drop-shadow(0 14px 14px rgba(0,0,0,.35))', ...slap(u, rot)}}>{children}</div>
@@ -58,11 +92,11 @@ export const Marker: React.FC<{u: number; d: string; w: number; h: number; color
 // A notebook page whose lines are written one by one: ticked, or written in red and scribbled out.
 export const Checklist: React.FC<{u: number; t: number; items: {text: string; at: number; mark?: 'tick' | 'cross'}[]; rot: number; title?: string}> = ({u, t, items, rot, title}) => (
 	<PaperCard u={u} w={700} rot={rot} seed={12} lines>
-		{title ? <Hand u={u - .2} size={50} color="#5a4a2a">{title}</Hand> : null}
+		{title ? <Hand u={u - .2} size={50} color="#5a4a2a" width={600}>{title}</Hand> : null}
 		{items.map((it, i) => (
-			<div key={i} style={{position: 'relative', height: 86, display: 'flex', alignItems: 'center'}}>
+			<div key={i} style={{position: 'relative', minHeight: 86, display: 'flex', alignItems: 'center'}}>
 				{it.mark !== 'cross' ? <Marker u={t - it.at - .6} d="M5,30 L25,52 L60,5" w={70} h={60} color="#2b8a3e" width={7} dur={.25} style={{left: -6, top: 14}} /> : null}
-				<div style={{marginLeft: 70}}><Hand u={t - it.at} size={52} color={it.mark === 'cross' ? RED : INK}>{it.text}</Hand></div>
+				<div style={{marginLeft: 70}}><Hand u={t - it.at} size={52} color={it.mark === 'cross' ? RED : INK} width={530}>{it.text}</Hand></div>
 				{it.mark === 'cross' ? <Marker u={t - it.at - .9} d="M0,30 C120,10 260,50 380,20 C480,0 540,40 590,30" w={600} h={60} width={8} dur={.5} style={{left: 60, top: 14}} /> : null}
 			</div>
 		))}

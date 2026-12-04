@@ -270,7 +270,7 @@ def description(ep: Episode, music_credit: str) -> str:
         parts += ["", "Sources:"] + srcs
     creds = media.credits(ep)
     if creds:
-        parts += ["", "Photos (Wikimedia Commons / Openverse):"] + [f"- {c}" for c in creds]
+        parts += ["", "Photo credits:"] + [f"- {c}" for c in creds]
     parts += ["", music_credit, "",
               "Narrated with a synthetic (AI) voice. Researched and fact-checked against the sources above. "
               "This video is for information and entertainment, not financial advice."]

@@ -20,12 +20,12 @@ import subprocess
 from pathlib import Path
 
 from . import looks, shots
-from .config import FPS, ROOT, SCENES
+from .config import CRF, FPS, ROOT, SCENES, X264_PRESET
 from .episode import Episode, beat_id
 from .scenes import headless_shell
 
 REMOTION = ROOT / "remotion"
-ENC = ["-c:v", "libx264", "-preset", os.getenv("X264_PRESET", "veryfast"), "-crf", os.getenv("CRF", "20"),
+ENC = ["-c:v", "libx264", "-preset", X264_PRESET, "-crf", CRF,
        "-pix_fmt", "yuv420p", "-r", str(FPS), "-video_track_timescale", "15360", "-an"]
 REMOTION_CONCURRENCY = os.getenv("REMOTION_CONCURRENCY", "2")
 
