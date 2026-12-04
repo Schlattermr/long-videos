@@ -14,7 +14,7 @@ import {Decor, Prop} from './Variety';
 export type SetOpts = {
 	time?: 'day' | 'dusk' | 'night' | 'evening'; accent?: string; sign?: string; screen?: string; wall?: string; ticker?: string;
 	lit?: number | [number, number][]; stacks?: number | [number, number][]; products?: string[]; signColor?: string;
-	floor?: string; variant?: number;  // per-episode floor colour and dressing seed (set by longform/looks.py)
+	floor?: string; variant?: number; road?: boolean;  // per-episode floor colour and dressing seed (set by longform/looks.py)
 };
 export type V3 = [number, number, number];
 export type Cam = {pos: V3; look: V3; fov: number};
@@ -214,15 +214,20 @@ const AisleSet: SetDef['C'] = ({o, t}) => {
 };
 
 const Street: SetDef['C'] = ({o}) => {
-	const night = (o.time ?? 'night') === 'night';
+	const night = (o.time ?? 'night') === 'night', road = o.road !== false;
 	return (
 		<group>
 			<color attach="background" args={[SKY[o.time ?? 'night']]} />
 			<fog attach="fog" args={[SKY[o.time ?? 'night'], 10, 30]} />
 			<Light time={o.time ?? 'night'} />
 			<Floor c={night ? '#2a3047' : '#8a8f99'} s={60} />
-			<Box s={[60, .02, 3]} p={[0, .01, .2]} c={night ? '#1d2235' : '#4a4f5a'} />
-			{[-4, -1.5, 1, 3.5].map((x) => <Box key={x} s={[.9, .021, .12]} p={[x, .02, .2]} c="#c9b46a" />)}
+			{/* pavement where the cast stands (with its kerb), the road behind it, pavement beyond */}
+			<Box s={[60, .02, 7.4]} p={[0, .011, .1]} c={night ? '#3a4058' : '#a3a6ad'} />
+			<Box s={[60, .1, .14]} p={[0, .05, -2.66]} c={night ? '#4a5068' : '#c4c6cb'} />
+			{road ? <>
+				<Box s={[60, .02, 2.6]} p={[0, .01, -3.9]} c={night ? '#1d2235' : '#4a4f5a'} />
+				{[-6, -3.5, -1, 1.5, 4, 6.5].map((x) => <Box key={x} s={[.9, .021, .12]} p={[x, .02, -3.9]} c="#c9b46a" />)}
+			</> : null}
 			{[-5, 5].map((x) => (
 				<group key={x} position={[x, 0, -1.8]}>
 					<Box s={[.08, 2.6, .08]} p={[0, 1.3, 0]} c="#22263a" />
@@ -230,7 +235,7 @@ const Street: SetDef['C'] = ({o}) => {
 					{night ? <pointLight position={[0, 2.4, .3]} intensity={6} distance={6} color="#ffbf6b" /> : null}
 				</group>
 			))}
-			<Tree p={[-3, 0, -2.6]} /><Tree p={[2.4, 0, -2.8]} s={1.2} /><Tree p={[6.5, 0, -2.4]} s={.9} />
+			<Tree p={[-3, 0, -2.55]} /><Tree p={[2.4, 0, -2.55]} s={1.2} /><Tree p={[6.5, 0, -2.55]} s={.9} />
 			<Skyline tower={o.sign === undefined} />
 		</group>
 	);
@@ -240,7 +245,7 @@ const Storefront: SetDef['C'] = ({o, t}) => {
 	const on = kf(o.lit, t, 1);
 	return (
 		<group>
-			<Street o={{time: o.time ?? 'night'}} t={t} />
+			<Street o={{time: o.time ?? 'night', road: false}} t={t} />
 			<Box s={[7, 2.8, 2.5]} p={[0, 1.4, -3.2]} c={o.wall ?? '#2b3350'} />
 			<mesh position={[0, 1.1, -1.94]} material={flat('#000000', '#33467a')}><planeGeometry args={[5.4, 1.5]} /></mesh>
 			<Sign text={o.sign ?? 'STORE'} p={[0, 2.35, -1.93]} w={5} h={1} bg={o.accent ?? '#123a9c'} ink={o.signColor ?? '#ffd23f'} on={on} />

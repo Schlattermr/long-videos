@@ -15,9 +15,24 @@ const LOOKS: Look[] = [
 ];
 type V2 = [number, number];
 const far = (p: V2, cast: V2[], d = .9) => cast.every((c) => Math.hypot(c[0] - p[0], c[1] - p[1]) > d);
+// A path for an extra that keeps clear of the cast all the way along: the given one, else the same
+// one moved back or forward a little, else none (the extra isn't in this shot at all). Chosen once
+// for the shot, so nobody vanishes or pops up mid-shot when they'd cross someone.
+const clearPath = (a: V2, b: V2, cast: V2[], d = 1): [V2, V2] | null => {
+	for (const dz of [0, -.8, .8, -1.6, 1.6]) {
+		const a2: V2 = [a[0], a[1] + dz], b2: V2 = [b[0], b[1] + dz];
+		let ok = true;
+		for (let k = 0; k <= 20 && ok; k++) ok = far([a2[0] + (b2[0] - a2[0]) * k / 20, a2[1] + (b2[1] - a2[1]) * k / 20], cast, d);
+		if (ok) return [a2, b2];
+	}
+	return null;
+};
 
 // a person pacing back and forth between two points
-const Pacer: React.FC<{a: V2; b: V2; speed: number; t: number; look: Look; phase: number; cast: V2[]; pause?: Pose}> = ({a, b, speed, t, look, phase, cast, pause = 'think'}) => {
+const Pacer: React.FC<{a: V2; b: V2; speed: number; t: number; look: Look; phase: number; cast: V2[]; pause?: Pose}> = ({a: a0, b: b0, speed, t, look, phase, cast, pause = 'think'}) => {
+	const path = clearPath(a0, b0, cast);
+	if (!path) return null;
+	const [a, b] = path;
 	const d = Math.hypot(b[0] - a[0], b[1] - a[1]); const cycle = 2 * d / speed + 6;
 	let u = ((t + phase * 7) % cycle) / cycle; let pos: V2, rot: number, pose: Pose = 'walk';
 	const legs = (2 * d / speed) / cycle;
@@ -25,11 +40,11 @@ const Pacer: React.FC<{a: V2; b: V2; speed: number; t: number; look: Look; phase
 	else if (u < legs / 2 + (1 - legs) / 2) { pos = b; rot = Math.atan2(b[0] - a[0], b[1] - a[1]) + Math.PI / 2; pose = pause; }
 	else if (u < legs + (1 - legs) / 2) { const k = (u - legs / 2 - (1 - legs) / 2) / (legs / 2); pos = [b[0] + (a[0] - b[0]) * k, b[1] + (a[1] - b[1]) * k]; rot = Math.atan2(a[0] - b[0], a[1] - b[1]); }
 	else { pos = a; rot = Math.atan2(b[0] - a[0], b[1] - a[1]) - Math.PI / 2; pose = pause; }
-	if (!far(pos, cast)) return null;
 	return <LowPerson look={look} pose={pose} t={t + phase} pos={[pos[0], 0, pos[1]]} rotY={rot} gesture={.4} phase={phase} />;
 };
 // someone crossing the frame in one direction, again and again
-const Passer: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number}> = ({z, speed, t, look, phase, dir = 1, span = 18}) => {
+const Passer: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]}> = ({z, speed, t, look, phase, dir = 1, span = 18, cast}) => {
+	if (!cast.every((c) => Math.abs(c[1] - z) > .7)) return null;   // their line would pass through someone: not in this shot
 	const x = (((t * speed + phase * span) % span) - span / 2) * dir;
 	return <LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} />;
 };
@@ -47,13 +62,16 @@ const Car: React.FC<{z: number; speed: number; t: number; color: string; phase: 
 
 export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, cast}) => {
 	switch (set) {
-		case 'street':
-		case 'storefront':
+		case 'street':   // the cast on the near pavement; people pass behind them, cars on the road beyond
 			return (<>
-				<Passer z={-1.7} speed={1.1} t={t} look={LOOKS[0]} phase={.1} />
-				<Passer z={-1.9} speed={.9} t={t} look={LOOKS[2]} phase={.6} dir={-1} />
-				<Car z={-2.3} speed={5} t={t} color="#c1272d" phase={.2} />
-				<Car z={-3.3} speed={4.2} t={t} color="#e9c46a" phase={.7} dir={-1} />
+				<Passer z={-2.0} speed={1.1} t={t} look={LOOKS[0]} phase={.1} cast={cast} />
+				<Passer z={-2.35} speed={.9} t={t} look={LOOKS[2]} phase={.6} dir={-1} cast={cast} />
+				<Car z={-3.35} speed={5} t={t} color="#c1272d" phase={.2} />
+				<Car z={-4.45} speed={4.2} t={t} color="#e9c46a" phase={.7} dir={-1} />
+			</>);
+		case 'storefront':   // the pavement in front of the store: passers-by, no road
+			return (<>
+				<Passer z={-1.75} speed={1.1} t={t} look={LOOKS[0]} phase={.1} cast={cast} />
 			</>);
 		case 'store':
 			return (<>
