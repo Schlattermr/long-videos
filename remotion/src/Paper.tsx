@@ -69,8 +69,9 @@ export const Hand: React.FC<{u: number; size: number; color?: string; dur?: numb
 	const line = (text: React.ReactNode, v: number, key?: number) => {
 		const k = strike === undefined ? -1 : clamp((strike - (key ?? 0) * .25) / .4);
 		return (
-			<div key={key} style={{fontFamily: 'Caveat', fontSize: size, color, lineHeight: 1.08, whiteSpace: 'nowrap', paddingRight: '0.25em', clipPath: `inset(-20% ${100 - clamp(v) * 100}% -20% 0)`, ...style}}>
-				<span style={{position: 'relative', display: 'inline-block'}}>{text}
+			// the reveal clips the words' own box (not the paper's), so a line is never cut at the paper's edge
+			<div key={key} style={{fontFamily: 'Caveat', fontSize: size, color, lineHeight: 1.08, whiteSpace: 'nowrap', ...style}}>
+				<span style={{position: 'relative', display: 'inline-block', paddingRight: '0.25em', clipPath: `inset(-20% ${100 - clamp(v) * 100}% -20% 0)`}}>{text}
 					{k > 0 ? <svg viewBox="0 0 100 60" preserveAspectRatio="none" style={{position: 'absolute', left: -4, width: 'calc(100% + 8px)', top: size * .56 - 30, height: 60, overflow: 'visible',
 						clipPath: `inset(-100% ${k < 1 ? 100 - k * 100 : -10}% -100% -10%)`}}>
 						<path d="M0,32 C20,20 45,40 65,26 C82,16 92,34 100,28" fill="none" stroke={RED} strokeWidth={size / 6.5} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg> : null}

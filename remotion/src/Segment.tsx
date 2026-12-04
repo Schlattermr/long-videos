@@ -41,6 +41,66 @@ const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
 const lerp3 = (a: V3, b: V3, u: number): V3 => [lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u)];
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 
+// Anything between the camera and the people it is filming (a plant, a wall, a monitor, someone
+// in the foreground) is hidden, and anything the camera would be inside of: the shot always shows
+// its subjects. People are hidden whole; the subjects themselves (and the shoulder of an
+// over-the-shoulder shot) never are.
+const ownerOf = (o: THREE.Object3D): string => {
+	if (o.userData.owner !== undefined) return o.userData.owner;
+	let p: THREE.Object3D | null = o, owner = '';
+	while (p) { if (p.userData.person) { owner = p.userData.person; break; } p = p.parent; }
+	o.userData.owner = owner;
+	return owner;
+};
+// The whole thing a mesh belongs to (a plant, a desk with its monitor, a server rack with its
+// lights): its largest ancestor group still under 2.4 m across, so nothing is left floating.
+const _size = new THREE.Vector3();
+const unitOf = (m: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => {
+	if (m.userData.unit) return m.userData.unit;
+	let u: THREE.Object3D = m, p = m.parent;
+	while (p && p !== scene && !p.userData.person) {
+		if (p.userData.span === undefined) p.userData.span = new THREE.Box3().setFromObject(p).getSize(_size).length();
+		if (p.userData.span > 2.4) break;
+		u = p; p = p.parent;
+	}
+	m.userData.unit = u;
+	return u;
+};
+const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _cam = new THREE.Vector3(), _to = new THREE.Vector3();
+const Occlude: React.FC<{cam: Cam; targets: V3[]; keep: string[]}> = ({cam, targets, keep}) => {
+	const {scene} = useThree();
+	React.useLayoutEffect(() => {
+		const meshes: THREE.Mesh[] = [];
+		scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) { meshes.push(o as THREE.Mesh); if (o.userData.occluded) { o.visible = true; o.userData.occluded = false; } } });
+		if (!targets.length) return;
+		scene.updateMatrixWorld(true);
+		_cam.set(...cam.pos);
+		const units = new Set<THREE.Object3D>(), people = new Set<string>();
+		for (const m of meshes) {
+			const owner = ownerOf(m);
+			if (owner && keep.includes(owner)) continue;
+			const g = m.geometry;
+			if (!g) continue;
+			if (!g.boundingBox) g.computeBoundingBox();
+			_box.copy(g.boundingBox!).applyMatrix4(m.matrixWorld);
+			let blocks = _box.distanceToPoint(_cam) < .12;   // the camera is inside it, or nearly
+			for (const tg of targets) {
+				if (blocks) break;
+				_to.set(...tg);
+				const d = _cam.distanceTo(_to);
+				_ray.set(_cam, _to.clone().sub(_cam).normalize());
+				blocks = !!_ray.intersectBox(_box, _hit) && _cam.distanceTo(_hit) < d - .45;
+			}
+			if (!blocks) continue;
+			if (owner) people.add(owner); else units.add(unitOf(m, scene));
+		}
+		const off = (o: THREE.Object3D) => o.traverse((x) => { if ((x as THREE.Mesh).isMesh) { x.visible = false; x.userData.occluded = true; } });
+		units.forEach(off);
+		if (people.size) for (const m of meshes) if (people.has(ownerOf(m))) { m.visible = false; m.userData.occluded = true; }
+	});
+	return null;
+};
+
 const Rig: React.FC<{cam: Cam}> = ({cam}) => {
 	const {camera} = useThree();
 	React.useLayoutEffect(() => {
@@ -107,12 +167,12 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			const mid: V3 = [(S[0] + other[0]) / 2, 0, (S[2] + other[1]) / 2]; const d = Math.hypot(S[0] - other[0], S[2] - other[1]) || 1;
 			let nx = -(other[1] - S[2]) / d, nz = (other[0] - S[0]) / d;   // perpendicular to the line between them
 			if (nx * (set.wide.pos[0] - mid[0]) + nz * (set.wide.pos[2] - mid[2]) < 0) { nx = -nx; nz = -nz; }
-			const dist = 2.4 + d * 1.1;
+			const dist = 2.8 + d * 1.25;   // both in frame, with room to spare after the push-in
 			base = {pos: [mid[0] + nx * dist, 1.55, mid[2] + nz * dist], look: add(mid, [0, 1.15, 0]), fov: 36};
 		} break;
 		case 'over_shoulder': if (S && other) {
 			const dx = S[0] - other[0], dz = S[2] - other[1], n = Math.hypot(dx, dz) || 1;
-			base = {pos: [other[0] - dx / n * 1.35 + dz / n * .6, 1.75, other[1] - dz / n * 1.35 - dx / n * .6], look: add(S, [0, 1.3, 0]), fov: 36};
+			base = {pos: [other[0] - dx / n * 1.9 + dz / n * .95, 1.7, other[1] - dz / n * 1.9 - dx / n * .95], look: add(S, [0, 1.3, 0]), fov: 36};
 		} break;
 		case 'high': base = set.high ?? {pos: add(set.wide.pos, [0, 4, 1]), look: set.wide.look, fov: set.wide.fov}; break;
 		default: break;
@@ -127,6 +187,15 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 	if (bnd) pos = [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, pos[0])), Math.min(bnd[4] - .25, Math.max(.35, pos[1])), Math.min(bnd[3], Math.max(bnd[2] + .3, pos[2]))];
 	else pos[1] = Math.max(.35, pos[1]);
 	return {...moved, pos, look: [moved.look[0] + hx * .6, moved.look[1] + hy * .6, moved.look[2]]};
+};
+
+// What a shot must show (head and chest of its subjects) and who may stand in front of them.
+const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>): {targets: V3[]; keep: string[]} => {
+	const c = shot.camera ?? {}, preset = c.preset ?? 'wide';
+	if (preset === 'wide' || preset === 'high') return {targets: [], keep: []};
+	const who = [c.subject, preset === 'two_shot' ? c.other : undefined].filter((x): x is string => !!x && !!spots[x]);
+	const keep = [...who, ...(preset === 'over_shoulder' && c.other ? [c.other] : [])];
+	return {targets: who.flatMap((id) => [[spots[id][0], 1.45, spots[id][1]], [spots[id][0], 1.1, spots[id][1]]] as V3[]), keep};
 };
 
 const move = (m: string | undefined, P: V3, L: V3, u: number, base: Cam): Cam => {
@@ -169,10 +238,12 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> 
 		<PaperCard u={u} rot={rot} seed={i + 3}><Hand u={u - .25} size={64} width={820}>{p.text}</Hand>{p.sub ? <Hand u={u - .7} size={40} color="#5a4a2a" width={820}>{p.sub}</Hand> : null}</PaperCard>);
 	else if (p.type === 'tag' || p.type === 'counter') {
 		const from = p.from ?? 0, to = p.value ?? 0;
+		// 1.04 (billion) keeps its decimals: '$1' would be wrong
+		const dec = p.decimals ?? Math.min(2, (String(to).split('.')[1] ?? '').length);
 		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - p.at - .3) : 1.8));
 		inner = (
 			<PaperCard u={u} rot={rot} seed={i + 5}>
-				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{(p.prefix ?? '') + fmt(p.decimals ? v : roundTo(v, to), p.decimals ?? 0) + (p.suffix ?? '')}</div>
+				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{(p.prefix ?? '') + fmt(dec ? v : roundTo(v, to), dec) + (p.suffix ?? '')}</div>
 				{p.text ? <Hand u={u - .4} size={46} width={700} style={{textAlign: 'center'}}>{p.text}</Hand> : null}
 			</PaperCard>);
 	} else if (p.type === 'stamp') inner = <Stamp u={u} size={96} rot={p.rot ?? -12} text={p.text ?? 'NO'} />;
@@ -232,10 +303,11 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					const from: Pose = k ? poses[k - 1][1] : pose;
 					const laughing = !!a.laugh && t >= a.laugh[0] && t < a.laugh[1];
 					const subject = shot.camera?.subject === a.id || actors.length === 1;
-					return <LowPerson key={a.id} look={cast[a.id]} pose={pose} from={from} blend={ease((t - poses[k][0]) / .45)}
-						t={t + i * 1.3} pos={[p.x, 0, p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} />;
+					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={ease((t - poses[k][0]) / .45)}
+						t={t + i * 1.3} pos={[p.x, 0, p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} /></group>;
 				})}
-				<Extras set={shot.set} t={t} cast={Object.values(spots)} />
+				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={Object.values(spots)} /></group>
+				<Occlude cam={cam} {...occlusion(shot, spots)} />
 			</ThreeCanvas>
 			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />
 			{[...paper, ...(shot.paper ?? [])].map((p, i) => <Paper key={i} p={p} t={t} i={i} closeShot={['close', 'medium', 'low'].includes(shot.camera?.preset ?? '')} />)}

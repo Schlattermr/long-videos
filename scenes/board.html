@@ -58,6 +58,9 @@ document.getElementById("root").style.backgroundImage = `url(assets/${SURF}.jpg)
 const tl = gsap.timeline({ paused: true });
 let seed = 99; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const RED = "#c1272d", BLUE = "#1f4fa8", INK = "#1d1b19";
+// ink written straight onto a dark board (slate, blueprint) is brighter, or it can't be read
+const DARK = parseInt(SURF_INK.slice(1, 3), 16) > 128;
+const BRED = DARK ? "#ff7466" : RED, BBLUE = DARK ? "#8fb8ff" : BLUE;
 const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const fmt = (v, d = 0) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 
@@ -84,6 +87,8 @@ function write(el, at, dur) {
   tl.set(el, { opacity: 0 }, 0); tl.set(el, { opacity: 1 }, at);
   tl.fromTo(el, { clipPath: "inset(-20% 100% -20% 0)" }, { clipPath: "inset(-20% 0% -20% 0)", duration: dur, ease: "none" }, at);
 }
+// decimals a number was given with (up to 2): 1.04 billion stays 1.04, not 1
+const decOf = (x) => Math.min(2, (String(x ?? "").split(".")[1] ?? "").replace(/\D.*/, "").length);
 function note(text, x, y, size, rot, at, color = INK, maxw = 0) {
   const el = add(`<div class="hand" style="font-size:${size}px;color:${color};${maxw ? `white-space:normal;width:${maxw}px` : "white-space:nowrap"}">${esc(text)}</div>`, x, y, 0, 0, rot);
   write(el, at, Math.min(1.4, .25 + String(text).length * .035)); return el;
@@ -121,7 +126,7 @@ const R = {
     if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14, 54, rot * .6, it.at + .5, SURF_INK);
     if (it.credit) { const c = add(`<div style="font:500 16px Inter;color:rgba(255,255,255,.75);white-space:nowrap">${esc(it.credit)}</div>`, b.x + 20, b.y + b.h - 34, 0, 0, rot); tl.set(c, { opacity: 0 }, 0); tl.set(c, { opacity: 1 }, it.at + .3); }
   },
-  note(it, b) { it._el = note(it.text, b.x, b.y, it.size ?? 76, it.rot ?? -2, it.at, it.color === "red" ? RED : it.color === "blue" ? BLUE : SURF_INK, b.w); },
+  note(it, b) { it._el = note(it.text, b.x, b.y, it.size ?? 76, it.rot ?? -2, it.at, it.color === "red" ? BRED : it.color === "blue" ? BBLUE : SURF_INK, b.w); },
   stamp(it, b) {
     const el = add(`<div class="stamp" style="font-size:${it.size ?? 120}px">${esc(it.text)}</div>`, b.x, b.y, 0, 0, it.rot ?? -12);
     hide(el); tl.fromTo(el, { opacity: 0, scale: 2.2 }, { opacity: .92, scale: 1, duration: .18, ease: "power4.in" }, it.at);
@@ -136,7 +141,7 @@ const R = {
     const el = paperBox(`<div style="text-align:center;padding-top:50px;font-family:Anton;font-size:${it.size ?? 150}px;color:${INK}" class="num">${esc(it.prefix ?? "")}0</div>
       ${it.label ? `<div class="hand" style="text-align:center;font-size:58px;margin-top:6px">${esc(it.label)}</div>` : ""}`, b.x, b.y, b.w, b.h, it.rot ?? 2, it.at);
     const n = el.querySelector(".num"), o = { v: it.from ?? 0 };
-    const show = () => n.textContent = (it.prefix ?? "") + fmt(o.v, it.decimals ?? 0) + (it.suffix ?? "");
+    const show = () => n.textContent = (it.prefix ?? "") + fmt(o.v, it.decimals ?? decOf(it.value)) + (it.suffix ?? "");
     show(); tl.to(o, { v: it.value, duration: it.dur ?? 1.6, ease: "power2.out", onUpdate: show }, it.at + .2);
   },
   dots(it, b) {
@@ -184,7 +189,7 @@ const R = {
       lab.textContent = p[0]; el.appendChild(lab); tl.set(lab, { opacity: 0 }, 0); tl.set(lab, { opacity: 1 }, at);
       if (i === pts.length - 1 || i === it.highlight || (pts.length <= 6)) {
         const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${px(i) - 120}px;top:${py(+p[1]) - 70}px;width:240px;text-align:center;font-size:52px;color:${i === pts.length - 1 || i === it.highlight ? RED : INK}`;
-        v.textContent = (it.prefix ?? "") + fmt(p[1], it.decimals ?? 0) + (it.suffix ?? ""); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
+        v.textContent = (it.prefix ?? "") + fmt(p[1], it.decimals ?? decOf(p[1])) + (it.suffix ?? ""); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
       }
     });
   },
@@ -198,8 +203,10 @@ const R = {
     ev.forEach((e, i) => {
       const x = X0 + (n === 1 ? W / 2 : i * W / (n - 1)), up = i % 2 === 0, focus = it.focus === i, at = (e[2] ?? it.at + .6 + i * .5);
       const c = document.createElement("div"); c.style.cssText = `position:absolute;left:${x - 14}px;top:${Y - 14}px;width:28px;height:28px;border-radius:50%;background:${focus ? RED : INK}`;
-      const y = document.createElement("div"); y.style.cssText = `position:absolute;left:${x - 160}px;width:320px;text-align:center;top:${up ? Y - 130 : Y + 30}px;font-family:Anton;font-size:${focus ? 78 : 62}px;color:${focus ? RED : INK}`; y.textContent = e[0];
-      const t = document.createElement("div"); t.className = "hand"; t.style.cssText = `position:absolute;left:${x - 170}px;width:340px;text-align:center;top:${up ? Y - 200 : Y + 115}px;font-size:40px;white-space:normal`; t.textContent = e[1];
+      // labels as wide as the room between same-side neighbours allows, and kept on the paper
+      const gap = n > 1 ? W / (n - 1) : W, lw = Math.max(170, Math.min(340, gap * 1.8)), lx = Math.min(b.w - lw - 20, Math.max(20, x - lw / 2));
+      const y = document.createElement("div"); y.style.cssText = `position:absolute;left:${lx}px;width:${lw}px;text-align:center;top:${up ? Y - 130 : Y + 30}px;font-family:Anton;font-size:${(focus ? 78 : 62) * Math.min(1, lw / 300)}px;color:${focus ? RED : INK}`; y.textContent = e[0];
+      const t = document.createElement("div"); t.className = "hand"; t.style.cssText = `position:absolute;left:${lx}px;width:${lw}px;text-align:center;${up ? `bottom:${b.h - Y + 138}px` : `top:${Y + 115}px`};font-size:${String(e[1]).length > 40 || lw < 260 ? 34 : 40}px;line-height:1.05;white-space:normal`; t.textContent = e[1];
       [c, y, t].forEach(z => { el.appendChild(z); tl.set(z, { opacity: 0 }, 0); tl.set(z, { opacity: 1 }, at); });
     });
   },
@@ -208,8 +215,8 @@ const R = {
       "background:#fbf8ef;background-image:linear-gradient(#e4b9b9 2px,transparent 2px);background-size:100% 96px;background-position:0 70px");
     (it.items ?? []).forEach((row, i) => {
       const text = row.text ?? row, at = row.at ?? it.at + .5 + i * .8, cross = row.mark === "cross", y = b.y + (it.title ? 120 : 60) + i * 100;
-      note(text, b.x + 110, y, 58, 2, at, cross ? RED : INK);
-      if (cross) ink("M0,30 C120,10 260,50 380,20 C500,0 560,40 620,30", b.x + 110, y + 26, 640, 60, RED, 8, at + .9, .5);
+      const row_el = note(text, b.x + 110, y, 58, 2, at, cross ? RED : INK), w = Math.max(60, row_el.offsetWidth - 14);
+      if (cross) ink(`M0,30 C${w * .2},14 ${w * .42},46 ${w * .62},22 C${w * .8},6 ${w * .9},38 ${w},30`, b.x + 110, y + 26, w, 60, RED, 8, at + .9, .5);
       else if (row.mark !== "none") ink("M5,30 L25,52 L60,5", b.x + 40, y + 6, 70, 60, "#2b8a3e", 7, at + .6, .3);
     });
   },
@@ -219,7 +226,7 @@ const R = {
       const el = paperBox(`<div class="hand" style="text-align:center;font-size:52px;padding-top:30px;color:${i ? RED : "#5a4a2a"}">${esc(s.label)}</div>
         <div class="num" style="text-align:center;font-family:Anton;font-size:${String(s.value).length > 7 ? 110 : 150}px;color:${i ? RED : INK}">${esc(s.value)}</div>
         ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + 80), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
-      if (typeof s.value === "number") { const n = el.querySelector(".num"), o = { v: 0 }; const show = () => n.textContent = (s.prefix ?? "") + fmt(o.v, s.decimals ?? 0) + (s.suffix ?? ""); show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
+      if (typeof s.value === "number") { const n = el.querySelector(".num"), o = { v: 0 }; const show = () => n.textContent = (s.prefix ?? "") + fmt(o.v, s.decimals ?? decOf(s.value)) + (s.suffix ?? ""); show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
     });
     note("vs", b.x + b.w / 2 - 40, b.y + b.h / 2 - 60, 90, 0, it.at + .5, SURF_INK);
   },
@@ -273,7 +280,7 @@ const R = {
     } else {
       ink(`M0,30 L${target.w},24`, target.x - 10, target.y + (target.h ? target.h / 2 - 30 : 20), target.w + 20, 60, RED, 9, it.at, .45);
     }
-    if (it.text) note(it.text, target.x + target.w * .5, target.y + (target.h || 90) + 10, 72, -6, it.at + .5, RED);
+    if (it.text) note(it.text, target.x + target.w * .5, target.y + (target.h || 90) + 10, 72, -6, it.at + .5, BRED);
   },
 };
 
@@ -323,8 +330,12 @@ for (const beat of DATA.beats) {
 // red string pinned between one piece of evidence and the next, pulled tight as the next lands
 function string(a, b, at) {
   // pinned just outside each piece (below the first, above the next, off the tape), never on its words
-  const x1 = a.x + a.w / 2, y1 = a.y + (a.h || 120) + 24, x2 = b.x + b.w * .3, y2 = b.y - 24;
-  const sag = 60 + Math.abs(x2 - x1) * .08, mx = (x1 + x2) / 2, my = Math.max(y1, y2) + sag;
+  // to a piece beside it: from its right edge to the piece's left edge (a string from the bottom
+  // up to the top of a note beside it would cross the note's words)
+  const beside = b.x >= a.x + a.w - 10;
+  const x1 = beside ? a.x + a.w + 18 : a.x + a.w / 2, y1 = beside ? a.y + Math.min(a.h || 120, 260) * .5 : a.y + (a.h || 120) + 24;
+  const x2 = beside ? b.x - 22 : b.x + b.w * .3, y2 = beside ? b.y + 36 : b.y - 24;
+  const sag = beside ? 22 : 60 + Math.abs(x2 - x1) * .08, mx = (x1 + x2) / 2, my = Math.max(y1, y2) + sag;
   const left = Math.min(x1, x2) - 20, top = Math.min(y1, y2) - 20;
   ink(`M${x1 - left},${y1 - top} Q${mx - left},${my - top} ${x2 - left},${y2 - top}`, left, top, Math.abs(x2 - x1) + 40, Math.max(y1, y2) - top + sag + 40, "#b3262c", 4, at, .45);
   for (const [px, py] of [[x1, y1], [x2, y2]]) {
