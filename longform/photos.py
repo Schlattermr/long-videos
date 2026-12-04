@@ -42,7 +42,7 @@ COOL_OFF = 900    # seconds a site that kept refusing is left alone (the other s
 _cool = {}        # host -> until when
 
 
-def _get(url: str, params: dict, headers: dict, tries: int = 5):
+def _get(url: str, params: dict, headers: dict, tries: int = 5, timeout: int = 30):
     """GET, one request at a time per host (GAP apart), and when the site says we're going too
     fast (429 or 503) waiting as long as it asks (up to MAX_WAIT), or 10, 20, 40, 80 s when it
     doesn't say, before trying again. Returns the last response."""
@@ -53,7 +53,7 @@ def _get(url: str, params: dict, headers: dict, tries: int = 5):
         if host in GAP:
             time.sleep(max(0.0, _last.get(host, 0) + GAP[host] - time.time()))
         try:
-            r = requests.get(url, params=params, headers=headers, timeout=30)
+            r = requests.get(url, params=params, headers=headers, timeout=timeout)
         finally:
             _last[host] = time.time()
         if r.status_code not in (429, 503):
@@ -152,7 +152,7 @@ def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
     try:
         r = _get(COMMONS, {
             "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
-            "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": n, "prop": "imageinfo",
+            "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": max(n * 4, 30), "prop": "imageinfo",
             "iiprop": "url|extmetadata|size"}, {"User-Agent": UA})
         if r.status_code == 429:
             print(f"Wikimedia Commons rate limit reached ({query!r})", flush=True)
@@ -163,7 +163,9 @@ def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
         print(f"Commons search failed for {query!r}: {e}", flush=True)
         return []
     out = []
-    for p in sorted(pages, key=lambda p: p.get("index", 0)):
+    for p in sorted(pages, key=lambda p: p.get("index", 0)):   # more are fetched than kept: most fail the licence check
+        if len(out) >= n:
+            break
         ii = (p.get("imageinfo") or [{}])[0]
         meta = ii.get("extmetadata", {})
         lic = _clean(meta.get("LicenseShortName", {}).get("value", ""))
@@ -189,7 +191,7 @@ def loc(query: str, n: int = 8) -> list:
     """Library of Congress photos marked "no known restrictions" (no key needed): strong on
     American history, companies, places and people before the 1980s."""
     try:
-        r = _get("https://www.loc.gov/photos/", {"q": query, "fo": "json", "c": n}, {"User-Agent": UA})
+        r = _get("https://www.loc.gov/photos/", {"q": query, "fo": "json", "c": n}, {"User-Agent": UA}, timeout=75)   # slow to answer
         r.raise_for_status()
         results = r.json().get("results", [])
     except Exception as e:

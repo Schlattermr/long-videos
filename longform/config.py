@@ -45,7 +45,9 @@ SCENE_QUALITY = os.getenv("SCENE_QUALITY", "standard")  # HyperFrames quality: d
 MUSIC_VOLUME = float(os.getenv("MUSIC_VOLUME", "0.10"))
 TARGET_LUFS = float(os.getenv("TARGET_LUFS", "-14"))
 
-# Wikimedia asks scripts for a way to reach the operator: set CONTACT (a URL or email) in the
-# private settings to add one.
-USER_AGENT = ("long-videos-pipeline/1.0 (faceless documentary research; "
-              + (os.getenv("CONTACT") or "contact via repository") + ")")
+# Wikimedia (and others) want a way to reach the operator in the user agent: a URL or an email.
+# The project's public repository page is that URL (GitHub Actions sets GITHUB_REPOSITORY);
+# CONTACT (in the private settings.env), when set, is added as well.
+_REPO_URL = f"https://github.com/{os.getenv('GITHUB_REPOSITORY')}" if os.getenv("GITHUB_REPOSITORY") else ""
+USER_AGENT = ("long-videos-pipeline/1.0 (" + "; ".join(x for x in (_REPO_URL, os.getenv("CONTACT")) if x)
+              + ("; " if _REPO_URL or os.getenv("CONTACT") else "") + "faceless documentary research) python-requests")
