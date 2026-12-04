@@ -17,6 +17,7 @@ env:
   OPENVERSE_CLIENT_ID: ${{ secrets.OPENVERSE_CLIENT_ID }}
   OPENVERSE_CLIENT_SECRET: ${{ secrets.OPENVERSE_CLIENT_SECRET }}
   PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+  CONTACT: ${{ vars.CONTACT }}   # a URL or email for the User-Agent Wikimedia asks for
 
 jobs:
   check:
@@ -51,4 +52,10 @@ jobs:
                       bad += not f
                   print(line, flush=True)
           print("problems:", bad)
+          import requests, json
+          r = requests.get("https://www.loc.gov/photos/", params={"q": "toy store", "fo": "json", "c": 3}, timeout=60,
+                           headers={"User-Agent": photos.UA})
+          for x in r.json().get("results", [])[:3]:
+              print(json.dumps({k: x.get(k) for k in ("title", "url", "image_url", "rights_advisory", "rights", "access_restricted",
+                                                     "online_format", "original_format")})[:1500])
           PY

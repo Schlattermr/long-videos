@@ -38,6 +38,8 @@ _last = {}        # host -> when we last asked it
 GAP = {"upload.wikimedia.org": 2.0, "commons.wikimedia.org": 1.0, "api.openverse.org": 1.0,
        "www.loc.gov": 1.0, "tile.loc.gov": 1.0, "api.pexels.com": 0.5}
 MAX_WAIT = 120    # longest we wait when a site asks us to slow down
+COOL_OFF = 900    # seconds a site that kept refusing is left alone (the other sources carry on)
+_cool = {}        # host -> until when
 
 
 def _get(url: str, params: dict, headers: dict, tries: int = 5):
@@ -45,6 +47,8 @@ def _get(url: str, params: dict, headers: dict, tries: int = 5):
     fast (429 or 503) waiting as long as it asks (up to MAX_WAIT), or 10, 20, 40, 80 s when it
     doesn't say, before trying again. Returns the last response."""
     host = url.split("/")[2]
+    if _cool.get(host, 0) > time.time():
+        raise RuntimeError(f"{host} told us to slow down and still did after waiting: left alone for now")
     for k in range(tries):
         if host in GAP:
             time.sleep(max(0.0, _last.get(host, 0) + GAP[host] - time.time()))
@@ -52,10 +56,14 @@ def _get(url: str, params: dict, headers: dict, tries: int = 5):
             r = requests.get(url, params=params, headers=headers, timeout=30)
         finally:
             _last[host] = time.time()
-        if r.status_code not in (429, 503) or k == tries - 1:
+        if r.status_code not in (429, 503):
             return r
-        try:
-            wait = min(MAX_WAIT, int(r.headers.get("retry-after") or 10 * 2 ** k))
+        if k == tries - 1:
+            _cool[host] = time.time() + COOL_OFF   # still refused after every wait: stop asking it for a while
+            print(f"{host} still refuses; leaving it alone for {COOL_OFF // 60} minutes", flush=True)
+            return r
+        try:   # as long as it asks, and longer each time
+            wait = min(MAX_WAIT, max(int(r.headers.get("retry-after") or 0), 10 * 2 ** k))
         except ValueError:   # retry-after can be a date
             wait = min(MAX_WAIT, 10 * 2 ** k)
         print(f"{host} asked us to slow down ({r.status_code}); waiting {wait}s", flush=True)
