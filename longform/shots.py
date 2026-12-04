@@ -316,26 +316,30 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
     return {"kind": "board", "items": [{"type": "note", "text": text}]}
 
 
-INTRO_SECONDS, OUTRO_SECONDS = 1.6, 7.0   # the way in stays short: the hook and the promise come first
+INTRO_SECONDS, OUTRO_SECONDS = 1.2, 7.0   # the way in is only the fade up: the hook confirms the click at once
 
 
 def bookends(sc: dict) -> None:
     """A way in and a way out, so the episode neither starts nor stops mid-breath: before the hook,
-    a second and a half establishing the first scene's place as the music comes up (a wide, slow
-    crane down onto it); after the last line, the episode's title card on the board, the camera
+    a second fading up from black onto the thumbnail's scene (else the first scene) as the music
+    comes up; after the last line, the episode's title card on the board, the camera
     pulling back over the board, and a fade to black under the music. Added once (ids intro, outro)."""
     chs = sc.get("chapters") or []
     if not chs:
         return
     ids = {b.get("id") for ch in chs for b in ch.get("beats", []) if isinstance(b, dict)}
     if "intro" not in ids:
-        first = next((b.get("shot") for ch in chs for b in ch.get("beats", [])
-                      if isinstance(b, dict) and (b.get("shot") or {}).get("kind") == "scene"), None)
+        th = sc.get("thumbnail") or {}
+        # the picture they clicked on, when it's a 3D scene, fading up as the hook says what they clicked for
+        first = dict(th["shot"], kind="scene") if th.get("kind") == "scene" and isinstance(th.get("shot"), dict) else None
+        first = first or next((b.get("shot") for ch in chs for b in ch.get("beats", [])
+                               if isinstance(b, dict) and (b.get("shot") or {}).get("kind") == "scene"), None)
         if first:
-            cast = [{"id": a["id"], "mark": a.get("mark"), "pose": "stand" if a.get("walk") else a.get("pose", "stand")}
+            cast = [{"id": a["id"], "mark": a.get("mark"), "pose": "stand" if a.get("walk") else a.get("pose", "stand"),
+                     **({"holds": a["holds"]} if a.get("holds") else {})}
                     for a in first.get("cast") or [] if isinstance(a, dict) and a.get("id")]
             intro = {"kind": "scene", "set": first.get("set"), "opts": first.get("opts") or {}, "cast": cast,
-                     "props": first.get("props") or [], "camera": {"preset": "wide", "move": "crane_down"}, "one_angle": True}
+                     "props": first.get("props") or [], "camera": dict(first["camera"] if isinstance(first.get("camera"), dict) else {"preset": "wide"}, move="push"), "one_angle": True}
             chs[0].setdefault("beats", []).insert(0, {"id": "intro", "hold": INTRO_SECONDS, "shot": intro,
                                                       "edit": {"music": "swell"}})
     if "outro" not in ids:

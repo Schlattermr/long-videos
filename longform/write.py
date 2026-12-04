@@ -372,18 +372,15 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         recent_titles = [e["title"] for e in _done()[-5:]]
         user = (f"Topic: {topic['topic']}\nAngle: {topic.get('angle', '')}\n\nFact sheet:\n{facts}\n\n"
                 f"Plan an episode of about {words} spoken words (about {TARGET_MINUTES:.0f} minutes).\n"
-                "- The hook: the very first line, spoken in about five seconds (at most 14 words), the most surprising "
-                "moment, number or contradiction in the story, said so the viewer has to know more. It confirms what the "
-                "title promised (the viewer clicked for that), and the cold open leaves a question they can't answer yet "
-                "while showing the answer exists. No greeting, no channel name, no 'in this video'.\n"
-                "- Chapter 0 is the cold open (title 'Intro'), in under 40 seconds, and it does two jobs in this order. "
-                "First, meet the expectation: within the first 15 seconds say plainly that this video is what the title and "
-                "thumbnail promised (the viewer should feel 'yes, I clicked on the right thing', e.g. 'This is how LEGO went "
-                "from nearly broke to the biggest toy company on Earth'). Then exceed it: promise something more they didn't "
-                "expect to get (a specific extra payoff the story really delivers later: the twist, the person nobody talks "
-                "about, the number that changes the picture), and end on the central question. No background or history "
-                "before both are said: viewers leave in the first 30 seconds when they're not sure they'll get what they "
-                "clicked for.\n"
+                "- The hook: the very first line (about five seconds, at most 16 words) says the title and thumbnail's "
+                "claim straight out, in plain words, and promises the explanation: the viewer clicked 'Tether is a scam', so "
+                "the video opens 'Tether is a scam, and I'm going to show you why.' Never open on something else (a "
+                "scene-setting moment, a side fact, background), even something interesting: until the click is confirmed "
+                "the viewer is deciding whether to leave. No greeting, no channel name, no 'in this video'.\n"
+                "- Chapter 0 is the cold open (title 'Intro'), under 40 seconds: the hook (the expectation met), then at "
+                "once a line that exceeds it, a specific extra the story really delivers later that they didn't click "
+                "for ('But the scam isn't the strangest part: ...'), then the central question. No background before "
+                "those three.\n"
                 "- The structure: choose the one of these that tells this story best, and shape the chapters to it "
                 "(the recent episodes used the others, so every episode feels different):\n"
                 + "".join(f"  {k}: {v}\n" for k, v in allowed.items())
@@ -446,9 +443,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         first = ("Start with the chapter card beat (\"say\": \"\", \"hold\": 2.2, a board 'chapter' item with "
                  f"number {ci}). " if ci else
                  f"The first beat is the hook, word for word: \"{out.get('hook', '')}\", with the strongest visual of the "
-                 "episode (a scene with a fast camera move, or a stamp or number slamming onto the board). Then, within "
-                 "the first 15 seconds, the line that confirms the title and thumbnail's promise plainly, then the line "
-                 "that promises more than that (a specific payoff that comes later), then the central question. "
+                 "episode, showing what the thumbnail shows (its number slamming onto the board, its scene, its photo), "
+                 "so what they clicked on is on screen as it's said. Straight after it, the line that exceeds the "
+                 "expectation (a specific extra the story delivers later), then the central question. "
                  "End with the title beat (\"say\": \"\", \"hold\": 3.5, a board 'title' item). ")
         if last:
             first += f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). "
@@ -597,13 +594,13 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
           f"{paired[0].get('number', '')} {paired[0]['text']!r}", flush=True)
 
 
+# Every style says the title and thumbnail's claim in the first words (the expectation met at once,
+# not 20 seconds in); they differ in how they then promise the explanation.
 HOOK_STYLES = {
-    "number": "the one number that makes no sense yet, stated flatly",
-    "contradiction": "two true facts that can't both seem true",
-    "moment": "drop the viewer into the single moment everything turned, mid-action",
-    "stakes": "what was about to be lost or won, and by whom",
-    "question": "the question the whole story answers, sharpened so it itches",
-    "reversal": "what everyone believes, and the fact that breaks it",
+    "claim_and_why": "the claim, then 'and here's how' / 'and I'll show you why'",
+    "number": "the title's number stated as the claim, then the promise to explain it",
+    "verdict": "the thumbnail's words as a flat verdict, then what the viewer will see that proves it",
+    "stakes": "the claim, then what was won or lost because of it",
 }
 
 
@@ -620,11 +617,13 @@ def choose_hook(out: dict, facts: str):
             f"Fact sheet:\n{facts}\n\n{channel_stats.brief()}"
             "Write the episode's first line, the hook, in each of these styles:\n"
             + "".join(f"- {k}: {v}\n" for k, v in HOOK_STYLES.items()) +
-            "Each: at most 14 words, spoken in about five seconds, true to the fact sheet, and it confirms what the "
-            "title and thumbnail promised (that's why they clicked) while opening a question they need answered. "
-            "No greeting, no channel name, no 'in this video', no question the viewer can answer with 'no'.\n"
-            "Then judge all of them, the outline's hook included, as a viewer who just clicked: which one makes "
-            "leaving feel like missing out? Reply with JSON: "
+            "Each: at most 16 words, spoken in about five seconds, true to the fact sheet. Its first words say what "
+            "the title and thumbnail promised, plainly (a viewer who clicked 'Tether is a scam' hears 'Tether is a "
+            "scam, and I'm going to show you why'), so nobody wonders whether they clicked the right video. Never "
+            "a scene-setting moment or side fact first. No greeting, no channel name, no 'in this video'.\n"
+            "Then judge all of them, the outline's hook included, as a viewer who just clicked that title and "
+            "thumbnail: which one confirms most clearly and quickly that this is what they clicked for, and makes "
+            "them want the explanation? A hook that doesn't state the title's claim loses. Reply with JSON: "
             '{"hooks":[{"style":"...","line":"..."}],"best":"the winning line, word for word","why":"one sentence"}'),
             max_tokens=8000, plan=True)
     except Exception as e:
