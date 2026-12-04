@@ -30,14 +30,25 @@ MIN_SIDE = 700                # smaller looks soft on a 1080p frame
 _token = {"value": None, "until": 0}
 
 
+_last = {}        # host -> when we last asked it
+GAP = {"upload.wikimedia.org": 1.0}   # Wikimedia's image server turns away bursts (429)
+
+
 def _get(url: str, params: dict, headers: dict, tries: int = 3):
-    """GET, waiting and retrying when the site says we're going too fast (429), as long as
-    it asks (up to 20 s). Returns the last response."""
+    """GET, waiting and retrying when the site says we're going too fast (429): as long as it
+    asks, or 5, 10, 20 s when it doesn't say (up to 20 s). Returns the last response."""
+    host = url.split("/")[2]
     for k in range(tries):
+        if host in GAP:
+            time.sleep(max(0.0, _last.get(host, 0) + GAP[host] - time.time()))
+            _last[host] = time.time()
         r = requests.get(url, params=params, headers=headers, timeout=25)
         if r.status_code != 429 or k == tries - 1:
             return r
-        wait = min(20, int(r.headers.get("retry-after", "5") or 5))
+        try:
+            wait = min(20, int(r.headers.get("retry-after") or 5 * 2 ** k))
+        except ValueError:   # retry-after can be a date
+            wait = min(20, 5 * 2 ** k)
         print(f"{url.split('/')[2]} asked us to slow down; waiting {wait}s", flush=True)
         time.sleep(wait)
     return r
@@ -191,7 +202,7 @@ def download(c: dict, folder: Path) -> Path | None:
     if out.exists():
         return out
     try:
-        r = _get(c["url"], {}, {"User-Agent": UA}, tries=2)
+        r = _get(c["url"], {}, {"User-Agent": UA}, tries=4)
         r.raise_for_status()
         im = Image.open(BytesIO(r.content)).convert("RGB")
         im.thumbnail((2400, 2400))
