@@ -43,6 +43,7 @@
     <div id="world"></div>
     <div class="vig"></div>
     <div class="leak" id="leak"></div>
+    <div id="flash" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none"></div>
   </div>
 </div>
 <script>
@@ -110,6 +111,12 @@ const R = {
       <img src="${it.src}" style="position:absolute;inset:20px;width:calc(100% - 40px);height:calc(100% - 40px);object-fit:cover;filter:sepia(.18) contrast(1.05);clip-path:${torn(.8)}">`,
       b.x, b.y, b.w, b.h, rot, "item photo");
     tape(el, b.w); slap(el, it.at, rot);
+    if (it.flash) {   // a camera flash as it lands: the frame blows out white, then the photo is there, a touch overexposed
+      const f = document.getElementById("flash"), img = el.querySelector("img");
+      tl.fromTo(f, { opacity: 0 }, { opacity: .9, duration: .04, ease: "none" }, it.at - .02);
+      tl.to(f, { opacity: 0, duration: .45, ease: "power2.out" }, it.at + .02);
+      tl.fromTo(img, { filter: "sepia(.18) contrast(1.05) brightness(1.9)" }, { filter: "sepia(.18) contrast(1.05) brightness(1)", duration: .7, ease: "power2.out" }, it.at);
+    }
     tl.fromTo(el.querySelector("img"), { scale: 1 }, { scale: 1.09, duration: 9, ease: "none" }, it.at);
     if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14, 54, rot * .6, it.at + .5, SURF_INK);
     if (it.credit) { const c = add(`<div style="font:500 16px Inter;color:rgba(255,255,255,.75);white-space:nowrap">${esc(it.credit)}</div>`, b.x + 20, b.y + b.h - 34, 0, 0, rot); tl.set(c, { opacity: 0 }, 0); tl.set(c, { opacity: 1 }, it.at + .3); }
@@ -252,7 +259,7 @@ const R = {
   },
 };
 
-const MARK_DELAY = 1.1;   // seconds after an article lands that its marker starts (segments.ARTICLE_MARK_DELAY)
+const MARK_DELAY = 1.1;   // seconds after an article lands that its marker starts
 // ---- layout: each beat is a cluster on the board; items are boxed within it
 const SIZES = { photo: [900, 600], number: [880, 420], dots: [1200, 760], chart: [1250, 820], timeline: [1500, 620], list: [820, 0],
                 compare: [1400, 520], article: [1150, 0], chapter: [1300, 0], title: [1500, 0], sticky: [560, 0], quote: [600, 0], note: [620, 0], stamp: [500, 0], strike: [0, 0] };
@@ -319,10 +326,13 @@ clusters.forEach((c, k) => {
   c.items.forEach((it, i) => {
     const el = it.type === "article" ? it._el : null;   // this item's own clipping
     if (!el || !el._mark || c.mark) return;   // the first highlighted article in a beat gets the push
-    const m = el._mark, b = c.boxes[i], r = m.getClientRects()[0] ?? m.getBoundingClientRect(), e = el.getBoundingClientRect();
-    // where the first line of the highlight sits inside the clipping, in board pixels (undo the world's zoom)
+    const m = el._mark, b = c.boxes[i], e = el.getBoundingClientRect();
+    // the whole highlight, every line it wraps onto, in board pixels (undo the world's zoom)
+    const rs = [...m.getClientRects()].filter(r => r.width > 0);
+    if (!rs.length) rs.push(m.getBoundingClientRect());
     const s = e.width / (el.offsetWidth || 1) || 1;
-    c.mark = { t: it.at + MARK_DELAY + .2, x: b.x + (r.left - e.left + r.width / 2) / s, y: b.y + (r.top - e.top + r.height / 2) / s };
+    const l = Math.min(...rs.map(r => r.left)), r = Math.max(...rs.map(r => r.right)), t = Math.min(...rs.map(r => r.top)), bt = Math.max(...rs.map(r => r.bottom));
+    c.mark = { t: it.at + MARK_DELAY + .2, x: b.x + ((l + r) / 2 - e.left) / s, y: b.y + ((t + bt) / 2 - e.top) / s, w: (r - l) / s, h: (bt - t) / s };
   });
   const solid = c.items.map((it, i) => [it, c.boxes[i]]).filter(([it, b]) => !["stamp", "strike"].includes(it.type) && b.w > 0);
   solid.forEach(([it, b], i) => { if (i) string(solid[i - 1][1], b, it.at + .25); });
@@ -334,9 +344,10 @@ clusters.forEach((c, k) => {
   if (prev && c.beat.whip) WHIPS.push([t0, arrive[0]]);
   CAM.push(arrive);
   if (c.mark && c.mark.t > arrive[0] + .3 && c.mark.t < c.beat.end - .6) {   // push in on the highlighted line
-    const z = Math.min(1.5, c.zoom * 1.6);
+    // close enough to read, never so close a line of the highlight falls off the frame
+    const z = Math.max(c.zoom, Math.min(1.5, c.zoom * 1.6, 1560 / (c.mark.w + 160), 820 / (c.mark.h + 160)));
     CAM.push([c.mark.t, c.cx, c.cy, c.zoom * .98, arrive[4] * .5], [c.mark.t + 1.1, c.mark.x, c.mark.y, z, 0]);
-    prev = [Math.max(c.mark.t + 1.2, c.beat.end), c.mark.x + 25, c.mark.y, z * 1.03, 0];
+    prev = [Math.max(c.mark.t + 1.2, c.beat.end), c.mark.x + 15, c.mark.y, z * 1.02, 0];
   } else prev = [Math.max(arrive[0] + .1, c.beat.end), c.cx + 40, c.cy + 10, c.zoom * 1.03, 0];
   CAM.push(prev);
 });

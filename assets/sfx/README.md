@@ -1,10 +1,12 @@
 # Sound effects
 
-Recordings here replace the synthesized effects. One folder per effect; put one or more files in it (wav, mp3, ogg or flac). Several files take turns, so a sound doesn't repeat. Each is cut to 2.5 seconds and levelled automatically.
+Every sound effect in the videos comes from here (nothing is synthesized). One folder per effect; put one or more files in it (wav, mp3, ogg or flac). Several files take turns, so a sound doesn't repeat. Each is cut to 2.5 seconds and levelled automatically. An effect whose folder is empty or missing plays nothing.
+
+Effects are accents: the pipeline keeps them apart (each kind has a minimum gap, and no two play within 0.8 s), so a video has roughly one every 5 seconds.
 
 | Folder | Plays when |
 |---|---|
-| `whoosh/` | A whip pan or a cut to a new place |
+| `whoosh/` | A whip pan (at most one every 12 seconds) |
 | `impact/` | A chapter card or the title card lands (a low boom or hit) |
 | `pin/` | A photo is pinned to the board (a thumbtack in cork) |
 | `slap/` | A note, number, chart or list lands on the board (paper on a surface) |
@@ -12,5 +14,9 @@ Recordings here replace the synthesized effects. One folder per effect; put one 
 | `scratch/` | Handwriting appears (pen or marker on paper) |
 | `typewriter/` | A timeline appears (a few typewriter keys) |
 | `cash/` | A dollar figure lands (a till or coin) |
+| `click/` | A sticky note, quote, label or checklist pops up |
+| `flash/` | A photo flashes onto the board (with a white camera flash on screen) |
+
+`click/` and `flash/` are cut from two Pixabay sounds (a mouse click, a camera flash): the click split into its press and release plus a slightly higher press, the flash trimmed to the shutter and its tail, filtered and a slightly lower copy added.
 
 This repository is public, so only add sounds you may redistribute: CC0 / public domain (e.g. Freesound filtered to CC0) or the Pixabay Content License. Not YouTube Audio Library sounds, whose terms don't allow sharing the files.

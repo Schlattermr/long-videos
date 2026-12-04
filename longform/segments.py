@@ -283,6 +283,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
     titles = {"episode": script.get("title", ""), "chapters": [c.get("title", "") for c in script.get("chapters", [])]}
     files = {}
     beats = []
+    last_flash = -1e9
     for bid, beat, t in seg["beats"]:
         clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
         items = []
@@ -303,6 +304,9 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                     q["src"] = "assets/" + name
                     if m.get("needs_credit"):
                         q["credit"] = m["credit"][:90]
+                    # the first photo of a beat, now and then, flashes in like a camera flash (seen and heard)
+                    if not any(x.get("type") == "photo" for x in items) and q["at"] - last_flash >= FLASH_EVERY:
+                        q["flash"], last_flash = True, q["at"]
             for key in ("events",):
                 if key in q:
                     q[key] = [list(e) for e in q[key]]
@@ -386,26 +390,39 @@ def last_frame(mp4: Path, png: Path) -> Path:
     return png
 
 
-# What each visual event sounds like (sound.py synthesizes the effects).
-# Which effect each overlay or board item makes. The specific ones (pin, impact, typewriter, cash)
-# play a recorded sound from assets/sfx/<name>/ when there is one, else the synthesized fallback
-# in sound.FALLBACK, so adding files there upgrades the sound with no other change.
-SCENE_SFX = {"tag": "cash", "counter": "slap", "label": "pop", "sticky": "pop", "checklist": "pop", "title": "impact",
+# Which effect each overlay or board item makes (sound.py plays the recordings in assets/sfx/<effect>/;
+# an effect with no recordings is silent).
+SCENE_SFX = {"tag": "cash", "counter": "slap", "label": "click", "sticky": "click", "checklist": "click", "title": "impact",
              "stamp": "stamp"}
 BOARD_SFX = {"photo": "pin", "number": "slap", "dots": "slap", "chart": "slap", "timeline": "typewriter", "list": "slap",
-             "compare": "slap", "chapter": "impact", "title": "impact", "sticky": "pop", "quote": "pop", "stamp": "stamp",
-             "note": "scratch", "strike": "glitch", "article": "slap"}
-ARTICLE_MARK_DELAY = 1.1   # seconds after an article lands that the marker starts across its line (board.html)
-RISE_INTO = {"chapter", "stamp"}   # a riser builds into these (it ends as they land)
-RISER_GAP, FLASH_GAP = 25.0, 4.0   # seconds: at most one riser per 25 s, one cut flash per 4 s
+             "compare": "slap", "chapter": "impact", "title": "impact", "sticky": "click", "quote": "click", "stamp": "stamp",
+             "note": "scratch", "strike": "scratch", "article": "slap"}
+# Effects are accents, not a soundtrack: each kind waits this long (seconds) before it plays again,
+# no two effects play within SFX_GAP of each other, and when two collide the more important one wins.
+KIND_GAP = {"whoosh": 12.0, "slap": 2.5, "click": 2.5, "scratch": 3.0, "pin": 2.0, "typewriter": 6.0, "cash": 3.0,
+            "stamp": 4.0, "impact": 4.0, "flash": 0.0}
+PRIORITY = {"flash": 6, "impact": 5, "stamp": 5, "cash": 4, "whoosh": 3, "pin": 3, "slap": 2, "typewriter": 2,
+            "click": 1, "scratch": 1}
+SFX_GAP = 0.8
+FLASH_EVERY = 12.0   # seconds: at most one photo per segment flashes in like a camera flash this often
 
 
 def _money(item: dict) -> bool:
     return any("$" in str(item.get(k, "")) for k in ("prefix", "text", "value", "label"))
 
 
+def _thin(ev: list) -> list:
+    """Keep the important effects and drop the ones crowding them (see KIND_GAP, SFX_GAP, PRIORITY)."""
+    kept = []
+    for t, k in sorted(((round(max(0.0, t), 3), k) for t, k in ev), key=lambda e: (-PRIORITY.get(e[1], 0), e[0])):
+        if any(abs(t - u) < SFX_GAP or (j == k and abs(t - u) < KIND_GAP.get(k, 2.0)) for u, j in kept):
+            continue
+        kept.append((t, k))
+    return sorted(kept)
+
+
 def sound_events(ep: Episode) -> list:
-    """[(seconds from the episode start, effect)] for every slap, stamp, scribble and whip."""
+    """[(seconds from the episode start, effect)] for the slaps, stamps, scribbles and whips worth hearing."""
     ev = []
     for seg in plan_segments(ep):
         t0 = seg["start"]
@@ -414,16 +431,12 @@ def sound_events(ep: Episode) -> list:
             for p in props["paper"]:
                 kind = SCENE_SFX.get(p.get("type"), "slap")
                 ev.append((t0 + p["at"], "cash" if p.get("type") == "counter" and _money(p) else kind))
-                if p.get("type") in RISE_INTO:
-                    ev.append((t0 + p["at"], "riser"))
                 for it in p.get("items", []) or []:
                     if isinstance(it, dict) and it.get("at") is not None:
                         ev.append((t0 + it["at"], "scratch"))
-            for a, b in zip(props["shots"], props["shots"][1:]):
-                if a["set"] != b["set"] or b.get("whip_in"):
+            for b in props["shots"][1:]:
+                if b.get("whip_in"):   # a plain cut makes no sound; a whip pan whooshes
                     ev.append((t0 + b["start"] - .2, "whoosh"))
-                else:   # a quick cut within the place: a soft flash
-                    ev.append((t0 + b["start"], "flash"))
             if props["enter"]:
                 ev.append((t0 - .2, "whoosh"))
         else:
@@ -432,23 +445,12 @@ def sound_events(ep: Episode) -> list:
                 if b.get("whip"):
                     ev.append((t0 + b["start"] - .15, "whoosh"))
                 for it in b["items"]:
-                    kind = BOARD_SFX.get(it.get("type"), "slap")
+                    kind = "flash" if it.get("flash") else BOARD_SFX.get(it.get("type"), "slap")
                     ev.append((t0 + it["at"], "cash" if it.get("type") == "number" and _money(it) else kind))
-                    if it.get("type") in RISE_INTO:
-                        ev.append((t0 + it["at"], "riser"))
-                    if it.get("type") == "article" and it.get("highlight"):
-                        ev.append((t0 + it["at"] + ARTICLE_MARK_DELAY, "marker"))
                     for row in it.get("items", []) if it.get("type") == "list" else []:
                         if isinstance(row, dict) and row.get("at") is not None:
                             ev.append((t0 + row["at"], "scratch"))
-    out, last = [], {}
-    for t, k in sorted((round(max(0.0, t), 3), k) for t, k in ev):
-        gap = {"riser": RISER_GAP, "flash": FLASH_GAP}.get(k)
-        if gap and t - last.get(k, -1e9) < gap:
-            continue
-        last[k] = t
-        out.append((t, k))
-    return out
+    return _thin(ev)
 
 
 FADE_IN, FADE_OUT = 1.0, 2.5   # seconds: the episode fades up from black and, after the outro, down to it

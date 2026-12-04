@@ -52,8 +52,12 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
   opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
     wall screen: boardroom, keynote, trading_floor, office), ticker (trading_floor), products (list of hex colours),
     lit / stacks (0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. stores going dark)
-  POSE: stand, walk, point, pitch, crossed, laugh, slump, arms_up, head_in_hands, shrug, hands_hips, sit, sit_slump,
-    phone, type, present, wave, think, shocked, handshake
+  POSE: stand, walk, point, pitch (explaining, hands chopping the air), crossed, laugh, slump, arms_up (victory),
+    head_in_hands, shrug, hands_hips, sit, sit_slump, phone (on a call), type, present (an open hand toward something),
+    wave, think (hand to chin), shocked, handshake, clasp (hands folded in front: listening, waiting), behind_back,
+    pockets, cheer (fist pump), count (ticking points off on a hand), facepalm, clap, nod, lean (hands on a table,
+    leaning in), read. Most move by themselves (a wave waves, a clap claps, a nod nods). Change a person's pose
+    on the words that call for it, and vary it: the same pose for everyone, or held all scene, looks stiff
   A cast member can hold something: "holds": "phone" | "briefcase" | "newspaper" | "coffee" | "cash" | "folder".
   "props": [{"type": TYPE, "at": MARK, "dx": 0, "dz": 0.5, "y": 0.8 (on a table), "rot": 0, "scale": 1, "color": "#hex",
     "label": "text (newspaper headline, sign)"}] puts things in the scene that the story is about. TYPE: laptop, phone,
