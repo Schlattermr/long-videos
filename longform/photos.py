@@ -1,7 +1,9 @@
 """Free-licensed photos for the episodes (adapted from short-videos).
 
-Searches Openverse (which indexes Wikimedia Commons, Flickr and more, with licenses) and
-Wikimedia Commons directly, keeps only photos anyone may reuse commercially with credit:
+Searches Wikimedia Commons, Openverse (which indexes Flickr and more, with licenses), the
+Library of Congress (no known restrictions) and, for generic things, Pexels (PEXELS_API_KEY);
+requests are spaced out per site and wait as long as a site asks when it says to slow down.
+From these it keeps only photos anyone may reuse commercially with credit:
 public domain, CC0 and CC BY first, CC BY-SA only when nothing else turns up (its
 share-alike terms are less clear for videos). Downloads candidates, and writes the credit
 line each license asks for (put in the video's description).
@@ -31,25 +33,32 @@ _token = {"value": None, "until": 0}
 
 
 _last = {}        # host -> when we last asked it
-GAP = {"upload.wikimedia.org": 1.0}   # Wikimedia's image server turns away bursts (429)
+# Seconds between requests to one host. Wikimedia's image server turns away bursts and full-size
+# originals from scripts (429), so it gets the most room; the search APIs a little.
+GAP = {"upload.wikimedia.org": 2.0, "commons.wikimedia.org": 1.0, "api.openverse.org": 1.0,
+       "www.loc.gov": 1.0, "tile.loc.gov": 1.0, "api.pexels.com": 0.5}
+MAX_WAIT = 120    # longest we wait when a site asks us to slow down
 
 
-def _get(url: str, params: dict, headers: dict, tries: int = 3):
-    """GET, waiting and retrying when the site says we're going too fast (429): as long as it
-    asks, or 5, 10, 20 s when it doesn't say (up to 20 s). Returns the last response."""
+def _get(url: str, params: dict, headers: dict, tries: int = 5):
+    """GET, one request at a time per host (GAP apart), and when the site says we're going too
+    fast (429 or 503) waiting as long as it asks (up to MAX_WAIT), or 10, 20, 40, 80 s when it
+    doesn't say, before trying again. Returns the last response."""
     host = url.split("/")[2]
     for k in range(tries):
         if host in GAP:
             time.sleep(max(0.0, _last.get(host, 0) + GAP[host] - time.time()))
+        try:
+            r = requests.get(url, params=params, headers=headers, timeout=30)
+        finally:
             _last[host] = time.time()
-        r = requests.get(url, params=params, headers=headers, timeout=25)
-        if r.status_code != 429 or k == tries - 1:
+        if r.status_code not in (429, 503) or k == tries - 1:
             return r
         try:
-            wait = min(20, int(r.headers.get("retry-after") or 5 * 2 ** k))
+            wait = min(MAX_WAIT, int(r.headers.get("retry-after") or 10 * 2 ** k))
         except ValueError:   # retry-after can be a date
-            wait = min(20, 5 * 2 ** k)
-        print(f"{url.split('/')[2]} asked us to slow down; waiting {wait}s", flush=True)
+            wait = min(MAX_WAIT, 10 * 2 ** k)
+        print(f"{host} asked us to slow down ({r.status_code}); waiting {wait}s", flush=True)
         time.sleep(wait)
     return r
 
@@ -76,29 +85,33 @@ def _license_label(lic: str, version: str = "") -> str:
     return f"CC {lic.upper()} {version}".strip()
 
 
-# Wikimedia throttles full-size originals and asks for its standard thumbnail widths.
-THUMB_WIDTHS = (1280, 960, 500)
+# Wikimedia's standard thumbnail widths (mediawiki.org "Common thumbnail sizes"): it rate-limits
+# scripts that ask for full-size originals or other widths, so only these are ever requested.
+THUMB_WIDTHS = (1920, 1280, 960, 500)
+_WM = re.compile(r"https?://upload\.wikimedia\.org/wikipedia/commons/(?:thumb/)?([0-9a-f])/([0-9a-f]{2})/([^/?#]+)")
 
 
 def sized(url: str, width: int = 0) -> str:
-    """A Wikimedia original -> its standard thumbnail no wider than the original (and at most
-    1280px), which Wikimedia serves freely. Other URLs are returned as they are."""
-    m = re.match(r"(https://upload\.wikimedia\.org/wikipedia/commons)/([0-9a-f])/([0-9a-f]{2})/([^/?]+)", url or "")
-    if not m or "/thumb/" in url:
+    """Any Wikimedia Commons file URL (an original, a thumbnail of any width) -> its standard
+    thumbnail: the largest standard width not wider than the original (1280 when the width
+    isn't known). Other URLs are returned as they are."""
+    m = _WM.match(url or "")
+    if not m:
         return url
-    base, a, ab, name = m.groups()
-    w = next((x for x in THUMB_WIDTHS if not width or x <= width), None)
-    if not w:
-        return url
+    a, ab, name = m.groups()
+    w = next((x for x in THUMB_WIDTHS if x <= width), None) if width else 1280
     ext = name.rsplit(".", 1)[-1].lower()
-    if ext in ("jpg", "jpeg", "png", "gif", "webp"):
-        thumb = f"{w}px-{name}"
-    elif ext in ("tif", "tiff"):
-        thumb = f"lossy-page1-{w}px-{name}.jpg"
-    else:
-        return url
-    # The thumbnail server Wikimedia's own API points to (the main one throttles harder).
-    return f"https://thumb.wikimedia.org/wikipedia/commons/thumb/{a}/{ab}/{name}/{thumb}"
+    if not w or ext not in ("jpg", "jpeg", "png", "gif", "webp", "tif", "tiff"):
+        return url.split("?")[0]
+    thumb = f"lossy-page1-{w}px-{name}.jpg" if ext in ("tif", "tiff") else f"{w}px-{name}"
+    return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{a}/{ab}/{name}/{thumb}"
+
+
+def same_file(c: dict) -> str:
+    """What identifies the picture itself: the Commons file name when it is one (Openverse and
+    Commons list the same file under different pages), else its page."""
+    m = _WM.match(c.get("url") or "")
+    return ("commons:" + m.group(3).lower()) if m else (c.get("landing") or c.get("url") or "")
 
 
 def openverse(query: str, licenses: str = SAFE, n: int = 8) -> list:
@@ -132,7 +145,7 @@ def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
         r = _get(COMMONS, {
             "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
             "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": n, "prop": "imageinfo",
-            "iiprop": "url|extmetadata|size", "iiurlwidth": 1280}, {"User-Agent": UA})
+            "iiprop": "url|extmetadata|size"}, {"User-Agent": UA})
         if r.status_code == 429:
             print(f"Wikimedia Commons rate limit reached ({query!r})", flush=True)
             return []
@@ -151,66 +164,152 @@ def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
               or (low.startswith("cc by") and ("sa" not in low or allow_sa)))
         if not ok or min(ii.get("width") or 0, ii.get("height") or 0) < MIN_SIDE:
             continue
-        out.append({"url": ii.get("thumburl") or ii.get("url"), "title": p.get("title", "").removeprefix("File:").rsplit(".", 1)[0],
+        out.append({"url": sized(ii.get("url") or "", ii.get("width") or 0), "title": p.get("title", "").removeprefix("File:").rsplit(".", 1)[0],
                     "creator": _clean(meta.get("Artist", {}).get("value", "")) or "unknown",
                     "license": "Public domain" if "public domain" in low else lic,
                     "landing": ii.get("descriptionurl") or ii.get("url"), "source": "wikimedia"})
     return out
 
 
+def loc(query: str, n: int = 8) -> list:
+    """Library of Congress photos marked "no known restrictions" (no key needed): strong on
+    American history, companies, places and people before the 1980s."""
+    try:
+        r = _get("https://www.loc.gov/photos/", {"q": query, "fo": "json", "c": n}, {"User-Agent": UA})
+        r.raise_for_status()
+        results = r.json().get("results", [])
+    except Exception as e:
+        print(f"Library of Congress search failed for {query!r}: {str(e)[:120]}", flush=True)
+        return []
+    out = []
+    for x in results:
+        rights = " ".join(x.get("rights_advisory") or [] if isinstance(x.get("rights_advisory"), list)
+                          else [str(x.get("rights_advisory") or "")]).lower()
+        if "no known restrictions" not in rights:
+            continue
+        best, size = None, 0
+        for u in x.get("image_url") or []:   # several sizes, each "...jpg#h=600&w=800"
+            m = re.search(r"#h=(\d+)&w=(\d+)", u)
+            h, w = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+            if min(h, w) > size:
+                best, size = u.split("#")[0], min(h, w)
+        if not best or size < MIN_SIDE * 0.8:
+            continue
+        out.append({"url": best, "title": _clean(str(x.get("title") or "Untitled")), "creator": "Library of Congress",
+                    "license": "Public domain", "landing": x.get("url") or x.get("id") or best, "source": "loc"})
+    return out
+
+
+def pexels(query: str, n: int = 8) -> list:
+    """Pexels stock photos (free to use, no credit required; set PEXELS_API_KEY): for the generic
+    pictures (a warehouse, a toy aisle, a trading floor), never for named people or events."""
+    key = os.getenv("PEXELS_API_KEY")
+    if not key:
+        return []
+    try:
+        r = _get("https://api.pexels.com/v1/search", {"query": query, "per_page": n}, {"Authorization": key, "User-Agent": UA})
+        r.raise_for_status()
+        results = r.json().get("photos", [])
+    except Exception as e:
+        print(f"Pexels search failed for {query!r}: {str(e)[:120]}", flush=True)
+        return []
+    return [{"url": (x.get("src") or {}).get("large2x") or (x.get("src") or {}).get("original"),
+             "title": x.get("alt") or "Untitled", "creator": x.get("photographer") or "unknown",
+             "license": "Pexels License", "landing": x.get("url") or "", "source": "pexels"}
+            for x in results if min(x.get("width") or 0, x.get("height") or 0) >= MIN_SIDE and x.get("src")]
+
+
 FREE = "cc0,pdm"  # need no credit at all
 
 
 def needs_credit(c: dict) -> bool:
-    return c.get("license") not in ("Public domain", "CC0")
+    return c.get("license") not in ("Public domain", "CC0", "Pexels License")
 
 
-def search(query: str, n: int = 6, free_only: bool = False) -> list:
-    """Candidates for one query: Commons and Openverse, no duplicates; share-alike only if
-    the safe licenses found too little. free_only: only photos that need no credit (public
-    domain, CC0: e.g. US government photos), unless that finds nothing."""
+def search(query: str, n: int = 6, free_only: bool = False, generic: bool = False) -> list:
+    """Candidates for one query from every source, the same picture only once: Commons and
+    Openverse (Flickr and other collections), the Library of Congress, and Pexels for generic
+    pictures (generic=True, or when the others found little); share-alike only if the safe
+    licenses found too little. free_only: only photos that need no credit (public domain, CC0:
+    e.g. US government photos), unless that finds nothing."""
     seen, out = set(), []
-    if free_only:
-        for c in [c for c in commons(query) if not needs_credit(c)] + openverse(query, FREE):
-            if c["landing"] not in seen:
-                seen.add(c["landing"])
+
+    def add(batch):
+        for c in batch:
+            k = same_file(c)
+            if c.get("url") and k not in seen:
+                seen.add(k)
                 out.append(c)
+
+    if free_only:
+        add([c for c in commons(query) if not needs_credit(c)] + openverse(query, FREE) + loc(query))
         if out:
             return out[:n]
-    for batch in (commons(query), openverse(query)):
-        for c in batch:
-            key = c["landing"]
-            if key not in seen:
-                seen.add(key)
-                out.append(c)
+    add(commons(query))
+    if generic:   # stock photos show everyday things well: they go before the long tail
+        add(pexels(query))
+    add(openverse(query))
+    if len(out) < n:
+        add(loc(query))
+    if not generic and len(out) < 3:
+        add(pexels(query))
     if len(out) < 2:
-        for c in commons(query, allow_sa=True) + openverse(query, FALLBACK):
-            if c["landing"] not in seen:
-                seen.add(c["landing"])
-                out.append(c)
+        add(commons(query, allow_sa=True) + openverse(query, FALLBACK))
     return out[:n]
 
 
+def _smaller(url: str) -> list:
+    """A Wikimedia thumbnail URL, then the same picture at the smaller standard widths (a width
+    larger than the original fails)."""
+    m = re.match(r"(.*/)(lossy-page1-)?(\d+)px-([^/]+)$", url)
+    if not m or "upload.wikimedia.org" not in url:
+        return [url]
+    return [url] + [f"{m.group(1)}{m.group(2) or ''}{w}px-{m.group(4)}" for w in THUMB_WIDTHS if w < int(m.group(3))]
+
+
 def download(c: dict, folder: Path) -> Path | None:
-    """Fetch a candidate, shrink it to at most 2400px, save as JPEG. None if it fails."""
+    """Fetch a candidate (a Wikimedia picture always at a standard thumbnail width), shrink it to
+    at most 2400px, save as JPEG. None if it fails."""
     from io import BytesIO
 
     from PIL import Image
 
     folder.mkdir(parents=True, exist_ok=True)
+    url = c["url"] if "/thumb/" in (c["url"] or "") else sized(c["url"])
     out = folder / (hashlib.sha1(c["url"].encode()).hexdigest()[:16] + ".jpg")
     if out.exists():
         return out
-    try:
-        r = _get(c["url"], {}, {"User-Agent": UA}, tries=4)
-        r.raise_for_status()
-        im = Image.open(BytesIO(r.content)).convert("RGB")
-        im.thumbnail((2400, 2400))
-        im.save(out, "JPEG", quality=88)
-        return out
-    except Exception as e:
-        print(f"Couldn't download {c['url'][:90]}: {str(e)[:120]}", flush=True)
-        return None
+    err = ""
+    urls = _smaller(url)
+    for i, u in enumerate(urls):
+        try:
+            r = _get(u, {}, {"User-Agent": UA})
+            if r.status_code in (400, 404, 500) and i < len(urls) - 1:   # wider than the original: a smaller one
+                continue
+            r.raise_for_status()
+            im = Image.open(BytesIO(r.content)).convert("RGB")
+            im.thumbnail((2400, 2400))
+            im.save(out, "JPEG", quality=88)
+            return out
+        except Exception as e:
+            err = str(e)[:120]
+            if "429" in err or "503" in err:
+                break   # still told to slow down after every wait: leave this picture
+    print(f"Couldn't download {url[:90]}: {err}", flush=True)
+    return None
+
+
+def fingerprint(path: Path) -> int:
+    """A 64-bit difference hash: the same picture (another copy, size or crop of the same file)
+    gives nearly the same number."""
+    from PIL import Image
+    im = Image.open(path).convert("L").resize((9, 8))
+    px = list(im.getdata())
+    return sum(1 << i for i in range(64) if px[(i // 8) * 9 + i % 8] > px[(i // 8) * 9 + i % 8 + 1])
+
+
+def looks_same(a: int, b: int) -> bool:
+    return bin(a ^ b).count("1") <= 6
 
 
 def credit(c: dict) -> str:

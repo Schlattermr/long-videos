@@ -18,23 +18,39 @@ def relevance(query: str, title: str) -> float:
     return sum(w in t for w in q) / max(len(q), 1)
 
 
-def _choose(beat: dict, cands: list, used: set) -> dict | None:
-    """Claude looks at the candidates and picks the one that fits the line; without Claude,
-    the first unused candidate."""
-    junk = ("illustration", "drawing", "diagram", "logo", "map of", "postcard", "t-shirt", "screenshot")
-    cands = [c for c in cands if not any(j in c["title"].lower() for j in junk)]
-    fresh = [c for c in cands if c["landing"] not in used] or cands
-    q = beat["visual"].get("query", "")
-    fresh = sorted(fresh, key=lambda c: -relevance(q, c["title"]))   # stable: search order breaks ties
-    if not llm.available() and fresh and relevance(q, fresh[0]["title"]) < 0.5:
-        return None   # nothing that is clearly the right thing: a text card is better than a wrong photo
-    if len(fresh) <= 1 or not llm.available():
-        return fresh[0] if fresh else None
+def _fresh(c: dict, path, used: set, prints: list) -> bool:
+    """Not a picture this episode already shows: not the same file, nor a copy of it elsewhere
+    (another size, page or collection: compared by fingerprint)."""
+    if photos.same_file(c) in used:
+        return False
     try:
-        files = [(c, photos.download(c, _cache)) for c in fresh[:5]]
-        files = [(c, f) for c, f in files if f]
-        if len(files) <= 1:
-            return files[0][0] if files else None
+        fp = photos.fingerprint(path)
+    except Exception:
+        return True
+    return not any(photos.looks_same(fp, x) for x in prints)
+
+
+def _choose(beat: dict, cands: list, used: set, prints: list):
+    """(candidate, downloaded file): Claude looks at the candidates and picks the one that fits
+    the line; without Claude, the most relevant one. Never a picture the episode already uses
+    (a handwritten note is better than the same photo twice); a candidate that won't download is
+    passed over for the next."""
+    junk = ("illustration", "drawing", "diagram", "logo", "map of", "postcard", "t-shirt", "screenshot")
+    cands = [c for c in cands if not any(j in c["title"].lower() for j in junk) and photos.same_file(c) not in used]
+    q = beat["visual"].get("query", "")
+    cands = sorted(cands, key=lambda c: -relevance(q, c["title"]))   # stable: search order breaks ties
+    if not llm.available() and cands and relevance(q, cands[0]["title"]) < 0.5:
+        return None, None   # nothing that is clearly the right thing: a text card is better than a wrong photo
+    files = []
+    for c in cands:
+        if len(files) >= (5 if llm.available() else 1):
+            break
+        f = photos.download(c, _cache)
+        if f and _fresh(c, f, used, prints):
+            files.append((c, f))
+    if len(files) <= 1 or not llm.available():
+        return files[0] if files else (None, None)
+    try:
         blocks = [{"type": "text", "text": (
             f"Narration: {beat.get('say', '')}\nWhat the picture should show: {beat['visual'].get('query')}\n"
             f"{beat['visual'].get('want', '')}\nPick the photo that best shows this. Reply with JSON "
@@ -44,22 +60,30 @@ def _choose(beat: dict, cands: list, used: set) -> dict | None:
         ans = llm.ask_json("You choose photos for a documentary. Be strict about what is really in the picture.",
                            blocks, light=True)
         if not ans.get("fits", True):
-            return None
-        return files[max(0, min(len(files), int(ans.get("pick", 1))) - 1)][0]
+            return None, None
+        return files[max(0, min(len(files), int(ans.get("pick", 1))) - 1)]
     except Exception as e:
         print(f"  photo choice by Claude failed ({str(e)[:120]}); taking the first", flush=True)
-        return fresh[0]
+        return files[0]
 
 
 _cache = None
 
 
+def _generic(query: str) -> bool:
+    """A query for a kind of thing (a warehouse, a toy aisle) rather than a named person, place
+    or event: no capitalised word after the first."""
+    return not any(w[:1].isupper() for w in str(query).split()[1:])
+
+
 def gather(ep: Episode) -> dict:
+    import shutil
     llm.STAGE["name"] = "photos"
     global _cache
     _cache = ep.dir / "media" / "candidates"
     index = ep.load("media/index.json") if ep.has("media/index.json") else {}
-    used = {v["landing"] for v in index.values() if v}
+    used = {v.get("file_key") or v["landing"] for v in index.values() if v}
+    prints = [v["print"] for v in index.values() if v and v.get("print") is not None]
     for ci, bi, beat in ep.beats():
         shot = beat.get("shot") or {}
         if shot.get("kind") == "scene":   # as segments.py: every shot that isn't a 3D scene is a board
@@ -72,19 +96,27 @@ def gather(ep: Episode) -> dict:
             cands = []
             for q in [item.get("query")] + list(item.get("alt_queries", [])):
                 if q:
-                    cands += [c for c in photos.search(q, n=6) if c["landing"] not in {x["landing"] for x in cands}]
-                if len(cands) >= 4:
+                    have = {photos.same_file(x) for x in cands}
+                    cands += [c for c in photos.search(q, n=6, generic=_generic(q)) if photos.same_file(c) not in have]
+                if len([c for c in cands if photos.same_file(c) not in used]) >= 4:
                     break
-            pick = _choose({"say": beat.get("say", ""), "visual": item}, cands, used) if cands else None
-            path = photos.download(pick, ep.dir / "media") if pick else None
+            pick, f = _choose({"say": beat.get("say", ""), "visual": item}, cands, used, prints) if cands else (None, None)
+            path = None
+            if pick and f:
+                path = ep.dir / "media" / f.name
+                if not path.exists():
+                    shutil.copy(f, path)
             if path:
-                used.add(pick["landing"])
+                fp = photos.fingerprint(path)
+                used.add(photos.same_file(pick))
+                prints.append(fp)
                 index[key] = {"file": str(path.relative_to(ep.dir)), "credit": photos.credit(pick),
-                              "landing": pick["landing"], "needs_credit": photos.needs_credit(pick)}
-                print(f"  {key}: {pick['title'][:70]}", flush=True)
+                              "landing": pick["landing"], "file_key": photos.same_file(pick), "print": fp,
+                              "needs_credit": photos.needs_credit(pick)}
+                print(f"  {key}: {pick['title'][:70]} ({pick.get('source', '')})", flush=True)
             else:
                 index[key] = None  # the board writes the caption by hand instead
-                print(f"  {key}: no photo for {item.get('query')!r}; a handwritten note will stand in", flush=True)
+                print(f"  {key}: no new photo for {item.get('query')!r}; a handwritten note will stand in", flush=True)
             ep.save("media/index.json", index)
     return index
 

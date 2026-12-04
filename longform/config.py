@@ -45,4 +45,7 @@ SCENE_QUALITY = os.getenv("SCENE_QUALITY", "standard")  # HyperFrames quality: d
 MUSIC_VOLUME = float(os.getenv("MUSIC_VOLUME", "0.10"))
 TARGET_LUFS = float(os.getenv("TARGET_LUFS", "-14"))
 
-USER_AGENT = "long-videos-pipeline/1.0 (faceless documentary research; contact via repository)"
+# Wikimedia asks scripts for a way to reach the operator: set CONTACT (a URL or email) in the
+# private settings to add one.
+USER_AGENT = ("long-videos-pipeline/1.0 (faceless documentary research; "
+              + (os.getenv("CONTACT") or "contact via repository") + ")")

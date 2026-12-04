@@ -1,0 +1,54 @@
+name: Photo sources check
+
+# Manual only: searches each photo source for a few things and downloads one picture from each,
+# to check the sources answer and that downloads are polite (no 429s) before a real run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      queries:
+        description: "Comma-separated searches"
+        default: "LEGO factory Billund, toy store aisle, Ole Kirk Christiansen, warehouse shelves"
+
+permissions:
+  contents: read
+
+env:
+  OPENVERSE_CLIENT_ID: ${{ secrets.OPENVERSE_CLIENT_ID }}
+  OPENVERSE_CLIENT_SECRET: ${{ secrets.OPENVERSE_CLIENT_SECRET }}
+  PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - name: Search and download
+        env:
+          QUERIES: ${{ inputs.queries }}
+        run: |
+          python - <<'PY'
+          import os, time, tempfile, pathlib
+          from longform import photos
+          out = pathlib.Path(tempfile.mkdtemp())
+          bad = 0
+          for q in [x.strip() for x in os.environ["QUERIES"].split(",") if x.strip()]:
+              for name, fn in [("commons", lambda: photos.commons(q, n=4)), ("openverse", lambda: photos.openverse(q, n=4)),
+                               ("loc", lambda: photos.loc(q, n=4)), ("pexels", lambda: photos.pexels(q, n=4))]:
+                  t = time.time()
+                  try:
+                      got = fn()
+                  except Exception as e:
+                      print(f"{name:9} {q!r}: ERROR {e}"); bad += 1; continue
+                  line = f"{name:9} {q!r}: {len(got)} results in {time.time()-t:.1f}s"
+                  if got:
+                      f = photos.download(got[0], out)
+                      line += f"; download {'OK ' + str(f.stat().st_size // 1024) + ' KB' if f else 'FAILED'} {got[0]['url'][:100]}"
+                      bad += not f
+                  print(line, flush=True)
+          print("problems:", bad)
+          PY
