@@ -53,7 +53,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
     is the headline on the video wall, opts.ticker the crawl), press_conference (podium, podium_l, podium_r; reporters,
     flashing cameras, opts.sign on the backdrop), interrogation (suspect, detective, door, mirror; a police room),
     lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, piano, window, fireplace; the founder's
-    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past)
+    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit)
   Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
   opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
     wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),
