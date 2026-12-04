@@ -93,6 +93,31 @@ def _done_topics() -> list:
     return [e["topic"] for e in _done()]
 
 
+# Money in another currency (a viewer can't picture 800 million kroner): the US dollar figure
+# always goes with it, and titles and thumbnails show dollars only.
+FOREIGN_MONEY = re.compile(
+    r"[€£¥₹₩₽₺₪]|\b(?:DKK|SEK|NOK|EUR|GBP|JPY|CNY|RMB|CHF|INR|KRW|BRL|MXN|AUD|CAD|HKD|RUB|ZAR)\b|"
+    r"\b\d[\d.,]*\s*(?:[MBK]|million|billion|thousand)?\s*(?:kr|DKr|SKr|NKr)\b\.?|\b(?:kroner|kronor|krone|krona|euros?|yen|yuan|renminbi|rupees?|pesos?|"
+    r"francs?|marks?|deutschmarks?|lira|lire|rubles?|roubles?|reais|guilders?|pounds sterling|pesetas?)\b", re.I)
+
+
+def foreign_money(text: str) -> bool:
+    """Whether a text mentions an amount in a currency other than US dollars. ("Marks" alone is
+    ambiguous: it only counts next to a number.)"""
+    t = str(text or "")
+    for m in FOREIGN_MONEY.finditer(t):
+        w = m.group(0).lower()
+        if w.startswith("mark") and not re.search(r"\d[\d.,]*\s*(?:million|billion|thousand)?\s*$", t[:m.start()]):
+            continue
+        return True
+    return False
+
+
+def needs_usd(text: str) -> bool:
+    """Foreign money said without its US dollar figure alongside."""
+    return foreign_money(text) and not re.search(r"\$|\bdollars?\b|\bUSD\b", str(text), re.I)
+
+
 # Every title is a famous name plus one number the viewer understands at a glance.
 TITLE_RULES = (
     "- Titles: the famous name (brand, company or person) plus ONE number a viewer understands at a glance, "
@@ -101,11 +126,13 @@ TITLE_RULES = (
     "'in 3 Years'). Never a number the viewer has to convert or work out: no '1,000 days' (say '3 years'), no "
     "'40 months', no percentages, ratios, rates or per-unit figures, no long exact figures ('$6.3 Billion', not "
     "'$6,317,000,000'). Digits for numbers above ten. One number only. Under 60 characters. The title options "
-    "follow the same rule, each with a different number or angle. Put the famous name in the first 40 characters "
+    "follow the same rule, each with a different number or angle. Money only ever in US dollars ($): convert "
+    "any other currency (no kroner, euros, pounds or yen in a title or thumbnail). Put the famous name in the first 40 characters "
     "(a phone's home feed cuts there). At most two words in capitals.\n"
     "- Thumbnail: the title and thumbnail are read together, so the thumbnail's words say what the title doesn't "
     "(the stakes, the twist, a reaction: 'OWNERS PAID', 'TOO POPULAR'), at most 3 words and none of the "
-    "title's words. Its big number is the title's number, or another figure from the fact sheet.\n")
+    "title's words. Its big number is the title's number, or another figure from the fact sheet, and money in it "
+    "is in US dollars only ('$120M', never '800M kr' or '€50M').\n")
 # Title and thumbnail rules partly after yt-package in github.com/Jakeschincariol/youtube-agent-skill (MIT).
 
 # Story structures for the outline; an episode never reuses the last two episodes' structures.
@@ -160,6 +187,8 @@ def title_problem(title: str) -> str:
         return "it has no number"
     if len(title) > 60:
         return "it is over 60 characters"
+    if foreign_money(title):
+        return "it gives money in another currency (titles use US dollars only)"
     if "%" in t or re.search(r"\bper(cent)?\b", t):
         return "it uses a percentage or a per-unit figure"
     if any(len(n.replace(",", "").split(".")[0]) > 6 for n in nums):
@@ -279,7 +308,9 @@ def research(ep: Episode) -> dict:
     user = (f"Topic: {topic['topic']}\nAngle: {topic.get('angle', '')}\n\n"
             f"Research it thoroughly on the web and build the fact sheet a {TARGET_MINUTES:.0f}-minute documentary needs: the full story "
             "in order, the key numbers (revenue, stores, prices, dates), at least one numeric series that can be charted "
-            "(5-12 points), real quotes with who said them, and the turning points.\n"
+            "(5-12 points), real quotes with who said them, and the turning points. For every amount in a currency "
+            "other than US dollars, record its US dollar value too (converted at that time's rate, rounded, saying so "
+            "in the claim: 'about $120 million at the time'), so the script never has a figure viewers can't picture.\n"
             'Reply with JSON: {"summary":"...","facts":[{"id":"f1","claim":"one checkable statement",'
             '"source":"outlet or document","url":"...","date":"of the source"}],'
             '"series":[{"name":"...","unit":"...","points":[["label",number]],"source":"...","url":"..."}],'
@@ -307,7 +338,10 @@ EDIT = ('- Editing instructions: give a beat an "edit" when the cut matters: {"t
 EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence length, land key facts in short "
        "sentences ('Blockbuster said no.'), use contrast and the occasional real question, and put commas and "
        "full stops where a narrator would breathe or pause for effect. No dashes, no parentheses, no abbreviations.\n"
-       "- Spell numbers the way a narrator says them ('five point nine billion dollars').\n")
+       "- Spell numbers the way a narrator says them ('five point nine billion dollars').\n"
+       "- Money in any other currency always comes with its US dollar value in the same sentence ('eight hundred "
+       "million kroner, about a hundred and twenty million dollars'), from the fact sheet's conversion. On screen "
+       "the dollar figure leads ('$120M', prefix '$') with the original currency in the label if it matters.\n")
 
 
 def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
@@ -510,7 +544,8 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
         print(f"  packaging skipped ({str(e)[:120]})", flush=True)
         return
     titles = [t for t in dict.fromkeys(str(t).strip() for t in cands.get("titles", [])) if t]
-    thumbs = [t for t in cands.get("thumbnails", []) if isinstance(t, dict) and t.get("text")]
+    thumbs = [t for t in cands.get("thumbnails", []) if isinstance(t, dict) and t.get("text")
+              and not foreign_money(f"{t.get('number', '')} {t['text']}")]   # thumbnails show US dollars only
     good = [t for t in titles if not title_problem(t)]
     if not good or not thumbs:
         print(f"  packaging: {len(good)} usable titles, {len(thumbs)} thumbnails; keeping the outline's", flush=True)
@@ -603,6 +638,12 @@ def fix_titles(out: dict, facts: str):
     opts = [t for t in out.get("title_options", []) if not title_problem(t) and t != out.get("title")]
     out["title_options"] = list(dict.fromkeys(opts))
     th = out.setdefault("thumbnail", {})
+    if foreign_money(th.get("number", "")):
+        new = llm.ask(SCRIPT_SYSTEM, f"Thumbnail number: {th['number']}\nThumbnails show money in US dollars only. "
+                      f"Fact sheet:\n{facts}\n\nReply with the same amount in US dollars, short like $120M, only.",
+                      max_tokens=500).strip().strip('"')
+        th["number"] = new if new.startswith("$") and not foreign_money(new) and len(new) <= 10 else ""
+        print(f"  thumbnail number in US dollars: {th['number']!r}", flush=True)
     why = thumb_problem(out.get("title", ""), th.get("text", ""))
     if why:
         new = llm.ask(SCRIPT_SYSTEM, f"Title: {out.get('title')}\nThumbnail words: {th.get('text', '')}\nThe thumbnail's words "
@@ -632,7 +673,9 @@ def factcheck(ep: Episode) -> dict:
               "A claim that is unsupported, exaggerated, or wrong in a number, date or name must be fixed. Opinions and "
               "framing are fine if fair. Quotes must be word for word.")
     user = (f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nScript beats:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
-            "Check every beat (narration, and the numbers, dates and quotes in its shot). Reply with JSON: "
+            "Check every beat (narration, and the numbers, dates and quotes in its shot). Any amount in a currency other "
+            "than US dollars must also be given in US dollars, in the narration and on screen (on screen the dollar "
+            "figure leads): add the conversion where it is missing. Reply with JSON: "
             '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{"items" and/or "paper", '
             'corrected, in full} or null}],'
             '"verdict":"pass|fixed"}')
@@ -647,6 +690,37 @@ def factcheck(ep: Episode) -> dict:
                 if isinstance(fix.get("shot"), dict) and fix["shot"]:
                     # merged, so a correction that only restates what changed keeps the shot's kind and layout
                     b["shot"] = (b.get("shot") or {}) | fix["shot"]
+    usd_pass(ep, sc, sheet)
     ep.save("script.json", sc)
     ep.save("factcheck.json", report)
     return report
+
+
+def usd_pass(ep: Episode, sc: dict, sheet: dict):
+    """Code's check after the fact-check: any beat still naming foreign money without its US
+    dollar value (narration or on screen) goes back to Claude once with just that to fix."""
+    todo = []
+    for ci, bi, b in ep.beats():
+        screen = json.dumps((b.get("shot") or {}).get("items") or [], ensure_ascii=False)
+        if needs_usd(b.get("say", "")) or (foreign_money(screen) and not re.search(r"\$", screen)):
+            todo.append({"id": beat_id(ci, bi, b), "say": b.get("say", ""), "items": (b.get("shot") or {}).get("items")})
+    if not todo:
+        return
+    print(f"  {len(todo)} beats name foreign money without US dollars; adding the conversion", flush=True)
+    try:
+        ans = llm.ask_json(SCRIPT_SYSTEM, (
+            f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nThese beats give money in another currency without "
+            f"its US dollar value:\n{json.dumps(todo, ensure_ascii=False)}\n\n{EAR}\nAdd the US dollar value to each "
+            "(the fact sheet's conversion, else that time's rate, rounded, with 'about'), changing nothing else. Reply "
+            'with JSON: {"beats":[{"id":"...","say":"...","items":[...] or null}]}'), max_tokens=16000)
+    except Exception as e:
+        print(f"  USD conversion pass failed ({str(e)[:120]})", flush=True)
+        return
+    fixes = {str(f.get("id")): f for f in ans.get("beats", []) if isinstance(f, dict)}
+    for ci, ch in enumerate(sc["chapters"]):
+        for bi, b in enumerate(ch["beats"]):
+            f = fixes.get(beat_id(ci, bi, b))
+            if f and f.get("say"):
+                b["say"] = f["say"]
+            if f and isinstance(f.get("items"), list) and isinstance(b.get("shot"), dict):
+                b["shot"]["items"] = f["items"]

@@ -139,7 +139,8 @@ def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.I
     style = STYLES.get(th.get("style") or "yellow_block", STYLES["yellow_block"])
     yellow = os.getenv("THUMB_YELLOW", "#FFD400")
     col = lambda c: {"yellow": yellow, "accent": accent}.get(c, c)
-    if th.get("number"):
+    from .write import foreign_money
+    if th.get("number") and not foreign_money(th["number"]):   # thumbnails show US dollars only
         fn = ImageFont.truetype(font, 210)
         x = 1280 - margin - d.textlength(th["number"], font=fn) if right else margin
         d.text((x, y), th["number"], font=fn, fill=col(style["number"]), stroke_width=9, stroke_fill="black")
