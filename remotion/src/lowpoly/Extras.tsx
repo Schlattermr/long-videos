@@ -1,5 +1,6 @@
 import React from 'react';
 import * as THREE from 'three';
+import {finish, rounded} from './Finish';
 import {LowPerson, Look, Pose} from './Person';
 import {Box} from './Sets';
 
@@ -53,8 +54,8 @@ const Car: React.FC<{z: number; speed: number; t: number; color: string; phase: 
 	return (
 		<group position={[x, 0, z]} rotation={[0, dir > 0 ? 0 : Math.PI, 0]}>
 			<Box s={[1.9, .45, .9]} p={[0, .38, 0]} c={color} /><Box s={[1.0, .35, .8]} p={[-.1, .78, 0]} c={color} />
-			<mesh position={[.96, .42, .28]} material={new THREE.MeshBasicMaterial({color: '#fff3c0'})}><boxGeometry args={[.04, .1, .16]} /></mesh>
-			<mesh position={[.96, .42, -.28]} material={new THREE.MeshBasicMaterial({color: '#fff3c0'})}><boxGeometry args={[.04, .1, .16]} /></mesh>
+			<mesh position={[.96, .42, .28]} material={finish('#fff3c0', '#fff3c0')}><primitive object={rounded([.04, .1, .16])} attach="geometry" /></mesh>
+			<mesh position={[.96, .42, -.28]} material={finish('#fff3c0', '#fff3c0')}><primitive object={rounded([.04, .1, .16])} attach="geometry" /></mesh>
 			{[-.6, .6].map((wx) => [-.42, .42].map((wz) => <Box key={`${wx}${wz}`} s={[.36, .36, .14]} p={[wx, .18, wz]} c="#15161c" />))}
 		</group>
 	);
@@ -104,7 +105,7 @@ export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, 
 		case 'keynote':
 			return (<>{Array.from({length: 18}, (_, i) => {
 				const x = -4.5 + (i % 9) * 1.1, z = 2.2 + Math.floor(i / 9) * 1.1, sway = Math.sin(t * 1.4 + i) * .03;
-				return <mesh key={i} position={[x + sway, .95 + Math.floor(i / 9) * .2, z]} material={new THREE.MeshLambertMaterial({color: '#0c0e16', flatShading: true})}><icosahedronGeometry args={[.22, 0]} /></mesh>;
+				return <mesh key={i} position={[x + sway, .95 + Math.floor(i / 9) * .2, z]} material={finish('#0c0e16')}><icosahedronGeometry args={[.22, 0]} /></mesh>;
 			})}</>);
 		default:
 			return null;

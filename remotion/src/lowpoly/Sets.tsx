@@ -1,5 +1,6 @@
 import React, {useMemo} from 'react';
 import * as THREE from 'three';
+import {finish, rounded} from './Finish';
 import {Decor, Prop} from './Variety';
 
 // The low-poly set library. Every set is centred on the origin with the floor at y = 0 and
@@ -36,26 +37,23 @@ export const kf = (v: number | [number, number][] | undefined, t: number, dflt =
 	return v[v.length - 1][1];
 };
 
-const mats = new Map<string, THREE.Material>();
-const flat = (color: string, emissive = '#000000') => {
-	const k = color + emissive;
-	if (!mats.has(k)) mats.set(k, new THREE.MeshLambertMaterial({color, flatShading: true, emissive}));
-	return mats.get(k)!;
-};
+const flat = (color: string, emissive = '#000000') => finish(color, emissive);
 const glow = (color: string) => flat('#000000', color);
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 export const Box: React.FC<{s: V3; p: V3; c: string; e?: string; r?: number}> = ({s, p, c, e, r = 0}) => (
-	<mesh position={p} rotation={[0, r, 0]} material={flat(c, e)} castShadow receiveShadow><boxGeometry args={s} /></mesh>
+	<mesh position={p} rotation={[0, r, 0]} material={flat(c, e)} castShadow receiveShadow geometry={rounded(s)} />
 );
-const Cyl: React.FC<{r: number; h: number; p: V3; c: string; n?: number; rot?: V3}> = ({r, h, p, c, n = 6, rot = [0, 0, 0]}) => (
+const Cyl: React.FC<{r: number; h: number; p: V3; c: string; n?: number; rot?: V3}> = ({r, h, p, c, n = 18, rot = [0, 0, 0]}) => (
 	<mesh position={p} rotation={rot} material={flat(c)} castShadow><cylinderGeometry args={[r, r, h, n]} /></mesh>
 );
 const Tree: React.FC<{p: V3; s?: number; c?: string}> = ({p, s = 1, c = '#2f6b4f'}) => (
 	<group position={p} scale={s}>
-		<Cyl r={.07} h={.7} p={[0, .35, 0]} c="#5b4030" n={5} />
-		<mesh position={[0, 1.05, 0]} material={flat(c)} castShadow><icosahedronGeometry args={[.45, 0]} /></mesh>
+		<Cyl r={.07} h={.7} p={[0, .35, 0]} c="#5b4030" n={10} />
+		<mesh position={[0, 1.05, 0]} material={flat(c)} castShadow><icosahedronGeometry args={[.45, 2]} /></mesh>
+		<mesh position={[.2, 1.3, .05]} material={flat(c)} castShadow><icosahedronGeometry args={[.28, 2]} /></mesh>
+		<mesh position={[-.18, 1.25, -.08]} material={flat(c)} castShadow><icosahedronGeometry args={[.3, 2]} /></mesh>
 	</group>
 );
 const texCache = new Map<string, THREE.Texture>();
@@ -79,7 +77,7 @@ const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({time = 'd
 	<>
 		<hemisphereLight args={[time === 'night' ? '#6f80c9' : warm ? '#fff1dc' : '#eef3ff', time === 'night' ? '#1b1530' : '#3b3450', (time === 'night' ? 1.1 : .95) * k]} />
 		<directionalLight position={[3, 7, 5]} intensity={(time === 'night' ? .8 : 1.3) * k} color={time === 'night' ? '#aab8ff' : time === 'dusk' ? '#ffcc99' : '#fff4e0'}
-			castShadow shadow-mapSize={[1024, 1024]} shadow-camera-left={-8} shadow-camera-right={8} shadow-camera-top={8} shadow-camera-bottom={-8} />
+			castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} shadow-camera-left={-8} shadow-camera-right={8} shadow-camera-top={8} shadow-camera-bottom={-8} />
 	</>
 );
 const Floor: React.FC<{c: string; s?: number}> = ({c, s = 40}) => (
@@ -177,7 +175,7 @@ const Store: SetDef['C'] = ({o}) => {
 			<Box s={[1.6, .95, .7]} p={[1.6, .48, 1.2]} c={o.accent ?? '#1b3f99'} />
 			<Box s={[.4, .3, .3]} p={[1.9, 1.1, 1.2]} c="#22252f" />
 			<Sign text={o.sign ?? 'STORE'} p={[0, 3.3, -4.38]} w={6} h={1} bg={o.accent ?? '#1b3f99'} ink={o.signColor ?? '#ffd23f'} />
-			{[-3, 0, 3].map((x) => <mesh key={x} position={[x, 4.1, -1]} material={glow('#fff6dc')}><boxGeometry args={[1.4, .05, .4]} /></mesh>)}
+			{[-3, 0, 3].map((x) => <mesh key={x} position={[x, 4.1, -1]} material={glow('#fff6dc')}><primitive object={rounded([1.4, .05, .4])} attach="geometry" /></mesh>)}
 		</group>
 	);
 };
@@ -199,12 +197,12 @@ const AisleSet: SetDef['C'] = ({o, t}) => {
 			<hemisphereLight args={['#fff6e0', '#1b2340', .25 + .75 * lights]} />
 			<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -3]} receiveShadow material={flat(o.wall ?? '#24356b')}><planeGeometry args={[6, 16]} /></mesh>
 			{[-1, 1].map((s) => <Box key={s} s={[.3, 1.9, 12.4]} p={[s * 1.7, .95, -4]} c={o.accent ?? '#1b3f99'} />)}
-			<instancedMesh ref={ref} args={[undefined, undefined, 480]}><boxGeometry args={[.12, .3, .16]} /><meshLambertMaterial flatShading /></instancedMesh>
+			<instancedMesh ref={ref} args={[undefined, undefined, 480]}><primitive object={rounded([.12, .3, .16])} attach="geometry" /><meshStandardMaterial roughness={.72} /></instancedMesh>
 			{[0, 1, 2, 3, 4].map((n) => {
 				const on = Math.min(1, Math.max(0, lights * 5 - (4 - n)));
 				return (
 					<group key={n} position={[0, 2.6, 1 - n * 2.4]}>
-						<mesh material={flat('#ffffff', on > .5 ? '#fff4d6' : '#222222')}><boxGeometry args={[1, .05, .5]} /></mesh>
+						<mesh material={flat('#ffffff', on > .5 ? '#fff4d6' : '#222222')}><primitive object={rounded([1, .05, .5])} attach="geometry" /></mesh>
 						<pointLight position={[0, -.2, 0]} intensity={4 * on} distance={4} color="#fff0c8" />
 					</group>
 				);
@@ -287,7 +285,7 @@ const Factory: SetDef['C'] = ({t}) => (
 				<Cyl r={.18} h={3} p={[.7, 3.2, 0]} c="#6b6f78" n={6} />
 			</group>
 		))}
-		{[-4, 0, 4].map((x) => <mesh key={x} position={[x, 5.2, -1]} material={glow('#fff6dc')}><boxGeometry args={[1.4, .05, .4]} /></mesh>)}
+		{[-4, 0, 4].map((x) => <mesh key={x} position={[x, 5.2, -1]} material={glow('#fff6dc')}><primitive object={rounded([1.4, .05, .4])} attach="geometry" /></mesh>)}
 	</group>
 );
 
@@ -352,7 +350,7 @@ const City: SetDef['C'] = ({o}) => {
 			<fog attach="fog" args={[SKY[o.time ?? 'dusk'], 15, 55]} />
 			<Light time={o.time ?? 'dusk'} />
 			<Floor c={night ? '#1d2235' : '#6b7080'} s={120} />
-			<instancedMesh ref={ref} args={[undefined, undefined, N * N]} castShadow><boxGeometry args={[1, 1, 1]} /><meshLambertMaterial flatShading /></instancedMesh>
+			<instancedMesh ref={ref} args={[undefined, undefined, N * N]} castShadow><primitive object={rounded([1, 1, 1])} attach="geometry" /><meshStandardMaterial roughness={.72} /></instancedMesh>
 		</group>
 	);
 };
@@ -375,10 +373,10 @@ const MapRoom: SetDef['C'] = ({o, t}) => {
 		<group>
 			<color attach="background" args={['#0c0f1c']} />
 			<hemisphereLight args={['#8a9bdc', '#120f1c', .7]} />
-			<directionalLight position={[2, 7, 3]} intensity={.9} castShadow shadow-mapSize={[1024, 1024]} />
+			<directionalLight position={[2, 7, 3]} intensity={.9} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} />
 			<pointLight position={[0, 1.2, 0]} intensity={2 + 10 * lit} distance={9} color={o.accent ?? '#ffc94a'} />
 			<Floor c="#151a2c" />
-			<instancedMesh ref={ref} args={[undefined, undefined, N]} castShadow><boxGeometry args={[.18, .14, .18]} /><meshLambertMaterial flatShading /></instancedMesh>
+			<instancedMesh ref={ref} args={[undefined, undefined, N]} castShadow><primitive object={rounded([.18, .14, .18])} attach="geometry" /><meshStandardMaterial roughness={.72} /></instancedMesh>
 		</group>
 	);
 };
@@ -451,7 +449,7 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		<Floor c={o.floor ?? '#b8bcc4'} s={60} />
 		<Box s={[16, .2, .2]} p={[0, 3.6, -3]} c="#5a606b" />
 		{Array.from({length: 9}, (_, i) => <Box key={i} s={[.12, 3.6, .12]} p={[-8 + i * 2, 1.8, -3]} c="#5a606b" />)}
-		<mesh position={[0, 1.8, -3.05]} material={new THREE.MeshLambertMaterial({color: '#9fd0ee', transparent: true, opacity: .35})}><planeGeometry args={[16, 3.6]} /></mesh>
+		<mesh position={[0, 1.8, -3.05]} material={new THREE.MeshStandardMaterial({color: '#9fd0ee', transparent: true, opacity: .35, roughness: .1})}><planeGeometry args={[16, 3.6]} /></mesh>
 		<group position={[(t * 1.5) % 30 - 15, 1.4 + Math.max(0, ((t * 1.5) % 30 - 5)) * .12, -9]} scale={1.4}><Prop p={{type: 'plane', pos: [0, 0], color: o.accent ?? '#1d4e89'}} t={t} /></group>
 		<group position={[3, 0, -6]} scale={1.2}><Prop p={{type: 'plane', pos: [0, 0], y: .6, color: o.accent ?? '#c1272d'}} t={t} /></group>
 		{[-4, -2.6, -1.2].map((x) => [0, 1].map((r) => <Chair key={`${x}${r}`} p={[x, 0, .5 + r * 1.1]} r={Math.PI} c="#2a3a5a" />))}
@@ -467,7 +465,7 @@ const Bank: SetDef['C'] = ({o}) => (
 		<Room wall={o.wall ?? '#cbbf9e'} floor="#8a8070" o={o} decor={[-2.4, -.8, .8, 2.4]} />
 		{[-3.6, 3.6].map((x) => <Cyl key={x} r={.3} h={4.2} p={[x, 2.1, -2.2]} c="#e9e4da" n={10} />)}
 		<Box s={[6, 1.1, .7]} p={[0, .55, -1.8]} c="#4a3a2a" />
-		{[-2, 0, 2].map((x) => <group key={x}><mesh position={[x, 1.55, -1.75]} material={new THREE.MeshLambertMaterial({color: '#bfe0ee', transparent: true, opacity: .35})}><planeGeometry args={[1.6, .9]} /></mesh><Box s={[.05, 1, .05]} p={[x - .82, 1.6, -1.75]} c="#b08a3a" /></group>)}
+		{[-2, 0, 2].map((x) => <group key={x}><mesh position={[x, 1.55, -1.75]} material={new THREE.MeshStandardMaterial({color: '#bfe0ee', transparent: true, opacity: .35, roughness: .1})}><planeGeometry args={[1.6, .9]} /></mesh><Box s={[.05, 1, .05]} p={[x - .82, 1.6, -1.75]} c="#b08a3a" /></group>)}
 		<Sign text={o.sign ?? 'BANK'} p={[0, 3.3, -3.38]} w={3.4} h={.7} bg={o.accent ?? '#1d3f8f'} ink={o.signColor ?? '#e0b23a'} />
 		<group position={[4.4, 0, -2.6]}><Prop p={{type: 'gold_bars', pos: [0, 0], y: .9}} t={0} /><Box s={[.9, .9, .6]} p={[0, .45, 0]} c="#3a3d45" /></group>
 	</group>
@@ -490,7 +488,7 @@ const DataCenter: SetDef['C'] = ({t}) => (
 		<color attach="background" args={['#070a10']} />
 		<hemisphereLight args={['#8aa6dc', '#1a2030', 1.0]} />
 		<Floor c="#2a3142" />
-		{[0, -2.5, -5].map((z) => <mesh key={`l${z}`} position={[0, 3, z]} material={glow('#cfe0ff')}><boxGeometry args={[.6, .04, 1.6]} /></mesh>)}
+		{[0, -2.5, -5].map((z) => <mesh key={`l${z}`} position={[0, 3, z]} material={glow('#cfe0ff')}><primitive object={rounded([.6, .04, 1.6])} attach="geometry" /></mesh>)}
 		{[-2.4, 2.4].map((x) => Array.from({length: 7}, (_, i) => <Prop key={`${x}${i}`} p={{type: 'servers', pos: [x, 1.5 - i * 1], rot: x < 0 ? Math.PI / 2 : -Math.PI / 2}} t={t + i + x} />))}
 		{[0, -2.5, -5].map((z) => <pointLight key={z} position={[0, 2.6, z]} intensity={9} distance={7} color="#9fc0ff" />)}
 	</group>

@@ -1,6 +1,7 @@
 import React, {useMemo} from 'react';
 import * as THREE from 'three';
 import {Held} from './Variety';
+import {finish, rounded} from './Finish';
 
 // A low-poly person: faceted, flat-shaded, no face. Who they are reads from colour,
 // silhouette and props (glasses, tie, beard, hair); how they feel reads from the body.
@@ -15,7 +16,7 @@ export type Look = {
 	glasses?: boolean; beard?: boolean; tie?: string; jacket?: string; skirt?: boolean; height?: number;
 };
 
-const flat = (color: string) => new THREE.MeshLambertMaterial({color, flatShading: true});
+const flat = (color: string, rough = .8) => finish(color, '#000000', rough);
 
 // Joint angles: arms [shoulderZ, shoulderX, elbowX] right then left; head [tilt, turn]; torso lean;
 // legs [hipX, kneeX] (sitting bends them); drop lowers the hips (sitting).
@@ -53,10 +54,13 @@ const mixRig = (a: Rig, b: Rig, u: number): Rig => ({
 
 const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: THREE.Material; wave: number; holds?: string}> = ({side, j, sleeve, skin, wave, holds}) => (
 	<group position={[0.21 * side, 1.42, 0]} rotation={[j[1], 0, j[0]]}>
-		<mesh position={[0, -0.15, 0]} material={sleeve}><cylinderGeometry args={[0.055, 0.05, 0.3, 5]} /></mesh>
+		<mesh position={[0, -0.02, 0]} material={sleeve}><sphereGeometry args={[0.056, 16, 12]} /></mesh>
+		<mesh position={[0, -0.15, 0]} material={sleeve}><capsuleGeometry args={[0.054, 0.22, 6, 14]} /></mesh>
 		<group position={[0, -0.3, 0]} rotation={[j[2], 0, wave]}>
-			<mesh position={[0, -0.13, 0]} material={sleeve}><cylinderGeometry args={[0.048, 0.042, 0.27, 5]} /></mesh>
-			<mesh position={[0, -0.3, 0]} material={skin}><icosahedronGeometry args={[0.05, 0]} /></mesh>
+			<mesh position={[0, -0.13, 0]} material={sleeve}><capsuleGeometry args={[0.046, 0.2, 6, 14]} /></mesh>
+			<mesh position={[0, -0.275, 0]} material={sleeve}><cylinderGeometry args={[0.05, 0.05, 0.03, 14]} /></mesh>
+			<mesh position={[0, -0.32, 0.005]} scale={[.8, 1.15, .55]} material={skin}><sphereGeometry args={[0.052, 14, 10]} /></mesh>
+			<mesh position={[0.03, -0.3, 0.02]} rotation={[0, 0, .5]} material={skin}><capsuleGeometry args={[0.014, 0.04, 4, 8]} /></mesh>
 			{holds ? <Held type={holds} /> : null}
 		</group>
 	</group>
@@ -75,8 +79,9 @@ const withGesture = (rig: Rig, pose: Pose, t: number, g: number, phase: number):
 
 export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds}) => {
 	const m = useMemo(() => ({
-		skin: flat(look.skin), shirt: flat(look.shirt), pants: flat(look.pants), hair: flat(look.hair),
-		jacket: flat(look.jacket ?? look.shirt), tie: flat(look.tie ?? '#000'), shoe: flat('#1c1c22'), lens: flat('#111'),
+		skin: flat(look.skin, .6), shirt: flat(look.shirt), pants: flat(look.pants, .85), hair: flat(look.hair, .9),
+		jacket: flat(look.jacket ?? look.shirt), tie: flat(look.tie ?? '#000', .5), shoe: flat('#1c1c22', .45), lens: flat('#111', .3),
+		sole: flat('#0d0d10'), frame: flat('#15151a', .35),
 	}), [look]);
 	const rig = withGesture(mixRig(RIGS[from ?? pose] ?? RIGS.stand, RIGS[pose] ?? RIGS.stand, blend), pose, t, gesture, phase);
 	const walking = pose === 'walk';
@@ -92,41 +97,47 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 				{/* legs (a skirt is a cone over the upper legs) */}
 				{([1, -1] as const).map((s) => (
 					<group key={s} position={[0.09 * s, 0.86, 0]} rotation={[step * 0.45 * s + rig.hip, 0, 0]}>
-						<mesh position={[0, -0.22, 0]} material={m.pants}><cylinderGeometry args={[0.07, 0.06, 0.44, 5]} /></mesh>
+						<mesh position={[0, -0.22, 0]} material={m.pants}><capsuleGeometry args={[0.068, 0.34, 6, 14]} /></mesh>
 						<group position={[0, -0.44, 0]} rotation={[Math.max(0, -step * s) * 0.6 + rig.knee, 0, 0]}>
-							<mesh position={[0, -0.19, 0]} material={look.skirt ? m.skin : m.pants}><cylinderGeometry args={[0.058, 0.05, 0.38, 5]} /></mesh>
-							<mesh position={[0, -0.4, 0.05]} material={m.shoe}><boxGeometry args={[0.1, 0.07, 0.22]} /></mesh>
+							<mesh position={[0, -0.19, 0]} material={look.skirt ? m.skin : m.pants}><capsuleGeometry args={[0.056, 0.3, 6, 14]} /></mesh>
+							<mesh position={[0, -0.395, 0.045]} material={m.shoe} geometry={rounded([0.105, 0.075, 0.24])} />
+							<mesh position={[0, -0.43, 0.045]} material={m.sole} geometry={rounded([0.11, 0.02, 0.25])} />
 						</group>
 					</group>
 				))}
-				{look.skirt ? <mesh position={[0, 0.72, 0]} material={m.pants}><cylinderGeometry args={[0.17, 0.27, 0.38, 6]} /></mesh> : null}
+				{look.skirt ? <mesh position={[0, 0.72, 0]} material={m.pants}><cylinderGeometry args={[0.17, 0.27, 0.38, 20]} /></mesh> : null}
 				{/* everything above the hips leans and breathes */}
 				<group position={[0, 0.86 + breathe + shake + Math.abs(step) * 0.02, 0]} rotation={[rig.lean, 0, 0]}>
 					<group position={[0, -0.86, 0]}>
-						<mesh position={[0, 0.95, 0]} material={m.pants}><cylinderGeometry args={[0.16, 0.15, 0.16, 6]} /></mesh>
-						<mesh position={[0, 1.22, 0]} material={look.jacket ? m.jacket : m.shirt}><cylinderGeometry args={[0.22, 0.16, 0.48, 6]} /></mesh>
-						{look.tie ? <mesh position={[0, 1.25, 0.17]} rotation={[-0.15, 0, 0]} material={m.tie}><boxGeometry args={[0.05, 0.32, 0.02]} /></mesh> : null}
+						<mesh position={[0, 0.95, 0]} scale={[1, 1, .72]} material={m.pants}><capsuleGeometry args={[0.15, 0.06, 6, 20]} /></mesh>
+						<mesh position={[0, 0.985, 0]} scale={[1, 1, .72]} material={m.shoe}><cylinderGeometry args={[0.158, 0.158, 0.035, 20]} /></mesh>
+						<mesh position={[0, 1.22, 0]} scale={[1, 1, .7]} material={look.jacket ? m.jacket : m.shirt}><cylinderGeometry args={[0.2, 0.155, 0.46, 22]} /></mesh>
+						<mesh position={[0, 1.415, 0]} scale={[1.62, .5, .78]} material={look.jacket ? m.jacket : m.shirt}><sphereGeometry args={[0.15, 20, 12]} /></mesh>
+						{look.jacket ? <mesh position={[0, 1.36, 0.1]} rotation={[-.2, 0, 0]} material={m.shirt}><coneGeometry args={[0.07, 0.18, 3]} /></mesh> : null}
+						{look.tie ? <mesh position={[0, 1.25, 0.17]} rotation={[-0.15, 0, 0]} material={m.tie}><primitive object={rounded([0.05, 0.32, 0.02])} attach="geometry" /></mesh> : null}
 						<Arm side={1} j={rig.r} sleeve={sleeve} skin={m.skin} wave={wave} holds={holds} />
 						<Arm side={-1} j={rig.l} sleeve={sleeve} skin={m.skin} wave={0} />
-						<mesh position={[0, 1.5, 0]} material={m.skin}><cylinderGeometry args={[0.05, 0.06, 0.08, 5]} /></mesh>
+						<mesh position={[0, 1.5, 0]} material={m.skin}><cylinderGeometry args={[0.05, 0.058, 0.1, 14]} /></mesh>
 						<group position={[0, 1.6, 0]} rotation={[rig.head[0] * (laughing ? 1 + Math.sin(t * 13) * 0.3 : 1), rig.head[1], 0]}>
-							<mesh position={[0, 0.07, 0]} scale={[1, 1.15, 1]} material={m.skin}><icosahedronGeometry args={[0.13, 1]} /></mesh>
+							<mesh position={[0, 0.07, 0]} scale={[1, 1.15, 1]} material={m.skin}><sphereGeometry args={[0.13, 24, 18]} /></mesh>
+							{[-1, 1].map((s) => <mesh key={`e${s}`} position={[0.128 * s, 0.06, 0]} scale={[.5, 1, .8]} material={m.skin}><sphereGeometry args={[0.03, 10, 8]} /></mesh>)}
 							{/* a small nose: faceless, but you can tell which way someone faces */}
-							<mesh position={[0, 0.06, 0.135]} rotation={[Math.PI / 2, 0, 0]} material={m.skin}><coneGeometry args={[0.028, 0.06, 4]} /></mesh>
+							<mesh position={[0, 0.06, 0.135]} rotation={[Math.PI / 2, 0, 0]} material={m.skin}><coneGeometry args={[0.026, 0.06, 10]} /></mesh>
 							{look.hairStyle === 'bald' ? null : (
 								<mesh position={[0, look.hairStyle === 'curly' ? 0.15 : 0.13, -0.02]} scale={hairScale[look.hairStyle] ?? hairScale.short} material={m.hair}>
-									<icosahedronGeometry args={[0.13, look.hairStyle === 'curly' ? 1 : 0]} />
+									<icosahedronGeometry args={[0.13, look.hairStyle === 'curly' ? 2 : 3]} />
 								</mesh>
 							)}
-							{look.hairStyle === 'long' ? <mesh position={[0, -0.04, -0.07]} scale={[1.05, 1.3, .6]} material={m.hair}><icosahedronGeometry args={[0.13, 0]} /></mesh> : null}
-							{look.hairStyle === 'bun' ? <mesh position={[0, 0.2, -0.1]} material={m.hair}><icosahedronGeometry args={[0.07, 0]} /></mesh> : null}
-							{look.beard ? <mesh position={[0, 0.0, 0.04]} scale={[1, .7, .9]} material={m.hair}><icosahedronGeometry args={[0.11, 0]} /></mesh> : null}
+							{look.hairStyle === 'long' ? <mesh position={[0, -0.04, -0.07]} scale={[1.05, 1.3, .6]} material={m.hair}><icosahedronGeometry args={[0.13, 3]} /></mesh> : null}
+							{look.hairStyle === 'bun' ? <mesh position={[0, 0.2, -0.1]} material={m.hair}><icosahedronGeometry args={[0.07, 2]} /></mesh> : null}
+							{look.beard ? <mesh position={[0, 0.0, 0.04]} scale={[1, .7, .9]} material={m.hair}><icosahedronGeometry args={[0.11, 2]} /></mesh> : null}
 							{look.glasses ? (
 								<group position={[0, 0.08, 0.125]}>
-									{[-1, 1].map((s) => <mesh key={s} position={[0.05 * s, 0, 0]} material={m.lens}><boxGeometry args={[0.07, 0.04, 0.01]} /></mesh>)}
+									{[-1, 1].map((s) => <mesh key={s} position={[0.05 * s, 0, 0]} rotation={[Math.PI / 2, 0, 0]} material={m.frame}><torusGeometry args={[0.028, 0.006, 6, 18]} /></mesh>)}
+									<mesh material={m.frame} geometry={rounded([0.03, 0.006, 0.006])} />
 								</group>
 							) : null}
-							{pose === 'phone' ? <mesh position={[0.15, 0.05, 0.02]} material={m.lens}><boxGeometry args={[0.03, 0.16, 0.08]} /></mesh> : null}
+							{pose === 'phone' ? <mesh position={[0.15, 0.05, 0.02]} material={m.lens}><primitive object={rounded([0.03, 0.16, 0.08])} attach="geometry" /></mesh> : null}
 						</group>
 					</group>
 				</group>

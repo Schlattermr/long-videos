@@ -1,12 +1,13 @@
 import React, {useMemo} from 'react';
 import * as THREE from 'three';
+import {finish, rounded} from './Finish';
 import {Box, textTex, V3} from './Sets';
 
 // Variety: props Claude can place in a scene, things people hold, and set dressing that
 // changes from episode to episode (seeded by the episode), so the same set never looks the
 // same twice.
 
-const mat = (c: string, e = '#000000') => new THREE.MeshLambertMaterial({color: c, flatShading: true, emissive: e});
+const mat = (c: string, e = '#000000') => finish(c, e);
 const M: Record<string, THREE.Material> = {};
 const m = (c: string, e = '#000000') => (M[c + e] ??= mat(c, e));
 const rng = (seed: number) => { let s = (seed * 9301 + 49297) % 233280 || 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); };
@@ -41,7 +42,7 @@ export const Prop: React.FC<{p: PropSpec; t: number}> = ({p, t}) => {
 			const up = (p.label ?? 'up') !== 'down';
 			body = (<group><Box s={[.04, 1.6, .04]} p={[-.3, .8, 0]} c="#5a3a22" /><Box s={[.04, 1.6, .04]} p={[.3, .8, 0]} c="#5a3a22" />
 				<Box s={[.9, .7, .03]} p={[0, 1.25, .03]} c="#f4f1ea" />
-				<mesh position={[0, 1.25, .05]} rotation={[0, 0, up ? .5 : -.5]} material={m(up ? '#2b8a3e' : '#c1272d')}><boxGeometry args={[.7, .05, .01]} /></mesh></group>);
+				<mesh position={[0, 1.25, .05]} rotation={[0, 0, up ? .5 : -.5]} material={m(up ? '#2b8a3e' : '#c1272d')}><primitive object={rounded([.7, .05, .01])} attach="geometry" /></mesh></group>);
 			break;
 		}
 		case 'servers': body = (<group><Box s={[.6, 2, .8]} p={[0, 1, 0]} c="#1d2230" />{Array.from({length: 8}, (_, i) => (

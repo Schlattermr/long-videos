@@ -215,7 +215,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	const whip = Math.pow(into, 2) * -1 + Math.pow(outof, 2);
 	return (
 		<AbsoluteFill style={{background: '#101420', transform: `translateX(${whip * -260}px) scale(${1 + Math.abs(whip) * .06})`, filter: [look.grade, whip ? `blur(${Math.abs(whip) * 22}px)` : ''].filter(Boolean).join(' ') || undefined}}>
-			<ThreeCanvas width={1920} height={1080} dpr={0.75} shadows={shadows} gl={{antialias: true, toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace}}>
+			<ThreeCanvas width={1920} height={1080} dpr={1} shadows={shadows ? "soft" : false} gl={{antialias: true, toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace}}>
 				<Rig cam={cam} />
 				<Scene o={shot.opts ?? {}} t={t - shot.start} />
 				{look.tint ? <hemisphereLight args={[look.tint, look.tint, look.tintK ?? .25]} /> : null}
