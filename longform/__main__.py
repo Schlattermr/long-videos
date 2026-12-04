@@ -116,6 +116,9 @@ def main(argv=None):
     st.add_argument("slug")
     st.add_argument("stage")
     a = ap.parse_args(argv)
+    if a.cmd != "render-shard":   # the render machines don't use Claude
+        from . import llm
+        llm.require()
 
     if a.cmd == "make":
         refresh_stats()

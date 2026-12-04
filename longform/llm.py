@@ -127,7 +127,7 @@ def _claude_code(system: str, user, max_tokens: int, light: bool, web: bool = Fa
     if web:
         cmd += ["--allowedTools", "WebSearch,WebFetch"]
     r = subprocess.run(cmd, input=message + "\n", capture_output=True, text=True, env=env, timeout=1200)
-    result = None
+    result, searches = None, 0
     for line in r.stdout.splitlines():
         try:
             event = json.loads(line)
@@ -135,11 +135,14 @@ def _claude_code(system: str, user, max_tokens: int, light: bool, web: bool = Fa
             continue
         if event.get("type") == "result":
             result = event
+        elif event.get("type") == "assistant":   # Claude Code's own web searches aren't in its usage numbers
+            searches += sum(1 for c in (event.get("message") or {}).get("content") or []
+                            if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "WebSearch")
     if not result or result.get("is_error") or result.get("subtype") not in (None, "success"):
         detail = ((result or {}).get("result") or "; ".join((result or {}).get("errors") or [])
                   or (r.stderr or r.stdout)[-600:] or f"exit code {r.returncode}")
         raise RuntimeError(f"Claude Code: {detail}")
-    _note("claude-code", _model(light), result.get("usage") or {}, result.get("total_cost_usd"))
+    _note("claude-code", _model(light), result.get("usage") or {}, result.get("total_cost_usd"), web_requests=searches)
     return result.get("result") or ""
 
 
@@ -265,6 +268,19 @@ def ask_json(system: str, user, max_tokens: int = 8000, light: bool = False, web
         except Exception as e:
             print(f"JSON rewrite failed: {e}; asking again", flush=True)
     return parse_json(ask(system, user, max_tokens, light, web, plan))
+
+
+def require():
+    """Stop the run when a way to reach Claude is configured but doesn't work here (the token is
+    set but the claude command isn't installed): every Claude step would otherwise be skipped
+    without a word, as the visual check and the thumbnail ranking once were."""
+    if LLM_BACKEND == "none":
+        return
+    if os.getenv("CLAUDE_CODE_OAUTH_TOKEN") and not _claude_bin() and not os.getenv("ANTHROPIC_API_KEY"):
+        raise SystemExit("CLAUDE_CODE_OAUTH_TOKEN is set but the claude command isn't installed on this machine "
+                         "(npm install -g @anthropic-ai/claude-code)")
+    if os.getenv("GITHUB_ACTIONS") and not available():
+        raise SystemExit("No way to reach Claude on this machine (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY)")
 
 
 def available() -> bool:
