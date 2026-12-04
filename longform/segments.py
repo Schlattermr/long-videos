@@ -461,9 +461,16 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
         spec = scene_props(ep, seg) if seg["kind"] == "scene" else board_data(ep, seg, None)[0]
         sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None)
         sig_file = out.with_suffix(".sig")
+        kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free
         if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:
             print(f"  segment {n:02d} ({seg['kind']}, {seg['frames'] / FPS:.1f}s): unchanged", flush=True)
+        elif only is None and kept.exists() and not force:
+            shutil.copy(kept, out)
+            sig_file.write_text(sig)
+            print(f"  segment {n:02d} ({seg['kind']}, {seg['frames'] / FPS:.1f}s): rendered before", flush=True)
         else:
+            if only is None and out.exists() and sig_file.exists():   # keep the version being replaced (not on the render machines)
+                shutil.copy(out, ep.path("build", "segcache", f"{sig_file.read_text().strip()}.mp4"))
             print(f"  segment {n:02d} ({seg['kind']}, {len(seg['beats'])} beats, {seg['frames'] / FPS:.1f}s)", flush=True)
             if seg["kind"] == "scene":
                 raw = render_scene(ep, seg, out)
@@ -475,6 +482,8 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
                             "-frames:v", str(seg["frames"]), *ENC, str(out)], check=True)
             raw.unlink(missing_ok=True)
             sig_file.write_text(sig)
+            if only is None:
+                shutil.copy(out, kept)
         outs.append(out)
         prev_out = out
     return outs

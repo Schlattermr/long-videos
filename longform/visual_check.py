@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -38,6 +39,10 @@ WIDTH = 640         # frame width shown to Claude (enough to read on-screen text
 REPAIR_ROUNDS = 2   # Claude's tries at a broken beat before it gets the plain version of its shot
 MAX_REPAIRS = 30    # beats repaired per round
 SYSTEMIC = 0.4      # this share of frames seriously broken means a renderer fault: nothing is repaired
+# Repairs are rendered on the one finishing machine (the first render was spread over many), so they
+# get a time budget: each round takes the beats (serious first) whose segments fit what is left.
+REPAIR_MINUTES = float(os.getenv("VISUAL_REPAIR_MINUTES", "60"))
+RENDER_COST = {"scene": 16.0, "board": 4.0}   # render seconds per second of video on a 4-core runner
 RANK = {None: 0, "minor": 1, "serious": 2}
 SYSTEM = "You are the last check on a documentary video before it goes to YouTube. You spot broken visuals."
 FIXER = ("You fix shots in an automated documentary video: each shot is JSON that a renderer draws. You see a frame "
@@ -292,6 +297,28 @@ def _sheet_pairs(repairs: list, out):
     sheet.save(out, "JPEG", quality=85)
 
 
+def _within_budget(ep: Episode, todo: list, seconds: float) -> list:
+    """The beats (in order) whose re-rendering fits in this many seconds: a beat costs its whole
+    segment, and the board segment after it when it is a scene (that board opens on its last frame);
+    a segment already being rendered for another beat costs nothing more. (Undoing a repair costs
+    nothing: segments.render_all keeps every version it renders.)"""
+    segs = segments.plan_segments(ep)
+    seg_of = {bid: k for k, sg in enumerate(segs) for bid, _, _ in sg["beats"]}
+    cost = lambda k: RENDER_COST[segs[k]["kind"]] * (segs[k]["end"] - segs[k]["start"])
+    chosen, taken, spent = [], set(), 0.0
+    for bid in todo:
+        k = seg_of[bid]
+        need = {k} | ({k + 1} if segs[k]["kind"] == "scene" and k + 1 < len(segs) else set())
+        extra = sum(cost(j) for j in need - taken)
+        if spent + extra > seconds:
+            print(f"  visual repair: {bid} left as it is (no time left to render it again)", flush=True)
+            continue
+        chosen.append(bid)
+        taken |= need
+        spent += extra
+    return chosen
+
+
 def repair(ep: Episode, report: dict) -> dict:
     """Fix the flagged beats (see the module's docstring). Changes script.json, media/index.json
     and final/episode.mp4; report["problems"] becomes what is still wrong, report["repairs"] what was done."""
@@ -316,11 +343,14 @@ def repair(ep: Episode, report: dict) -> dict:
         state[bid] = {"orig": copy.deepcopy(beats[bid].get("shot") or {}), "best": copy.deepcopy(beats[bid].get("shot") or {}),
                       "pool": _photo_pool(ep, bid, beats[bid].get("shot")), "rank": RANK[p["severity"]], "problem": p, "problems": [p], "tries": [], "before": str(before),
                       "after": None, "how": None}
+    deadline = time.time() + REPAIR_MINUTES * 60
     known = {bid: RANK[p["severity"]] for bid, p in worst.items()}   # each beat's worst problem so far
     dirty = False   # script.json differs from what was last rendered
     for rnd in range(REPAIR_ROUNDS + 1):
         last = rnd == REPAIR_ROUNDS
         todo = [b for b, s in state.items() if s["rank"] == 2 or (s["rank"] == 1 and not last)]
+        todo = _within_budget(ep, sorted(todo, key=lambda b: -state[b]["rank"]),
+                              (deadline - time.time()) / (REPAIR_ROUNDS + 1 - rnd))
         changed = {}
         for bid in todo:
             s = state[bid]
