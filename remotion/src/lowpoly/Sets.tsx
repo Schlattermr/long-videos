@@ -126,6 +126,54 @@ export const Skyline: React.FC<{z?: number; n?: number; tower?: boolean}> = ({z 
 	);
 };
 
+// The view through a window: a city painted flat on the glass (a far skyline in the haze, a
+// near one with lit windows, their bases below the sill), so it fills the window exactly and
+// nothing of it can stand in the room or show past the frame.
+const VIEW: Record<string, [string, string, string, string, number]> = {  // sky top, horizon, far, near, share of windows lit
+	day: ['#6fa8dc', '#d6eaf6', '#9fb4c8', '#5d6f86', .08], dusk: ['#c9603a', '#fbc27e', '#c98a70', '#3b3350', .45],
+	evening: ['#2a1f40', '#8a5266', '#5a3e5c', '#221a33', .6], night: ['#0a0e22', '#26305a', '#1f2746', '#10142a', .55]};
+const views = new Map<string, THREE.CanvasTexture>();
+const viewTex = (time: string, w: number, h: number, sd: number) => {
+	const k = [time, w, h, sd].join('|');
+	if (views.has(k)) return views.get(k)!;
+	const [top, hor, far, near, lit] = VIEW[time] ?? VIEW.dusk;
+	const W = 1024, H = Math.round(W * h / w), px = W / w;  // px: canvas pixels per metre of window
+	const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d')!;
+	let r = sd * 7919 + 13; const rn = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+	const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, top); sky.addColorStop(1, hor);
+	g.fillStyle = sky; g.fillRect(0, 0, W, H);
+	if (time === 'dusk' || time === 'day') {  // a low sun behind the towers
+		const sx = W * (.2 + rn() * .6), sy = H * .62, sr = .32 * px;
+		const halo = g.createRadialGradient(sx, sy, 0, sx, sy, sr * 4); halo.addColorStop(0, time === 'dusk' ? 'rgba(255,236,190,.9)' : 'rgba(255,255,240,.7)'); halo.addColorStop(1, 'rgba(255,236,190,0)');
+		g.fillStyle = halo; g.fillRect(0, 0, W, H);
+		g.fillStyle = time === 'dusk' ? '#fff1c9' : '#fffbea'; g.beginPath(); g.arc(sx, sy, sr, 0, Math.PI * 2); g.fill();
+	}
+	if (time === 'night') for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(255,255,255,${.3 + rn() * .5})`; g.fillRect(rn() * W, rn() * H * .45, 2, 2); }
+	const layer = (col: string, bw: number, hmin: number, hmax: number, wins: boolean) => {
+		for (let x = -rn() * bw * px; x < W;) {
+			const bwid = (bw * (.6 + rn() * .8)) * px, top = H * (1 - hmin - rn() * (hmax - hmin));
+			g.fillStyle = col; g.fillRect(x, top, bwid, H - top + 2);
+			if (rn() < .35) { const iw = bwid * (.4 + rn() * .3); g.fillRect(x + (bwid - iw) / 2, top - .12 * px, iw, .12 * px + 1); }  // a stepped top
+			if (rn() < .2) g.fillRect(x + bwid / 2 - 1, top - .35 * px, 2, .35 * px);  // a mast
+			if (wins) {
+				const ww = .05 * px, wh = .065 * px, gx = .11 * px, gy = .13 * px;
+				for (let y = top + gy * .7; y < H; y += gy) for (let wx = x + gx * .6; wx < x + bwid - ww - gx * .3; wx += gx) {
+					const on = rn() < lit;
+					g.fillStyle = on ? '#ffd88a' : time === 'day' ? 'rgba(220,235,250,.35)' : 'rgba(255,255,255,.05)';
+					g.fillRect(wx, y, ww, wh);
+				}
+			}
+			x += bwid + (rn() < .3 ? rn() * .15 * px : 0);
+		}
+	};
+	layer(far, .45, .35, .8, false);
+	layer(near, .55, .15, .6, true);
+	const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; views.set(k, t); return t;
+};
+export const WindowView: React.FC<{w: number; h: number; p: V3; time?: string; seed?: number}> = ({w, h, p, time = 'dusk', seed: sd = 1}) => (
+	<mesh position={p}><planeGeometry args={[w, h]} /><meshBasicMaterial map={viewTex(time, w, h, sd)} toneMapped={false} /></mesh>
+);
+
 // ---------------------------------------------------------------- the sets
 
 const Office: SetDef['C'] = ({o, t}) => (
@@ -133,8 +181,7 @@ const Office: SetDef['C'] = ({o, t}) => (
 		<color attach="background" args={['#1d2236']} />
 		<Light warm time={o.time} />
 		<Room wall={o.wall ?? '#d9cdb8'} floor="#6b5a4a" o={o} decor={[-2.5, -1.5, -.5, .5, 1.5, 2.5, 3.2, 4.6, -4.6]} fk="wood" />
-		<mesh position={[0, 2.4, -3.38]} material={flat(SKY[o.time ?? 'dusk'], o.time === 'night' ? '#141a33' : '#c86b3c')}><planeGeometry args={[6, 2.6]} /></mesh>
-		<group position={[0, 1.1, -3.36]} scale={[.42, .26, .3]}><Skyline z={0} /></group>
+		<WindowView w={6} h={2.6} p={[0, 2.4, -3.38]} time={o.time ?? 'dusk'} seed={o.variant ?? 1} />
 		<D.WindowFrame w={6} h={2.6} p={[0, 2.4, -3.3]} c="#3b3346" panes={4} />
 		<group position={[1.6, 0, -1.4]} rotation={[0, Math.PI, 0]}><D.Desk w={2.6} d={1.1} h={.8} c="#4a2f22" /></group>
 		<D.B s={[.25, .3, .02]} p={[2.5, .95, -1.55]} c="#2a2420" r={.3} /><mesh position={[2.5, .95, -1.539]} rotation={[0, .3, 0]} material={flat('#c9b48a')}><planeGeometry args={[.2, .25]} /></mesh>
@@ -404,7 +451,7 @@ const Home: SetDef['C'] = ({o, t}) => (
 		<mesh position={[-.4, 1.0, 1.96]} rotation={[0, Math.PI, 0]} material={glow(o.accent ?? '#5b8cff')}><planeGeometry args={[1.7, .92]} /></mesh>
 		<pointLight position={[-.4, 1.1, 1.6]} intensity={3 * (.75 + .25 * Math.sin(t * 6.1) * Math.sin(t * 2.3))} distance={4} color={o.accent ?? '#5b8cff'} />
 		<group position={[2.6, 0, -2.4]}><Cyl r={.03} h={1.6} p={[0, .8, 0]} c="#333" /><mesh position={[0, 1.7, 0]} material={glow('#ffcf8a')}><coneGeometry args={[.3, .35, 6]} /></mesh><pointLight position={[0, 1.5, .3]} intensity={3} distance={5} color="#ffcf8a" /></group>
-		<mesh position={[1.6, 2.2, -3.38]} material={flat(SKY[o.time ?? 'night'])}><planeGeometry args={[1.6, 1.3]} /></mesh>
+		<WindowView w={1.6} h={1.3} p={[1.6, 2.2, -3.38]} time={o.time ?? 'night'} seed={(o.variant ?? 0) + 5} />
 		<D.WindowFrame w={1.6} h={1.3} p={[1.6, 2.2, -3.33]} c="#e8e2d6" panes={2} />
 		{[-1, 1].map((sx) => <D.Curtain key={sx} p={[1.6 + sx * 1.05, 1.0, -3.42]} w={.45} h={2.0} c="#8c5a4a" />)}
 		{[[-1.2, 2.1, .5, .62, '#5a8cb8'], [-.4, 2.25, .7, .5, '#c49a3a'], [.4, 2.05, .45, .55, '#2a6b4f']].map(([x, y, w, h, c], i) => <D.Frame key={i} p={[x as number, y as number, -3.4]} w={w as number} h={h as number} art={c as string} seed={i + (o.variant ?? 0)} />)}
