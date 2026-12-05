@@ -289,7 +289,9 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	const spots: Record<string, [number, number]> = {};
 	for (const a of actors) { const p = place(shot, a, t, null, {}); spots[a.id] = [p.x, p.z]; }
 	const rots: Record<string, number> = {};
-	for (const a of actors) rots[a.id] = place(shot, a.face === 'camera' ? {...a, face: undefined} : a, t, null, spots).rot;
+	// the facing the camera is set from is where someone ends up facing once settled, not where they
+	// face mid-turn: a camera set in front of someone turning would swing round with them
+	for (const a of actors) rots[a.id] = place(shot, a.face === 'camera' ? {...a, face: undefined} : a, a.walk ? Math.max(t, a.walk.end + .6) : t, null, spots).rot;
 	const cam = cameraFor(shot, t, spots, rots);
 	// Whip pans where the place changes (between shots in different sets, and into or out of
 	// the segment): the picture streaks sideways and blurs for ~0.2 s either side of the cut.
