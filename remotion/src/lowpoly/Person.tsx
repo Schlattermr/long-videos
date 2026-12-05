@@ -88,15 +88,18 @@ const mixRig = (a: Rig, b: Rig, u: number): Rig => ({
 	lean: lerp(a.lean, b.lean, u), hip: lerp(a.hip, b.hip, u), knee: lerp(a.knee, b.knee, u), drop: lerp(a.drop, b.drop, u),
 });
 
-const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: THREE.Material; wave: number; holds?: string}> = ({side, j, sleeve, skin, wave, holds}) => (
+const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: THREE.Material; wave: number; holds?: string; hand?: number}> = ({side, j, sleeve, skin, wave, holds, hand = 0}) => (
 	<group position={[0.21 * side, 1.42, 0]} rotation={[j[1], 0, j[0]]}><group rotation={[0, -side * (j[3] ?? 0), 0]}>
 		<mesh position={[0, -0.02, 0]} material={sleeve}><sphereGeometry args={[0.056, 16, 12]} /></mesh>
 		<mesh position={[0, -0.15, 0]} material={sleeve}><capsuleGeometry args={[0.054, 0.22, 6, 14]} /></mesh>
 		<group position={[0, -0.3, 0]} rotation={[j[2], 0, wave]}>
+			<mesh material={sleeve}><sphereGeometry args={[0.05, 14, 10]} /></mesh>
 			<mesh position={[0, -0.13, 0]} material={sleeve}><capsuleGeometry args={[0.046, 0.2, 6, 14]} /></mesh>
 			<mesh position={[0, -0.275, 0]} material={sleeve}><cylinderGeometry args={[0.05, 0.05, 0.03, 14]} /></mesh>
-			<mesh position={[0, -0.32, 0.005]} scale={[.8, 1.15, .55]} material={skin}><sphereGeometry args={[0.052, 14, 10]} /></mesh>
-			<mesh position={[0.03, -0.3, 0.02]} rotation={[0, 0, .5]} material={skin}><capsuleGeometry args={[0.014, 0.04, 4, 8]} /></mesh>
+			<group position={[0, -0.285, 0]} rotation={[hand, 0, 0]}>
+				<mesh position={[0, -0.035, 0.005]} scale={[.8, 1.15, .55]} material={skin}><sphereGeometry args={[0.052, 14, 10]} /></mesh>
+				<mesh position={[0.03, -0.015, 0.02]} rotation={[0, 0, .5]} material={skin}><capsuleGeometry args={[0.014, 0.04, 4, 8]} /></mesh>
+			</group>
 			{holds ? <Held type={holds} /> : null}
 		</group>
 	</group></group>
@@ -107,7 +110,7 @@ const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: TH
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const smooth = (u: number) => { const c = Math.min(1, Math.max(0, u)); return c * c * (3 - 2 * c); };
 // a value that holds, then moves quickly (in `move` s) to a new random one: a glance, a settle
-const glance = (t: number, seed: number, every: number, move = .28) => {
+const glance = (t: number, seed: number, every: number, move = .6) => {
 	const s = t + seed * 5.3, k = Math.floor(s / every), u = s / every - k;
 	const v = (i: number) => hash(i * 7.31 + seed * 13.7) * 2 - 1;
 	return v(k - 1) + (v(k) - v(k - 1)) * smooth(u * every / move);
@@ -118,27 +121,31 @@ const stroke = (t: number, seed: number) => {
 	const every = .95, s = t + seed * 3.1, k = Math.floor(s / every), tau = (s / every - k) * every;
 	const h = hash(k * 3.7 + seed * 9.1);
 	if (h < .3) return {s: 0, side: 0};
-	const amp = .55 + .45 * hash(k * 5.3 + seed), shape = tau < .17 ? Math.sin(tau / .17 * Math.PI / 2) : Math.exp(-(tau - .17) * 3.2);
+	const amp = .55 + .45 * hash(k * 5.3 + seed), up = .3, shape = (tau < up ? Math.sin(tau / up * Math.PI / 2) ** 2 : Math.exp(-(((tau - up) * 2.6) ** 1.6))) * smooth((every - tau) / .22);   // an eased lift, a slow settle, all the way down before the next beat
 	return {s: amp * shape, side: h < .55 ? 1 : h < .8 ? -1 : 0};   // 1 right, -1 left, 0 both
 };
 // which hands are free to talk with in a pose
 const TALK: Partial<Record<Pose, 'both' | 'r' | 'l'>> = {stand: 'both', pitch: 'both', shrug: 'both', slump: 'both', point: 'l', present: 'l', handshake: 'l', shocked: 'both'};
 const STILL: Pose[] = ['walk', 'sit', 'sit_slump', 'type', 'phone', 'head_in_hands', 'laugh', 'lean', 'read', 'facepalm'];
-const withGesture = (rig: Rig, pose: Pose, t: number, g: number, phase: number): Rig => {
-	const mo = MOTION[pose];
-	if (mo) {   // the pose's own motion, eased in and out of each beat
+const talks = (p?: Pose) => !!p && !!TALK[p] && !STILL.includes(p) && !HOLD.includes(p);
+// from/b: the pose being left and how far through the change (0..1), so nothing switches on or off at once
+const withGesture = (rig: Rig, pose: Pose, t: number, g: number, phase: number, from: Pose = pose, b = 1): Rig => {
+	const parts: [Pose, number][] = from === pose ? [[pose, 1]] : [[pose, b], [from, 1 - b]];
+	for (const [p, w] of parts) {   // each pose's own motion, eased in and out of each beat (and of a change of pose)
+		const mo = MOTION[p];
+		if (!mo || w <= 0) continue;
 		const u = (1 - Math.cos(2 * Math.PI * mo.hz * t + phase)) / 2;
-		if (mo.rig) rig = mixRig(rig, mo.rig, pose === 'clap' ? u ** 2.5 : u);
-		if (mo.head) rig = {...rig, head: [rig.head[0] + Math.sin(2 * Math.PI * mo.hz * t + phase) * mo.head[0], rig.head[1] + Math.sin(Math.PI * mo.hz * t + phase) * mo.head[1]]};
+		if (mo.rig) rig = mixRig(rig, mo.rig, (p === 'clap' ? u ** 2.5 : u) * w);
+		if (mo.head) rig = {...rig, head: [rig.head[0] + Math.sin(2 * Math.PI * mo.hz * t + phase) * mo.head[0] * w, rig.head[1] + Math.sin(Math.PI * mo.hz * t + phase) * mo.head[1] * w]};
 	}
 	// glances: the head looks somewhere, holds, looks somewhere else (more often the more animated)
 	const look = Math.max(.35, g);
-	const head = [rig.head[0] + glance(t, phase + 1, 2.6) * .05 * look, rig.head[1] + glance(t, phase, 2.1 - g * .6) * .26 * look];
-	if (!g || pose === 'walk') return {...rig, head};
-	const talk = TALK[pose];
-	if (!talk || STILL.includes(pose) || HOLD.includes(pose)) return {...rig, head};
-	const st = stroke(t, phase), a = st.s * g;
-	const ready = pose === 'stand' ? g : 0;   // a speaker's hands rest a little forward, not dead at their sides
+	const head = [rig.head[0] + glance(t, phase + 1, 2.6) * .05 * look + Math.sin(t * .8 + phase) * .015, rig.head[1] + glance(t, phase, 2.1 - g * .6) * .24 * look + Math.sin(t * .43 + phase * 3) * .04];
+	const tw = from === pose ? (talks(pose) ? 1 : 0) : (talks(pose) ? b : 0) + (talks(from) ? 1 - b : 0);
+	if (!g || tw <= 0) return {...rig, head};
+	const talk = TALK[talks(pose) ? pose : from]!;
+	const st = stroke(t, phase), a = st.s * g * tw;
+	const ready = g * (from === pose ? (pose === 'stand' ? 1 : 0) : (pose === 'stand' ? b : 0) + (from === 'stand' ? 1 - b : 0));   // a speaker's hands rest a little forward
 	const arm = (j: number[], side: 1 | -1) => {
 		const free = talk === 'both' || (talk === 'r') === (side === 1);
 		const on = free && (talk !== 'both' || st.side === 0 || st.side === side);
@@ -180,35 +187,60 @@ const Hair: React.FC<{style?: string; mat: THREE.Material}> = ({style = 'short',
 	);
 };
 
-export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds}) => {
+export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string; since?: number}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds, since}) => {
 	const m = useMemo(() => ({
 		skin: flat(look.skin, .6), shirt: flat(look.shirt), pants: flat(look.pants, .85), hair: flat(look.hair, .9),
 		jacket: flat(look.jacket ?? look.shirt), tie: flat(look.tie ?? '#000', .5), shoe: flat('#1c1c22', .45), lens: flat('#111', .3),
 		sole: flat('#0d0d10'), frame: flat('#15151a', .35),
 	}), [look]);
-	let rig = withGesture(mixRig(RIGS[from ?? pose] ?? RIGS.stand, RIGS[pose] ?? RIGS.stand, from && from !== pose ? settle(blend) : 1), pose, t, gesture, phase);
 	const walking = pose === 'walk', seated = pose === 'sit' || pose === 'sit_slump';
-	const step = walking ? Math.sin(t * 7) : 0;
-	// walking: arms swing against the legs, the shoulders turn with them
-	if (walking) rig = {...rig, r: [rig.r[0], rig.r[1] - .42 * step, rig.r[2] - .18 * Math.max(0, step), rig.r[3]], l: [rig.l[0], rig.l[1] + .42 * step, rig.l[2] - .18 * Math.max(0, -step), rig.l[3]]};
+	// The whole body at time t - d. Each joint is read from a slightly different moment, so a move
+	// ripples through the body instead of every joint starting and stopping together: the head
+	// leads (people look first), the shoulders follow, the elbows a beat later, the hands trail.
+	const DUR = .6;
+	const bAt = (d: number) => since === undefined ? blend : Math.min(1, Math.max(0, (since - d) / DUR));
+	// how much of a walk is in the body: it builds over the first steps and dies away on arrival
+	const walkAt = (d: number) => since === undefined ? (walking ? 1 : 0) : walking ? smooth((since - d) / .3) : from === 'walk' ? 1 - smooth((since - d) / .35) : 0;
+	const rigAt = (d: number): Rig => {
+		const tt = t - d, b = bAt(d), w = walkAt(d);
+		let r = withGesture(mixRig(RIGS[from ?? pose] ?? RIGS.stand, RIGS[pose] ?? RIGS.stand, from && from !== pose ? settle(b) : 1), pose, tt, gesture, phase, from ?? pose, b);
+		if (w > 0) {   // arms swing against the legs, elbows a little bent
+			const sw = Math.sin(tt * 7) * w, bend = .16 * w;
+			r = {...r, r: [r.r[0], r.r[1] - .4 * sw, r.r[2] - bend - .14 * Math.max(0, sw), r.r[3]], l: [r.l[0], r.l[1] + .4 * sw, r.l[2] - bend - .14 * Math.max(0, -sw), r.l[3]]};
+		}
+		return r;
+	};
+	// in a pose where a hand touches something (a hip, the chin, the other hand) the joints move
+	// together once it has settled, so the contact holds (a clap's hands meet)
+	const lag = HOLD.includes(pose) ? 1 - smooth(((since ?? 99) - DUR) / .4) : 1;
+	const SH = rigAt(0), TW = rigAt(.05 * lag), EL = rigAt(.1 * lag), EL2 = rigAt(.1 * lag + .1), HD = rigAt(-.07 * lag), LN = rigAt(.05 * lag);
+	// a hand trails its forearm (it lags the elbow's movement), and rests a little curled
+	const flop = (k: 'r' | 'l') => holds && k === 'r' ? 0 : -.18 + Math.max(-.7, Math.min(.7, (EL[k][2] - EL2[k][2]) * -1.5));
+	const rig: Rig = {...SH, r: [SH.r[0], SH.r[1], EL.r[2], TW.r[3] ?? 0], l: [SH.l[0], SH.l[1], EL.l[2], TW.l[3] ?? 0], head: HD.head, lean: LN.lean};
+	const walkW = walkAt(0), walkPh = t * 7, step = Math.sin(walkPh) * walkW;
 	// standing: the weight moves from one leg to the other now and then; the hips swing over the
-	// standing leg, the other knee relaxes, the shoulders tilt the other way
-	const shift = walking || seated ? 0 : glance(t, phase + 3, 3.4, .9) * (.6 + .4 * gesture);
-	const twist = walking ? step * .1 : glance(t, phase + 7, 2.9, .6) * .07 * gesture;
-	const breathe = Math.sin(t * 2.2) * 0.01;
+	// standing leg, the other knee relaxes, the shoulders tilt the other way; the body drifts
+	const shift = seated ? 0 : (1 - walkW) * glance(t, phase + 3, 3.4, 1.1) * (.6 + .4 * gesture) + Math.sin(t * .37 + phase) * .15;
+	const twist = step * .1 + (1 - walkW) * glance(t - .1, phase + 7, 2.9, .9) * .07 * gesture + Math.sin(t * .29 + phase * 2) * .025;
+	const bob = walkW * (.012 - Math.abs(Math.sin(walkPh)) * .024);   // lowest with the legs apart, highest passing
+	const b0 = bAt(0), sway = (from && from !== pose ? (STILL.includes(pose) ? 0 : b0) + (STILL.includes(from) ? 0 : 1 - b0) : STILL.includes(pose) ? 0 : 1);
+	const breathe = Math.sin(t * 2.2 + phase) * 0.008;
 	const shake = laughing ? Math.abs(Math.sin(t * 13)) * 0.05 : 0;
 	const wave = 0;   // (the wave is in MOTION now)
 	const sleeve = look.jacket ? m.jacket : m.shirt;
 	return (
-		<group position={pos} rotation={[0, rotY + (STILL.includes(pose) ? 0 : Math.sin(t * .5 + phase) * .08 * gesture), 0]} scale={look.height ?? 1}>
+		<group position={pos} rotation={[0, rotY + sway * Math.sin(t * .5 + phase) * .08 * gesture, 0]} scale={look.height ?? 1}>
 			<group position={[0, -rig.drop, 0]}>
 				{/* legs (a skirt is a cone over the upper legs) */}
 				{([1, -1] as const).map((s) => {
 					const loose = Math.max(0, -shift * s);   // this leg carries less weight: its knee bends
+					const lp = walkPh + (s === 1 ? 0 : Math.PI);
+					const swingKnee = walkW * (.06 + .8 * Math.max(0, -Math.cos(lp - .25)) ** 1.4);   // the swinging leg bends at the knee
 					return (
-					<group key={s} position={[0.09 * s + shift * .03, 0.86 - loose * .012, 0]} rotation={[step * 0.45 * s + rig.hip - loose * .1, 0, shift * .045]}>
+					<group key={s} position={[0.09 * s + shift * .03, 0.86 - loose * .012, 0]} rotation={[walkW * .42 * Math.sin(lp) + rig.hip - loose * .1, 0, shift * .045]}>
 						<mesh position={[0, -0.22, 0]} material={m.pants}><capsuleGeometry args={[0.068, 0.34, 6, 14]} /></mesh>
-						<group position={[0, -0.44, 0]} rotation={[Math.max(0, -step * s) * 0.6 + rig.knee + loose * .2, 0, 0]}>
+						<group position={[0, -0.44, 0]} rotation={[swingKnee + rig.knee + loose * .2, 0, 0]}>
+							<mesh material={look.skirt ? m.skin : m.pants}><sphereGeometry args={[0.058, 14, 10]} /></mesh>
 							<mesh position={[0, -0.19, 0]} material={look.skirt ? m.skin : m.pants}><capsuleGeometry args={[0.056, 0.3, 6, 14]} /></mesh>
 							<mesh position={[0, -0.395, 0.045]} material={m.shoe} geometry={rounded([0.105, 0.075, 0.24])} />
 							<mesh position={[0, -0.43, 0.045]} material={m.sole} geometry={rounded([0.11, 0.02, 0.25])} />
@@ -217,7 +249,7 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 				})}
 				{look.skirt ? <mesh position={[0, 0.72, 0]} material={m.pants}><cylinderGeometry args={[0.17, 0.27, 0.38, 20]} /></mesh> : null}
 				{/* everything above the hips leans and breathes */}
-				<group position={[shift * .03, 0.86 + breathe + shake + Math.abs(step) * 0.02 - Math.abs(shift) * .008, 0]} rotation={[rig.lean, twist, -shift * .035]}>
+				<group position={[shift * .03 + walkW * Math.cos(walkPh) * .012, 0.86 + breathe + shake + bob - Math.abs(shift) * .008, 0]} rotation={[rig.lean, twist, -shift * .035]}>
 					<group position={[0, -0.86, 0]}>
 						<mesh position={[0, 0.95, 0]} scale={[1, 1, .72]} material={m.pants}><capsuleGeometry args={[0.15, 0.06, 6, 20]} /></mesh>
 						<mesh position={[0, 0.985, 0]} scale={[1, 1, .72]} material={m.shoe}><cylinderGeometry args={[0.158, 0.158, 0.035, 20]} /></mesh>
@@ -232,10 +264,10 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 							<mesh position={[-0.11, 1.3, 0.125]} rotation={[-.16, 0, 0]} material={m.shirt}><primitive object={rounded([0.06, 0.012, 0.01])} attach="geometry" /></mesh>
 						</> : null}
 						{look.tie ? <mesh position={[0, 1.25, 0.17]} rotation={[-0.15, 0, 0]} material={m.tie}><primitive object={rounded([0.05, 0.32, 0.02])} attach="geometry" /></mesh> : null}
-						<Arm side={1} j={rig.r} sleeve={sleeve} skin={m.skin} wave={wave} holds={holds} />
-						<Arm side={-1} j={rig.l} sleeve={sleeve} skin={m.skin} wave={0} />
+						<Arm side={1} j={rig.r} sleeve={sleeve} skin={m.skin} wave={wave} holds={holds} hand={flop('r')} />
+						<Arm side={-1} j={rig.l} sleeve={sleeve} skin={m.skin} wave={0} hand={flop('l')} />
 						<mesh position={[0, 1.5, 0]} material={m.skin}><cylinderGeometry args={[0.05, 0.058, 0.1, 14]} /></mesh>
-						<group position={[0, 1.6, 0]} rotation={[rig.head[0] * (laughing ? 1 + Math.sin(t * 13) * 0.3 : 1), rig.head[1], 0]}>
+						<group position={[0, 1.6, 0]} rotation={[rig.head[0] * (laughing ? 1 + Math.sin(t * 13) * 0.3 : 1), rig.head[1] - twist * .6, shift * .02]}>
 							<mesh position={[0, 0.07, 0]} scale={[1, 1.15, 1]} material={m.skin}><sphereGeometry args={[0.13, 24, 18]} /></mesh>
 							{[-1, 1].map((s) => <mesh key={`e${s}`} position={[0.128 * s, 0.06, 0]} scale={[.5, 1, .8]} material={m.skin}><sphereGeometry args={[0.03, 10, 8]} /></mesh>)}
 							{/* a small nose: faceless, but you can tell which way someone faces */}

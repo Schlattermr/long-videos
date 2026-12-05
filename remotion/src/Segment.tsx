@@ -116,11 +116,19 @@ const useFont = (family: string, file: string) => {
 };
 
 // Where an actor stands at time t (marks, or walking between them) and which way they face.
+const smooth01 = (u: number) => { const c = clamp(u); return c * c * (3 - 2 * c); };
+const lerpAngle = (a: number, b: number, u: number) => a + ((((b - a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * u;
+// which way someone stands when they aren't walking: as told (an angle, the camera, another person), else the mark's way
+const faceRot = (a: ActorSpec, x: number, z: number, base: number, cam: V3 | null, all: Record<string, [number, number]>) => {
+	if (typeof a.face === 'number') return a.face;
+	if (a.face === 'camera' && cam) return Math.atan2(cam[0] - x, cam[2] - z);
+	if (a.face && all[a.face]) return Math.atan2(all[a.face][0] - x, all[a.face][1] - z);
+	return base;
+};
 const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Record<string, [number, number]>) => {
 	const marks = SETS[shot.set]?.marks ?? SETS.office.marks;
 	const m = a.pos ? [a.pos[0], a.pos[1], 0] : marks[a.mark ?? 'center'] ?? marks.center;
-	let x = m[0], z = m[1], rot = m[2];
-	let walking = false;
+	let x = m[0], z = m[1];
 	if (a.walk) {
 		const to = marks[a.walk.to] ?? marks.center;
 		// To or from a mark behind furniture: go around it, through the set's clear lane.
@@ -135,16 +143,15 @@ const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Rec
 		while (k < lens.length - 1 && d > lens[k]) { d -= lens[k]; k++; }
 		const f = lens[k] ? d / lens[k] : 1;
 		x = lerp(pts[k][0], pts[k + 1][0], f); z = lerp(pts[k][1], pts[k + 1][1], f);
-		walking = u > 0 && u < 1;
-		if (walking) rot = Math.atan2(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
-		else if (u >= 1) rot = to[2];
+		const walking = u > 0 && u < 1;
+		// turning into the walk, and on arrival round to face where they should: a turn, not a snap
+		const dir = (i: number) => Math.atan2(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+		const rot = walking ? lerpAngle(faceRot(a, m[0], m[1], m[2], cam, all), dir(k), smooth01((t - a.walk.start) / .4))
+			: u >= 1 ? lerpAngle(dir(lens.length - 1), faceRot(a, x, z, to[2], cam, all), smooth01((t - a.walk.end) / .5))
+			: faceRot(a, x, z, m[2], cam, all);
+		return {x, z, rot, walking};
 	}
-	if (!walking && a.face !== undefined) {
-		if (typeof a.face === 'number') rot = a.face;
-		else if (a.face === 'camera' && cam) rot = Math.atan2(cam[0] - x, cam[2] - z);
-		else if (all[a.face]) rot = Math.atan2(all[a.face][0] - x, all[a.face][1] - z);
-	}
-	return {x, z, rot, walking};
+	return {x, z, rot: faceRot(a, x, z, m[2], cam, all), walking: false};
 };
 
 // Cameras are placed in front of the subject (the way they face), so a close-up never
@@ -299,11 +306,14 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					const p = place(shot, a, t, cam.pos, spots);
 					const poses = a.poses?.length ? a.poses : [[shot.start, 'stand']] as [number, Pose][];
 					let k = 0; while (k + 1 < poses.length && t >= poses[k + 1][0]) k++;
+					// a walk blends in from the pose before it and out into the pose after it
+					const wk = a.walk, arrived = !!wk && !p.walking && t >= wk.end && poses[k][0] <= wk.end;
 					const pose: Pose = p.walking ? 'walk' : poses[k][1];
-					const from: Pose = k ? poses[k - 1][1] : pose;
+					const from: Pose = p.walking ? poses[k][1] : arrived ? 'walk' : k ? poses[k - 1][1] : pose;
+					const since = p.walking ? t - wk!.start : arrived ? t - wk!.end : t - poses[k][0];
 					const laughing = !!a.laugh && t >= a.laugh[0] && t < a.laugh[1];
 					const subject = shot.camera?.subject === a.id || actors.length === 1;
-					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, (t - poses[k][0]) / .55))}
+					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, since / .6))} since={since}
 						t={t + i * 1.3} pos={[p.x, 0, p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} /></group>;
 				})}
 				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={Object.values(spots)} /></group>

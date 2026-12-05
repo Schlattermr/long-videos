@@ -34,14 +34,18 @@ const Pacer: React.FC<{a: V2; b: V2; speed: number; t: number; look: Look; phase
 	const path = clearPath(a0, b0, cast);
 	if (!path) return null;
 	const [a, b] = path;
-	const d = Math.hypot(b[0] - a[0], b[1] - a[1]); const cycle = 2 * d / speed + 6;
-	let u = ((t + phase * 7) % cycle) / cycle; let pos: V2, rot: number, pose: Pose = 'walk';
-	const legs = (2 * d / speed) / cycle;
-	if (u < legs / 2) { const k = u / (legs / 2); pos = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]; rot = Math.atan2(b[0] - a[0], b[1] - a[1]); }
-	else if (u < legs / 2 + (1 - legs) / 2) { pos = b; rot = Math.atan2(b[0] - a[0], b[1] - a[1]) + Math.PI / 2; pose = pause; }
-	else if (u < legs + (1 - legs) / 2) { const k = (u - legs / 2 - (1 - legs) / 2) / (legs / 2); pos = [b[0] + (a[0] - b[0]) * k, b[1] + (a[1] - b[1]) * k]; rot = Math.atan2(a[0] - b[0], a[1] - b[1]); }
-	else { pos = a; rot = Math.atan2(b[0] - a[0], b[1] - a[1]) - Math.PI / 2; pose = pause; }
-	return <LowPerson look={look} pose={pose} t={t + phase} pos={[pos[0], 0, pos[1]]} rotY={rot} gesture={.4} phase={phase} />;
+	// walk a -> b, pause, walk back, pause: starting and stopping gently, turning (not snapping) at each end
+	const d = Math.hypot(b[0] - a[0], b[1] - a[1]), W = d / speed, P = 3, C = 2 * W + 2 * P;
+	const tc = (((t + phase * 7) % C) + C) % C;
+	const go = Math.atan2(b[0] - a[0], b[1] - a[1]), back = Math.atan2(a[0] - b[0], a[1] - b[1]);
+	const sm = (u: number) => { const c = Math.min(1, Math.max(0, u)); return c * c * (3 - 2 * c); };
+	const turn = (x: number, y: number, u: number) => x + ((((y - x + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * sm(u);
+	let pos: V2, rot: number, pose: Pose, from: Pose, since: number;
+	if (tc < W) { const k = sm(tc / W); pos = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]; rot = turn(go - Math.PI / 2, go, tc / .4); pose = 'walk'; from = pause; since = tc; }
+	else if (tc < W + P) { pos = b; rot = turn(go, go + Math.PI / 2, (tc - W) / .5); pose = pause; from = 'walk'; since = tc - W; }
+	else if (tc < 2 * W + P) { const k = sm((tc - W - P) / W); pos = [b[0] + (a[0] - b[0]) * k, b[1] + (a[1] - b[1]) * k]; rot = turn(go + Math.PI / 2, back, (tc - W - P) / .4); pose = 'walk'; from = pause; since = tc - W - P; }
+	else { pos = a; rot = turn(back, go - Math.PI / 2, (tc - 2 * W - P) / .5); pose = pause; from = 'walk'; since = tc - 2 * W - P; }
+	return <LowPerson look={look} pose={pose} from={from} since={since} t={t + phase} pos={[pos[0], 0, pos[1]]} rotY={rot} gesture={.4} phase={phase} />;
 };
 // someone crossing the frame in one direction, again and again
 const Passer: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]}> = ({z, speed, t, look, phase, dir = 1, span = 18, cast}) => {
