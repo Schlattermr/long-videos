@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {glass} from './Finish';
 import * as D from './Detail';
 import {chartTex, boardTex} from './Surfaces';
-import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, flat, glow} from './Sets';
+import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, flat, glow, Bg, Fog} from './Sets';
 import type {SetDef, V3} from './Sets';
 
 // More places for the stories: the garage a company starts in, the TV studio that breaks the
@@ -179,7 +179,7 @@ const JetSeat: React.FC<{p: V3; r?: number; c?: string}> = ({p, r = 0, c = '#e8d
 
 const Garage: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={['#1b1a18']} />
+		<Bg c={'#1b1a18'} />
 		<Light warm k={.85} time={o.time ?? 'day'} />
 		<Room wall={o.wall ?? '#bdb6a8'} floor="#7d7a74" w={11} d={7} h={3.4} o={o} fk="concrete" wk="plaster" />
 		<GarageDoor p={[.6, 0, -3.38]} />
@@ -224,7 +224,7 @@ const Newsroom: SetDef['C'] = ({o, t}) => {
 	tick.wrapS = THREE.RepeatWrapping; tick.offset.x = (t * .06) % 1;
 	return (
 		<group>
-			<color attach="background" args={['#05070f']} />
+			<Bg c={'#05070f'} />
 			<hemisphereLight args={['#7f9ad0', '#0a0c18', .55]} />
 			<spotLight position={[0, 5.5, 4]} angle={.6} penumbra={.7} intensity={70} distance={14} castShadow />
 			<Floor c="#141a2c" kind="tile" />
@@ -260,7 +260,7 @@ const PressConference: SetDef['C'] = ({o, t}) => {
 	const tex = useMemo(() => backdropTex((o.sign ?? 'PRESS BRIEFING').toUpperCase(), o.accent ?? '#173b7a'), [o.sign, o.accent]);
 	return (
 		<group>
-			<color attach="background" args={['#101218']} />
+			<Bg c={'#101218'} />
 			<Light k={.9} />
 			<Room wall={o.wall ?? '#c9c2b4'} floor="#3a3f4f" w={12} d={8} h={4.2} o={o} fk="carpet" wk="panel" />
 			<mesh position={[0, 2.0, -3.85]}><planeGeometry args={[6.4, 3.4]} /><meshStandardMaterial map={tex} roughness={.9} /></mesh>
@@ -289,7 +289,7 @@ const PressConference: SetDef['C'] = ({o, t}) => {
 
 const Interrogation: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={['#08090c']} />
+		<Bg c={'#08090c'} />
 		<hemisphereLight args={['#9aa3b8', '#2a2c34', .75]} />
 		<Room wall={o.wall ?? '#5c6168'} floor="#3a3d42" w={7} d={6} h={3.2} o={o} fk="concrete" wk="concrete" />
 		{/* the one lamp over the table */}
@@ -322,7 +322,7 @@ const Lab: SetDef['C'] = ({o, t}) => {
 	const liquids = ['#3ddc84', '#5b8cff', '#ff5a5a', '#e9c46a', '#b07cff', '#2ad4d4'];
 	return (
 		<group>
-			<color attach="background" args={['#e6ebf0']} />
+			<Bg c={'#e6ebf0'} />
 			<Light k={1.05} />
 			<Room wall={o.wall ?? '#e9eef2'} floor="#cfd6dd" o={o} fk="tile" wk="plaster" />
 			{/* two island benches, glassware and microscopes on them, shelves of reagents over them */}
@@ -357,7 +357,7 @@ const Lab: SetDef['C'] = ({o, t}) => {
 
 const Mansion: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={['#8fc3ea']} />
+		<Bg c={'#8fc3ea'} />
 		<Light warm k={1.0} time={o.time ?? 'day'} />
 		<Floor c="#e9e4da" kind="marble" />
 		<Wall s={[.2, 5.2, 8]} p={[-6, 2.6, 0]} c={o.wall ?? '#efe6d4'} kind="panel" />
@@ -390,7 +390,7 @@ const Mansion: SetDef['C'] = ({o, t}) => (
 
 const Jet: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={['#9fcff2']} />
+		<Bg c={'#9fcff2'} />
 		<hemisphereLight args={['#fff6e6', '#5a4a3a', 1.0]} />
 		<directionalLight position={[2, 3, 2]} intensity={.6} color="#fff4e0" />
 		{/* the cabin: a carpeted aisle, curved walls with oval windows, a curved ceiling with a light strip */}

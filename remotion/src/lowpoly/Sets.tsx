@@ -1,4 +1,5 @@
 import React, {useMemo} from 'react';
+import {useThree} from '@react-three/fiber';
 import * as THREE from 'three';
 import {finish, rounded, glass} from './Finish';
 import * as D from './Detail';
@@ -40,6 +41,19 @@ export const kf = (v: number | [number, number][] | undefined, t: number, dflt =
 	return v[v.length - 1][1];
 };
 
+// The sky colour and the haze. They belong to the scene, not to the set's group (a
+// <color attach="background"> inside a group sets group.background, which three.js ignores,
+// so every set used to show the dark page behind the canvas and no haze at all).
+export const Bg: React.FC<{c: string}> = ({c}) => {
+	const scene = useThree((s) => s.scene);
+	React.useLayoutEffect(() => { scene.background = new THREE.Color(c); return () => { scene.background = null; }; }, [scene, c]);
+	return null;
+};
+export const Fog: React.FC<{c: string; near: number; far: number}> = ({c, near, far}) => {
+	const scene = useThree((s) => s.scene);
+	React.useLayoutEffect(() => { scene.fog = new THREE.Fog(c, near, far); return () => { scene.fog = null; }; }, [scene, c, near, far]);
+	return null;
+};
 export const flat = (color: string, emissive = '#000000') => finish(color, emissive);
 export const glow = (color: string) => flat('#000000', color);
 let seed = 7;
@@ -104,7 +118,7 @@ export const Room: React.FC<{wall: string; floor: string; w?: number; d?: number
 export const Chair: React.FC<{p: V3; r?: number; c?: string}> = ({p, r = 0, c = '#1b1b22'}) => <D.OfficeChair p={p} r={r} c={c} />;
 const Monitor: React.FC<{p: V3; r?: number; glowColor?: string}> = ({p, r = 0, glowColor = '#7fc8f8'}) => <D.Monitor p={p} r={r} glowColor={glowColor} />;
 
-export const Skyline: React.FC<{z?: number; n?: number; tower?: boolean}> = ({z = -14, n = 26, tower = true}) => {
+export const Skyline: React.FC<{z?: number; n?: number; tower?: boolean; lit?: boolean}> = ({z = -14, n = 26, tower = true, lit = true}) => {
 	const blds = useMemo(() => { seed = 11; return Array.from({length: n}, (_, i) => ({x: -13 + i * (27 / n) + rnd() * .3, h: 1.5 + rnd() * 5.5, w: .7 + rnd() * .5, c: ['#27324f', '#2e3b5c', '#222a42'][i % 3], win: Array.from({length: 14}, () => [rnd() - .5, rnd() < .45] as [number, boolean])})); }, [n]);
 	return (
 		<group position={[0, 0, z]}>
@@ -114,7 +128,7 @@ export const Skyline: React.FC<{z?: number; n?: number; tower?: boolean}> = ({z 
 						<Box s={[b.w + .08, .1, b.w + .08]} p={[0, b.h + .05, 0]} c="#1a2036" />
 						{b.h > 4 ? <Box s={[b.w * .6, b.h * .12, b.w * .6]} p={[0, b.h * 1.06 + .1, 0]} c={b.c} /> : null}
 						{b.h > 5.5 ? <Box s={[.03, .8, .03]} p={[0, b.h * 1.12 + .5, 0]} c="#888" /> : null}
-					{b.win.slice(0, Math.floor(b.h * 2)).map(([x, on], k) => on ? (
+					{b.win.slice(0, Math.floor(b.h * 2)).map(([x, on], k) => on && lit ? (
 						<mesh key={k} position={[x * b.w * .6, .4 + k * .45, b.w / 2 + .01]} material={glow('#ffcf7a')}><planeGeometry args={[.12, .16]} /></mesh>) : null)}
 				</group>
 			))}
@@ -178,7 +192,7 @@ export const WindowView: React.FC<{w: number; h: number; p: V3; time?: string; s
 
 const Office: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={['#1d2236']} />
+		<Bg c={'#1d2236'} />
 		<Light warm time={o.time} />
 		<Room wall={o.wall ?? '#d9cdb8'} floor="#6b5a4a" o={o} decor={[-2.5, -1.5, -.5, .5, 1.5, 2.5, 3.2, 4.6, -4.6]} fk="wood" />
 		<WindowView w={6} h={2.6} p={[0, 2.4, -3.38]} time={o.time ?? 'dusk'} seed={o.variant ?? 1} />
@@ -207,7 +221,7 @@ const Office: SetDef['C'] = ({o, t}) => (
 
 const Boardroom: SetDef['C'] = ({o}) => (
 	<group>
-		<color attach="background" args={['#161a28']} />
+		<Bg c={'#161a28'} />
 		<Light warm time={o.time} />
 		<Room wall={o.wall ?? '#4a5070'} floor="#2b2f3d" o={o} decor={[-1.6, -1.2, 0, 1.2, 1.6]} fk="carpet" />
 		<pointLight position={[0, 3.4, -.4]} intensity={9} distance={9} color="#fff0dc" />
@@ -234,7 +248,7 @@ const Store: SetDef['C'] = ({o}) => {
 	const pal = o.products ?? ['#e63946', '#f4a261', '#2a9d8f', '#e9c46a', '#8d99ae', '#457b9d'];
 	return (
 		<group>
-			<color attach="background" args={['#1a1d2a']} />
+			<Bg c={'#1a1d2a'} />
 			<Light warm />
 			<Room wall={o.wall ?? '#e9e4da'} floor="#cfc7b8" w={14} d={9} o={o} fk="tile" />
 			{[-3.6, -1.2, 3.6].map((x, k) => (
@@ -273,7 +287,7 @@ const AisleSet: SetDef['C'] = ({o, t}) => {
 	}, [tapes]);
 	return (
 		<group>
-			<color attach="background" args={['#0b0d16']} />
+			<Bg c={'#0b0d16'} />
 			<hemisphereLight args={['#fff6e0', '#1b2340', .25 + .75 * lights]} />
 			<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -3]} receiveShadow material={flat(o.wall ?? '#24356b')}><planeGeometry args={[6, 16]} /></mesh>
 			{[-1, 1].map((s) => <Box key={s} s={[.3, 1.9, 12.4]} p={[s * 1.7, .95, -4]} c={o.accent ?? '#1b3f99'} />)}
@@ -295,8 +309,8 @@ const Street: SetDef['C'] = ({o}) => {
 	const night = (o.time ?? 'night') === 'night', road = o.road !== false;
 	return (
 		<group>
-			<color attach="background" args={[SKY[o.time ?? 'night']]} />
-			<fog attach="fog" args={[SKY[o.time ?? 'night'], 10, 30]} />
+			<Bg c={SKY[o.time ?? 'night']} />
+			<Fog c={SKY[o.time ?? 'night']} near={10} far={30} />
 			<Light time={o.time ?? 'night'} />
 			<Floor c={night ? '#2a3047' : '#8a8f99'} s={60} />
 			{/* pavement where the cast stands (with its kerb), the road behind it, pavement beyond */}
@@ -323,7 +337,7 @@ const Street: SetDef['C'] = ({o}) => {
 				{[7.6, 8.4].map((x) => <D.Bollard key={x} p={[x, .12, -5.45]} />)}
 			</> : null}
 			<Tree p={[-3, 0, -2.55]} /><Tree p={[2.4, 0, -2.55]} s={1.2} /><Tree p={[6.5, 0, -2.55]} s={.9} />
-			<Skyline tower={o.sign === undefined} />
+			<Skyline tower={o.sign === undefined && road} lit={(o.time ?? 'night') !== 'day'} />
 		</group>
 	);
 };
@@ -348,7 +362,7 @@ const Storefront: SetDef['C'] = ({o, t}) => {
 
 const Warehouse: SetDef['C'] = ({t}) => (
 	<group>
-		<color attach="background" args={['#1c1f26']} />
+		<Bg c={'#1c1f26'} />
 		<Light k={.9} />
 		<Room wall="#6d6a63" floor="#8a8781" w={16} d={10} h={6} fk="concrete" wk="metal" />
 		{[-4.5, -1.5, 1.5, 4.5].map((x) => (
@@ -383,7 +397,7 @@ const Warehouse: SetDef['C'] = ({t}) => (
 
 const Factory: SetDef['C'] = ({t}) => (
 	<group>
-		<color attach="background" args={['#1a1c22']} />
+		<Bg c={'#1a1c22'} />
 		<Light k={.85} />
 		<Room wall="#4b5058" floor="#5a5d63" w={16} d={10} h={6} fk="concrete" wk="metal" />
 		<group position={[0, 0, -1.6]}><D.Conveyor len={9} /></group>
@@ -412,7 +426,7 @@ const TradingFloor: SetDef['C'] = ({o, t}) => {
 	tick.wrapS = THREE.RepeatWrapping; tick.offset.x = (t * .05) % 1;
 	return (
 		<group>
-			<color attach="background" args={['#0d1018']} />
+			<Bg c={'#0d1018'} />
 			<Light k={.8} />
 			<Room wall="#1f2433" floor="#2a2e38" w={16} d={10} h={5} fk="carpet" />
 			{[-2.6, 0, 2.6].map((z, row) => [-4, -2, 0, 2, 4].map((x, k) => (
@@ -438,7 +452,7 @@ const TradingFloor: SetDef['C'] = ({o, t}) => {
 
 const Home: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={['#1d1a24']} />
+		<Bg c={'#1d1a24'} />
 		<Light warm time={o.time ?? 'night'} k={1.15} />
 		<pointLight position={[-.4, 1.8, .2]} intensity={5} distance={6} color="#ffe2b8" />
 		<Room wall={o.wall ?? '#b89f87'} floor="#7a5c44" o={o} decor={[1.6, -.4, -1.2, .4, -4.5]} fk="wood" />
@@ -489,8 +503,8 @@ const City: SetDef['C'] = ({o}) => {
 	}, []);
 	return (
 		<group>
-			<color attach="background" args={[SKY[o.time ?? 'dusk']]} />
-			<fog attach="fog" args={[SKY[o.time ?? 'dusk'], 15, 55]} />
+			<Bg c={SKY[o.time ?? 'dusk']} />
+			<Fog c={SKY[o.time ?? 'dusk']} near={15} far={55} />
 			<Light time={o.time ?? 'dusk'} />
 			<Floor c={night ? '#1d2235' : '#6b7080'} s={120} />
 			<instancedMesh ref={ref} args={[undefined, undefined, N * N]} castShadow><primitive object={rounded([1, 1, 1])} attach="geometry" /><meshStandardMaterial roughness={.72} /></instancedMesh>
@@ -514,7 +528,7 @@ const MapRoom: SetDef['C'] = ({o, t}) => {
 	}, [lit, order, o.accent, t]);
 	return (
 		<group>
-			<color attach="background" args={['#0c0f1c']} />
+			<Bg c={'#0c0f1c'} />
 			<hemisphereLight args={['#8a9bdc', '#120f1c', .7]} />
 			<directionalLight position={[2, 7, 3]} intensity={.9} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} />
 			<pointLight position={[0, 1.2, 0]} intensity={2 + 10 * lit} distance={9} color={o.accent ?? '#ffc94a'} />
@@ -526,7 +540,7 @@ const MapRoom: SetDef['C'] = ({o, t}) => {
 
 const Courtroom: SetDef['C'] = ({o}) => (
 	<group>
-		<color attach="background" args={['#1a1612']} />
+		<Bg c={'#1a1612'} />
 		<Light warm k={.9} />
 		<Room wall={o.wall ?? '#7a5a3e'} floor="#5a4330" o={o} decor={[0, -.6, .6]} fk="wood" wk="panel" />
 		<Box s={[3.4, 1.3, .9]} p={[0, .65, -2.4]} c="#4a2f1e" /><Box s={[3.6, .12, 1]} p={[0, 1.36, -2.4]} c="#3a2416" />
@@ -567,7 +581,7 @@ const Vault: SetDef['C'] = ({o, t}) => {
 	const bricks = useMemo(() => { const out: V3[] = []; for (let y = 0; y < 6; y++) for (let r = 0; r < 4; r++) for (let c = 0; c < 8; c++) out.push([-1.4 + c * .4, .86 + y * .1, -1.1 + r * .2]); return out; }, []);
 	return (
 		<group>
-			<color attach="background" args={['#14161c']} />
+			<Bg c={'#14161c'} />
 			<Light warm k={.85} />
 			<Room wall={o.wall ?? '#4a4e57'} floor="#3a3d45" o={o} decor={[2.8, 2, -4, -3, -2, -1]} fk="concrete" wk="concrete" />
 			<group position={[2.8, 0, -3.3]}><Cyl r={1.3} h={.3} p={[0, 1.5, 0]} c="#9aa0aa" n={40} rot={[Math.PI / 2, 0, 0]} /><Cyl r={.25} h={.4} p={[0, 1.5, .2]} c="#c9cfd8" n={24} rot={[Math.PI / 2, 0, 0]} /></group>
@@ -596,7 +610,7 @@ const Vault: SetDef['C'] = ({o, t}) => {
 
 const Keynote: SetDef['C'] = ({o}) => (
 	<group>
-		<color attach="background" args={['#05060b']} />
+		<Bg c={'#05060b'} />
 		<hemisphereLight args={['#6f7bb0', '#05060b', .4]} />
 		<spotLight position={[0, 6, 4]} angle={.45} penumbra={.6} intensity={80} distance={14} castShadow />
 		<Floor c="#14161f" />
@@ -618,7 +632,7 @@ const Keynote: SetDef['C'] = ({o}) => (
 
 const Restaurant: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={['#1c1612']} />
+		<Bg c={'#1c1612'} />
 		<Light warm time={o.time ?? 'evening'} k={.9} />
 		<Room wall={o.wall ?? '#a8573a'} floor="#4a3a2a" o={o} decor={[0, -1.5, 1.5, -2.2, 2.2]} fk="wood" wk="brick" />
 		{[[-2.6, -1.2], [0, -1.6], [2.6, -1.2], [-1.3, .9], [1.3, .9]].map(([x, z], i) => (
@@ -648,7 +662,7 @@ const Restaurant: SetDef['C'] = ({o, t}) => (
 
 const Airport: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={[SKY[o.time ?? 'day']]} />
+		<Bg c={SKY[o.time ?? 'day']} />
 		<Light time={o.time ?? 'day'} />
 		<Floor c={o.floor ?? '#b8bcc4'} s={60} kind="tile" />
 		<Box s={[16, .2, .2]} p={[0, 3.6, -3]} c="#5a606b" />
@@ -670,7 +684,7 @@ const Airport: SetDef['C'] = ({o, t}) => (
 
 const Bank: SetDef['C'] = ({o}) => (
 	<group>
-		<color attach="background" args={['#1a1a1e']} />
+		<Bg c={'#1a1a1e'} />
 		<Light warm k={.95} />
 		<Room wall={o.wall ?? '#cbbf9e'} floor="#8a8070" o={o} decor={[-2.4, -.8, .8, 2.4, -4.6, 4.6]} fk="marble" wk="panel" />
 		{[-3.6, 3.6].map((x) => <group key={x} position={[x, 0, -2.2]}><D.Column h={4.2} /></group>)}
@@ -692,7 +706,7 @@ const Bank: SetDef['C'] = ({o}) => (
 
 const CarLot: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={[SKY[o.time ?? 'day']]} />
+		<Bg c={SKY[o.time ?? 'day']} />
 		<Light time={o.time ?? 'day'} />
 		<Floor c="#6b7080" s={80} kind="asphalt" />
 		{[-6, -3, 0, 3, 6].map((x, i) => [-2.6, -5].map((z, k) => <Prop key={`${x}${z}`} p={{type: 'car', pos: [x, z], rot: Math.PI / 2, color: ['#c1272d', '#e9edf5', '#1d4e89', '#2b2b30', '#e9c46a', '#2a9d8f'][(i + k * 2) % 6]}} t={t} />))}
@@ -711,7 +725,7 @@ const CarLot: SetDef['C'] = ({o, t}) => (
 
 const DataCenter: SetDef['C'] = ({t}) => (
 	<group>
-		<color attach="background" args={['#070a10']} />
+		<Bg c={'#070a10'} />
 		<hemisphereLight args={['#8aa6dc', '#1a2030', 1.0]} />
 		<Floor c="#2a3142" kind="tile" />
 		{[0, -2.5, -5].map((z) => <mesh key={`l${z}`} position={[0, 3, z]} material={glow('#cfe0ff')}><primitive object={rounded([.6, .04, 1.6])} attach="geometry" /></mesh>)}
@@ -726,8 +740,8 @@ const DataCenter: SetDef['C'] = ({t}) => (
 
 const Port: SetDef['C'] = ({o, t}) => (
 	<group>
-		<color attach="background" args={[SKY[o.time ?? 'dusk']]} />
-		<fog attach="fog" args={[SKY[o.time ?? 'dusk'], 20, 60]} />
+		<Bg c={SKY[o.time ?? 'dusk']} />
+		<Fog c={SKY[o.time ?? 'dusk']} near={20} far={60} />
 		<Light time={o.time ?? 'dusk'} />
 		<Floor c="#6a6e76" s={80} />
 		<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, .02, -9]} material={flat('#2a4a6a')}><planeGeometry args={[80, 10]} /></mesh>

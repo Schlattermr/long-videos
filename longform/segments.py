@@ -142,7 +142,8 @@ def scene_props(ep: Episode, seg: dict) -> dict:
             actors.append(spec)
         shot = {"start": clk.start, "end": clk.end, "set": sh.get("set", "office"),
                 "opts": looks.dress(sh.get("opts", {}), sh.get("set", "office"), ep.slug, look),
-                "camera": sh.get("camera", {}), "actors": actors, "props": sh.get("props", []),
+                # the city is an aerial view of towers with nobody in it: anyone cast there would stand inside a tower
+                "camera": sh.get("camera", {}), "actors": [] if sh.get("set") == "city" else actors, "props": sh.get("props", []),
                 "whip_in": (beat.get("edit") or {}).get("transition") == "whip" and k > 0}
         # A long beat cuts to a second angle near its middle (on a word), so nothing sits still.
         second = None
