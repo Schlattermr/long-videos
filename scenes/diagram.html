@@ -581,7 +581,8 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
         }
       }
       for (const R of routes) {
-        const u = ease(clamp((t - R.r.at) / 1.4));
+        // drawn in time to land well before the beat ends (quicker on a short beat)
+        const dur = clamp(b.end - R.r.at - .8, .5, 1.4), u = ease(clamp((t - R.r.at) / dur));
         // the great circle on screen, lifted into an arc
         const sp = R.pts.map(p => toScreen(p, c));
         const [x0, y0] = sp[0], [x1, y1] = sp[sp.length - 1], len = Math.hypot(x1 - x0, y1 - y0) || 1;
@@ -597,10 +598,11 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
         R.line.setAttribute("d", d); R.shade.setAttribute("d", d);
         const on = t >= R.r.at ? s : 0;
         R.line.setAttribute("opacity", on); R.shade.setAttribute("opacity", on);
-        const dp = u >= 1 ? at(((t - R.r.at - 1.4) * .35) % 1) : tip;
+        const dp = tip;   // the dot rides the tip and stays on the destination once it lands
         R.dot.setAttribute("cx", dp[0].toFixed(2)); R.dot.setAttribute("cy", dp[1].toFixed(2)); R.dot.setAttribute("opacity", on);
+        R.dot.setAttribute("r", 10 + 7 * decay(t - R.r.at - dur, .45));   // a little bump as it arrives
         if (R.lab) {
-          const mid = lift[Math.round((lift.length - 1) / 2)], v = clamp((t - R.r.at - 1) / .35);
+          const mid = lift[Math.round((lift.length - 1) / 2)], v = clamp((t - R.r.at - dur * .7) / .35);
           R.lab.style.opacity = v;
           R.lab.style.left = clamp(mid[0] - R.lab.offsetWidth / 2, 20, W - R.lab.offsetWidth - 20) + "px";
           // above the arc, or under it when the title is in the way
