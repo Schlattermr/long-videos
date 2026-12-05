@@ -346,7 +346,8 @@ def screen_texts(shot: dict) -> list:
         return head + [f"card: {e.get('date', '')}: {e.get('text', '')}" + (f" / {e['value']}" if e.get("value") else "") for e in shot.get("events") or []]
     if k == "chart":
         pre, suf = shot.get("prefix", ""), shot.get("suffix", "")
-        return head + [f"point: {p.get('label', '')} = {pre}{p.get('value', '')}{suf}" for p in shot.get("points") or []] \
+        num = lambda v: f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)   # noqa: E731
+        return head + [f"point: {p.get('label', '')} = {pre}{num(p.get('value', ''))}{suf}" for p in shot.get("points") or []] \
             + [f"note: {n.get('text', '')}" for n in shot.get("notes") or []]
     if k == "web":
         return head + [f"card: {n.get('label', '')}" + (f" ({n['role']})" if n.get("role") else "") for n in shot.get("nodes") or []] \

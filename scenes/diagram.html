@@ -574,6 +574,8 @@ function buildChart(b, i) {
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
   const pts = union(i, "points", p => p.label + "|" + p.value), mine = new Map((b.points ?? []).map(p => [p.label + "|" + p.value, p]));
+  // this beat's point k, in the run's points (a building chart's earlier points are the first beat's copies)
+  const runIdx = k => { const q = (b.points ?? [])[k]; return q ? pts.findIndex(p => p.label + "|" + p.value === q.label + "|" + q.value) : -1; };
   const SX = 170, SY = top + 6, SW = W - 340, SH = H - 40 - SY;
   const sheet = el("div", `position:absolute;left:${SX}px;top:${SY}px;width:${SW}px;height:${SH}px;filter:drop-shadow(0 14px 16px rgba(0,0,0,.42))`,
     `<div style="position:absolute;inset:0;clip-path:${torn(i * 7 + 3, .6)};background:#f6f3ea;background-image:linear-gradient(#c9d7e8 2px,transparent 2px),linear-gradient(90deg,#c9d7e8 2px,transparent 2px);background-size:46px 46px"></div>`, view);
@@ -590,17 +592,17 @@ function buildChart(b, i) {
   // axes and the scale, in ink
   svgEl("path", { d: `M${X0},${Y0 - 20} L${X0},${Y1} L${X1 + 30},${Y1}`, fill: "none", stroke: INK, "stroke-width": 5, "stroke-linecap": "round" }, svg);
   for (let v = lo; v <= hiV + 1e-9; v += step) {
-    const lab = el("div", `position:absolute;right:${W - X0 + 18}px;top:${py(v) - 26}px;font-family:Caveat;font-size:42px;color:${INK};white-space:nowrap`, esc(fmt(v)), view);
-    lab.style.textAlign = "right";
+    const lab = el("div", `position:absolute;top:${py(v) - 26}px;font-family:Caveat;font-size:42px;color:${INK};white-space:nowrap`, esc(Math.abs(v) < 1e-9 ? "0" : fmt(v)), view);
+    lab.style.left = (X0 - 18 - lab.offsetWidth) + "px";   // right-aligned to the axis (the view has no width for "right:")
     svgEl("path", { d: `M${X0 - 12},${py(v)} L${X0},${py(v)}`, stroke: INK, "stroke-width": 4 }, svg);
   }
   const every = Math.max(1, Math.ceil(pts.length / (bars ? 8 : 9)));
   const show = pts.map(p => mine.get(p.label + "|" + p.value));   // this beat's (null: a later beat's)
   const xlabs = pts.map((p, k) => (k % every === 0 || k === pts.length - 1) && show[k] ? el("div", `position:absolute;left:${px(k) - 80}px;top:${Y1 + 14}px;width:160px;text-align:center;
     font-family:Caveat;font-size:42px;color:${INK};opacity:0`, esc(p.label), view) : null);
-  const keyK = new Set([0, pts.length - 1, vals.indexOf(Math.max(...vals)), b.highlight ? b.highlight.i : -1]);
+  const keyK = new Set([0, pts.length - 1, vals.indexOf(Math.max(...vals)), b.highlight ? runIdx(b.highlight.i) : -1]);
   const vlabs = pts.map((p, k) => show[k] && (bars || keyK.has(k)) ? el("div", `position:absolute;left:${px(k) - 120}px;width:240px;text-align:center;font-family:Anton;font-size:${bars ? 44 : 40}px;
-    color:${k === (b.highlight?.i ?? -1) ? RED : INK};opacity:0`, esc(fmt(p.value)), view) : null);
+    color:${b.highlight && k === runIdx(b.highlight.i) ? RED : INK};opacity:0`, esc(fmt(p.value)), view) : null);
   const at = k => show[k] ? show[k].at : Infinity;
   if (bars) {
     const pat = svgEl("pattern", { id: `hatch${i}`, width: 16, height: 16, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, svgEl("defs", {}, svg));
@@ -640,8 +642,10 @@ function buildChart(b, i) {
       line.setAttribute("d", d);
       dots.forEach((c, k) => c && c.setAttribute("opacity", at(k) <= t ? 1 : 0));
       xlabs.forEach((e, k) => e && (e.style.opacity = clamp((t - at(k)) / .3)));
-      vlabs.forEach((e, k) => { if (!e) return; e.style.top = (py(pts[k].value) - (pts[k].value >= (pts[k + 1]?.value ?? -Infinity) ? 66 : -16)) + "px"; e.style.opacity = clamp((t - at(k) - .2) / .3); });
       const lastAt = Math.max(...pts.map((_, k) => isFinite(at(k)) ? at(k) : -Infinity));
+      // a value label waits while the riding tag is on its point (the last one: until the tag goes)
+      vlabs.forEach((e, k) => { if (!e) return; e.style.top = (py(pts[k].value) - (pts[k].value >= (pts[k + 1]?.value ?? -Infinity) ? 66 : -16)) + "px";
+        e.style.opacity = at(k) === lastAt && shownN > 1 ? clamp((t - lastAt - .7) / .3) : clamp((t - at(k) - .2) / .3) * (shownN > 1 && tip && Math.abs(tip[0] - px(k)) < 160 && t < lastAt + .6 ? 0 : 1); });
       if (tip && shownN > 1) {
         tag.textContent = money(tv, b.prefix, b.suffix, vals.some(v => v % 1) ? 1 : 0);
         tag.style.left = (tip[0] + 18) + "px"; tag.style.top = (tip[1] - 74) + "px";
@@ -652,7 +656,7 @@ function buildChart(b, i) {
   // notes pinned to points, with a hand-drawn arrow; the point that matters circled
   const nsvg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
   (b.notes ?? []).forEach((nt, k) => {
-    const p = pts.indexOf(b.points[nt.point]); if (p < 0) return;
+    const p = runIdx(nt.point); if (p < 0) return;
     const x = px(p), y = bars ? py(pts[p].value) - 70 : py(pts[p].value);
     const note = el("div", `position:absolute;background:#ffe066;color:${INK};font-family:Caveat;font-size:46px;line-height:1;padding:14px 18px;max-width:300px;
       filter:drop-shadow(0 8px 8px rgba(0,0,0,.32))`, esc(nt.text), view);
@@ -665,7 +669,7 @@ function buildChart(b, i) {
     drawOn(arrow, nt.at + .35, .4);
   });
   if (b.highlight) {
-    const p = pts.indexOf(b.points[b.highlight.i]);
+    const p = runIdx(b.highlight.i);
     if (p >= 0) drawOn(svgEl("path", { d: ringPath(px(p), bars ? py(pts[p].value) - 30 : py(pts[p].value), 70, 58), fill: "none", stroke: MARK, "stroke-width": 8, "stroke-linecap": "round" }, nsvg), b.highlight.at, .55);
   }
   const EV = pts.map((p, k) => show[k] && !bars ? [at(k), px(k), py(p.value), 1.12] : null).filter(Boolean);
@@ -694,7 +698,9 @@ function buildWeb(b, i) {
   view.appendChild(strLayer);
   const tagLayer = el("div", "position:absolute;inset:0", "", view);
   all.forEach((n0, k) => {
-    const n = mine.get(n0.id); if (!n) return;
+    // every card in the run is measured (and the layout made from all of them, so nothing moves
+    // between beats); a card a later beat adds is taken off again
+    const n = mine.get(n0.id) || n0, later = !mine.has(n0.id);
     const rot = (rnd(k * 3 + 2) - .5) * 6;
     let card;
     if (n.src) {   // a polaroid
@@ -710,7 +716,8 @@ function buildWeb(b, i) {
          ${n.role ? `<div style="font-family:Caveat;font-size:38px;color:#6b6457;margin-top:4px">${esc(n.role)}</div>` : ""}`, cardLayer, k * 13 + 7);
       fit(card.querySelector(".lab"), 36, 22, 240, 130);
     }
-    cards[n.id] = { card, rot, at: n.at, w: card.offsetWidth, h: card.offsetHeight };
+    cards[n.id] = { card, rot, at: n.at, w: card.offsetWidth, h: card.offsetHeight, later };
+    if (later) card.remove();
   });
   // push apart cards that overlap (the ring is flat, cards are tall); the centre stays put
   const ids = Object.keys(cards), GAP = 46, LO = top + 60, HI = H - 30;
@@ -733,11 +740,12 @@ function buildWeb(b, i) {
   }
   ids.forEach(id => {
     const c = cards[id], [x, y] = pos[id], { w, h } = c;
+    Object.assign(c, { x, y, pin: [x - 3, y - h / 2 - 12] });
+    if (c.later) return;
     c.card.style.left = (x - w / 2) + "px"; c.card.style.top = (y - h / 2) + "px";
     slapIn(c.card, c.at, c.rot);
     const pin = el("div", `position:absolute;left:${x - 23}px;top:${y - h / 2 - 34}px`, pinSvg(RED, 46), tagLayer);
     UPDATES.push(t => { const u = clamp((t - c.at - .3) / .3); pin.style.opacity = u > 0 ? 1 : 0; pin.style.transform = `translateY(${-30 * (1 - ease(u))}px)`; });
-    Object.assign(c, { x, y, pin: [x - 3, y - h / 2 - 12] });
   });
   (b.strings ?? []).forEach((s, k) => {
     const a = cards[s.from], z = cards[s.to]; if (!a || !z) return;

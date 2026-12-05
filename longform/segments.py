@@ -752,6 +752,7 @@ def sound_events(ep: Episode) -> list:
                 ev.append((t0 - .2, "whoosh"))
         elif seg["kind"] == "diagram":
             for b in diagram_data(ep, seg)["beats"]:
+                mark = len(ev)
                 for n in b.get("nodes", []):
                     ev.append((t0 + n["at"], "pin" if b["kind"] == "web" else "click"))
                 for x in b.get("links", []):
@@ -779,6 +780,9 @@ def sound_events(ep: Episode) -> list:
                     ev.append((t0 + c["at"], "slap"))
                 for r in b.get("routes", []):
                     ev.append((t0 + r["at"], "whoosh"))
+                # what a building beat carries over from the one before is already up (its "at" is
+                # before the beat): it makes no sound again
+                ev[mark:] = [e for e in ev[mark:] if e[0] >= t0 + b["start"] - .05]
         else:
             data, _ = board_data(ep, seg, None)
             for b in data["beats"]:

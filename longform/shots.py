@@ -549,7 +549,9 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
         if k == "web":
             ids = {n.get("id") for n in part if isinstance(n, dict)}
             rest["links"] = [x for x in _dicts(shot.get("links")) if x.get("from") in ids and x.get("to") in ids][:1]
-        return {"kind": k, "title": _short(shot.get("title"), 90) or line, **rest, CONTENT[k]: part if len(part) >= (2 if k in ("chart", "stack") else 1) else []}
+        part = part if len(part) >= (2 if k in ("chart", "stack") else 1) else []
+        title = _short(shot.get("title"), 90) or ("" if part else line)   # the line only when nothing else is left
+        return {"kind": k, **({"title": title} if title else {}), **rest, CONTENT[k]: part}
     texts = []
     for it in (shot or {}).get("items") or []:
         if not isinstance(it, dict) or it.get("type") in ("photo", "chapter", "title"):
