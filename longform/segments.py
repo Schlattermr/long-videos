@@ -79,13 +79,23 @@ class Clock:
         return round(self.s + self.n - self.seg, 3)
 
 
+DIAGRAM_KINDS = ("flow", "map")
+
+
+def seg_kind(shot) -> str:
+    """Which renderer draws a shot: "scene" (3D), "diagram" (money flows and maps) or "board"
+    (everything else). Consecutive beats of one segment kind are one segment."""
+    k = (shot or {}).get("kind") if isinstance(shot, dict) else None
+    return "scene" if k == "scene" else "diagram" if k in DIAGRAM_KINDS else "board"
+
+
 def plan_segments(ep: Episode) -> list:
     """[{kind, beats: [(bid, beat, timeline entry)], start, end}] in order."""
     tl = {t["id"]: t for t in ep.load("timeline.json")}
     segs = []
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)
-        kind = "scene" if (beat.get("shot") or {}).get("kind") == "scene" else "board"
+        kind = seg_kind(beat.get("shot"))
         if not segs or segs[-1]["kind"] != kind:
             segs.append({"kind": kind, "beats": []})
         segs[-1]["beats"].append((bid, beat, tl[bid]))
@@ -386,6 +396,180 @@ def render_board(ep: Episode, seg: dict, out: Path, print_png: Path | None) -> P
     return raw
 
 
+# ---------------------------------------------------------------- diagram segments (money flows, maps)
+
+# Diagram colours per look: a dark background (or paper, for the light looks), money in the
+# channel's yellow
+DIAGRAM_DARK = {"bg": "#111722", "panel": "#1d2635", "ink": "#f4f1ea", "muted": "#9aa5b5", "accent": "#f5c518",
+                "line": "#33415a", "land": "#2a3549", "border": "#43526d", "ocean": "#0d131d", "grid": "#1a2333"}
+DIAGRAM_LIGHT = {"bg": "#f1ebdf", "panel": "#fffaf0", "ink": "#1d1b19", "muted": "#6b6457", "accent": "#d99a00",
+                 "line": "#d8cdb8", "land": "#e2d8c4", "border": "#b9ab90", "ocean": "#c9d6dc", "grid": "#b9c8cf"}
+LIGHT_LOOKS = ("clean", "sunset", "retro")
+WORLD = ROOT / "node_modules" / "world-atlas" / "countries-50m.json"
+
+
+def _ordered(shot: dict) -> list:
+    """A diagram's pieces in the order they come on when the script doesn't time them: a flow's
+    links each after the two things they join; a map's countries, then places, then routes."""
+    out = []
+    if shot.get("kind") == "flow":
+        nodes = {n["id"]: n for n in shot.get("nodes") or []}
+        for link in shot.get("links") or []:
+            for end in (link.get("from"), link.get("to")):
+                if end in nodes and not any(x is nodes[end] for x in out):
+                    out.append(nodes[end])
+            out.append(link)
+        out += [n for n in nodes.values() if not any(x is n for x in out)]
+    else:
+        out = list(shot.get("countries") or []) + list(shot.get("places") or []) + list(shot.get("routes") or [])
+    return out
+
+
+def diagram_data(ep: Episode, seg: dict) -> dict:
+    from . import geo
+    timing = ep.load("audio/timing.json")
+    look = looks.look_for(ep.slug, ep.load("script.json"))
+    beats, lons, prev = [], [], None
+    for bid, beat, t in seg["beats"]:
+        clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
+        shot = copy.deepcopy(beat.get("shot") or {})
+        order = _ordered(shot)
+        for i, piece in enumerate(order):
+            piece["_at"] = clk.at(piece, i, len(order))
+        # every piece has time to finish drawing before the beat ends (a late "on" word or "at": 1 would cut it off)
+        late = lambda at, need: round(min(at, max(clk.start, clk.end - need)), 3)   # noqa: E731
+        b = {"start": clk.start, "end": clk.end, "kind": shot.get("kind"), "title": str(shot.get("title") or ""),
+             "title_at": clk.start}
+        if shot.get("kind") == "flow":
+            nodes = [{"id": n["id"], "label": n.get("label", ""), "value": str(n.get("value") or ""),
+                      "icon": n.get("icon", ""), "at": late(n["_at"], 1.2)} for n in shot.get("nodes") or []]
+            when = {n["id"]: n["at"] for n in nodes}
+            links = [{"from": x["from"], "to": x["to"], "amount": num_or_none(x.get("amount")), "label": str(x.get("label") or ""),
+                      # a link never starts before both of its ends are on screen
+                      "at": late(max(x["_at"], when.get(x["from"], 0) + .35, when.get(x["to"], 0) + .35), 1.6)}
+                     for x in shot.get("links") or [] if x.get("from") in when and x.get("to") in when]
+            # building on the flow before it: what was already there stays put, and the change is a cut
+            if prev and prev.get("kind") == "flow" and {n["id"] for n in prev["nodes"]} & set(when):
+                had = {n["id"]: n["label"] for n in prev["nodes"]}
+                for n in nodes:
+                    if had.get(n["id"]) == n["label"]:
+                        n["at"] = when[n["id"]] = round(clk.start - 5, 3)
+                old = {(x["from"], x["to"]) for x in prev["links"]}
+                for x in links:
+                    if (x["from"], x["to"]) in old:
+                        x["at"] = round(clk.start - 5, 3)
+                b["cut"] = True
+            b.update(nodes=nodes, links=links)
+            hl = shot.get("highlight")
+            if hl in when:
+                b["highlight"] = {"id": hl, "at": late(max(clk.at({"at": .75}), max([x["at"] for x in links] or [0]) + .9), .8)}
+        else:
+            places = []
+            for p in shot.get("places") or []:
+                if isinstance(p.get("lat"), (int, float)) and isinstance(p.get("lon"), (int, float)):
+                    places.append({"label": p.get("label", p.get("name", "")), "value": str(p.get("value") or ""),
+                                   "lat": p["lat"], "lon": p["lon"], "at": late(p["_at"], 1.2)})
+            names = [str(p.get("name")) for p in shot.get("places") or [] if isinstance(p.get("lat"), (int, float))]
+            routes = []
+            for r in shot.get("routes") or []:
+                if r.get("from") in names and r.get("to") in names and r["from"] != r["to"]:
+                    a, z = names.index(r["from"]), names.index(r["to"])
+                    routes.append({"from": a, "to": z, "label": str(r.get("label") or ""),
+                                   "at": late(max(r["_at"], places[a]["at"] + .3, places[z]["at"] + .3), 2.2)})
+            countries = [{"name": c["name"], "label": str(c.get("label") or ""), "at": late(c["_at"], 1.2)}
+                         for c in shot.get("countries") or [] if c.get("name") in geo.countries()]
+            if places or countries:
+                lons.append([p["lon"] for p in places] + [geo.countries()[c["name"]]["lon"] for c in countries])
+            if prev and prev.get("kind") == "map":   # still on the map from the beat before: no second drop
+                pins = {(p["lat"], p["lon"]) for p in prev["places"]}
+                for p in places:
+                    if (p["lat"], p["lon"]) in pins:
+                        p["at"] = round(clk.start - 5, 3)
+                lit = {c["name"] for c in prev["countries"]}
+                for c in countries:
+                    if c["name"] in lit:
+                        c["at"] = round(clk.start - 5, 3)
+            b.update(places=places, routes=routes, countries=countries)
+        if prev and prev.get("kind") == b["kind"] and prev["title"] and prev["title"] == b["title"]:
+            b["title_at"] = round(clk.start - 5, 3)   # the same caption stays up
+        beats.append(b)
+        prev = b
+    data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats,
+            "colors": DIAGRAM_LIGHT if look["name"] in LIGHT_LOOKS else DIAGRAM_DARK,
+            "rotate": map_centre(lons)}
+    return data
+
+
+def num_or_none(v):
+    """A number from 27, "27", "$27", "1.5B" (for a link's thickness), or None."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v
+    m = re.search(r"-?\d[\d,]*\.?\d*", str(v or ""))
+    if not m:
+        return None
+    x = float(m.group(0).replace(",", ""))
+    unit = str(v)[m.end():].strip()[:1].upper()
+    return x * {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}.get(unit, 1)
+
+
+def _wrap(v: float) -> float:
+    return (v + 180) % 360 - 180
+
+
+def _span(lons: list) -> float:
+    """The narrowest stretch of longitude that holds them all (degrees)."""
+    xs = sorted(v % 360 for v in lons)
+    gaps = [(xs[(k + 1) % len(xs)] - xs[k]) % 360 for k in range(len(xs))]
+    return 360 - max(gaps) if len(xs) > 1 else 0.0
+
+
+def map_centre(beats: list) -> float:
+    """The map's centre longitude: one where no map beat's places (and so its routes) are split
+    across the map's edge (Orlando to Paris and Tokyo to Los Angeles both fit with the middle in
+    the Pacific), and, among those, the one that keeps them nearest the middle. 0 with no maps."""
+    beats = [b for b in beats if b]
+    if not beats:
+        return 0.0
+    best = None
+    for c in range(-180, 180, 5):
+        split = cost = 0.0
+        for lons in beats:
+            r = [_wrap(v - c) for v in lons]
+            if max(r) - min(r) > _span(lons) + 1 or max(abs(x) for x in r) > 165:
+                split += 1
+            cost += sum(abs(x) for x in r) / len(r)
+        key = (split, round(cost / 15), abs(c))   # Greenwich in the middle when the rest is equal
+        if best is None or key < best[0]:
+            best = (key, c)
+    return float(best[1])
+
+
+def render_diagram(ep: Episode, seg: dict, out: Path) -> Path:
+    data = diagram_data(ep, seg)
+    proj = out.with_suffix("")
+    shutil.rmtree(proj, ignore_errors=True)
+    (proj / "assets").mkdir(parents=True)
+    shutil.copytree(SCENES / "assets" / "fonts", proj / "assets" / "fonts")
+    nm = ROOT / "node_modules"
+    for src, name in ((nm / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"), (nm / "d3-array" / "dist" / "d3-array.min.js", "d3-array.min.js"),
+                      (nm / "d3-geo" / "dist" / "d3-geo.min.js", "d3-geo.min.js"),
+                      (nm / "topojson-client" / "dist" / "topojson-client.min.js", "topojson-client.min.js")):
+        shutil.copy(src, proj / "assets" / name)
+    if any(b["kind"] == "map" for b in data["beats"]):
+        data["world"] = json.loads(WORLD.read_text())
+    html = (SCENES / "diagram.html").read_text().replace("__DURATION__", f"{data['duration']:.3f}") \
+        .replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    (proj / "index.html").write_text(html)
+    raw = out.with_suffix(".raw.mp4")
+    env = {**os.environ, "HYPERFRAMES_SKIP_SKILLS": "1", "PRODUCER_RENDER_READY_TIMEOUT_MS": "240000"}
+    if headless_shell():
+        env["PRODUCER_HEADLESS_SHELL_PATH"] = headless_shell()
+    hf = ROOT / "node_modules" / ".bin" / "hyperframes"
+    subprocess.run([str(hf), "render", "-q", "standard", "-f", str(FPS), "-w", "3", "--player-ready-timeout", "240000", "-o", str(raw)],
+                   cwd=proj, env=env, check=True)
+    return raw
+
+
 # ---------------------------------------------------------------- all segments
 
 def last_frame(mp4: Path, png: Path) -> Path:
@@ -442,6 +626,18 @@ def sound_events(ep: Episode) -> list:
                     ev.append((t0 + b["start"] - .2, "whoosh"))
             if props["enter"]:
                 ev.append((t0 - .2, "whoosh"))
+        elif seg["kind"] == "diagram":
+            for b in diagram_data(ep, seg)["beats"]:
+                for n in b.get("nodes", []):
+                    ev.append((t0 + n["at"], "click"))
+                for x in b.get("links", []):
+                    ev.append((t0 + x["at"], "cash" if "$" in x["label"] else "whoosh"))
+                for p in b.get("places", []):
+                    ev.append((t0 + p["at"], "pin"))
+                for c in b.get("countries", []):
+                    ev.append((t0 + c["at"], "slap"))
+                for r in b.get("routes", []):
+                    ev.append((t0 + r["at"], "whoosh"))
         else:
             data, _ = board_data(ep, seg, None)
             for b in data["beats"]:
@@ -460,7 +656,7 @@ FADE_IN, FADE_OUT = 1.0, 2.5   # seconds: the episode fades up from black and, a
 
 # Render cost per second of video, in scene-seconds (measured on the runners: about 28 s per second of
 # 3D scene, 3 s per second of board), and each segment's start-up (a browser, a bundle) on top.
-SCENE_COST, BOARD_COST, SEGMENT_COST = 1.0, .11, .5
+SCENE_COST, BOARD_COST, SEGMENT_COST = 1.0, .11, .5   # (diagrams cost about what boards do)
 
 
 def shards(ep: Episode, n: int) -> list:
@@ -508,7 +704,7 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
     """Every segment rendered to segments/NN.mp4 (exact frame count, common encoding).
     only: render just these segment numbers (one machine's share); the rest are skipped."""
     segs = plan_segments(ep)
-    tmpl = {"board": _file_hash(SCENES / "board.html"),
+    tmpl = {"board": _file_hash(SCENES / "board.html"), "diagram": _file_hash(SCENES / "diagram.html"),
             "scene": _sig(*[_file_hash(p) for p in sorted((REMOTION / "src").rglob("*.ts*"))])}
     outs, prev_out = [], None
     for n, seg in enumerate(segs):
@@ -519,7 +715,8 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
             continue
         prev_print = prev_out if (seg["kind"] == "board" and n and segs[n - 1]["kind"] == "scene"
                                   and print_style(seg) != "none") else None
-        spec = scene_props(ep, seg) if seg["kind"] == "scene" else board_data(ep, seg, None)[0]
+        spec = scene_props(ep, seg) if seg["kind"] == "scene" else \
+            diagram_data(ep, seg) if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
         fade = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
             (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "")
         sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None, fade)
@@ -537,6 +734,8 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
             print(f"  segment {n:02d} ({seg['kind']}, {len(seg['beats'])} beats, {seg['frames'] / FPS:.1f}s)", flush=True)
             if seg["kind"] == "scene":
                 raw = render_scene(ep, seg, out)
+            elif seg["kind"] == "diagram":
+                raw = render_diagram(ep, seg, out)
             else:
                 png = last_frame(prev_print, out.with_suffix(".print.png")) if prev_print else None
                 raw = render_board(ep, seg, out, png)

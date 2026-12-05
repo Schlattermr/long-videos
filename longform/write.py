@@ -11,11 +11,15 @@ from . import channel_stats, competition, coverage, imagegen, llm
 from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids, num
 
-VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, or a moment on
-the investigation board (photos, handwriting, stamps, numbers). Use scenes for what people did
-(meetings, decisions, reactions, places) and the board for evidence (real photos of real people
-and places, numbers, charts, dates, quotes). Aim for about 55% scenes and 45% board, mostly in
-runs of 2-5 beats of the same kind (consecutive beats of one kind become one continuous segment).
+VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on
+the investigation board (photos, handwriting, stamps, numbers), a money-flow diagram, or an
+animated map. Use scenes for what people did (meetings, decisions, reactions, places), the board
+for evidence (real photos of real people and places, numbers, charts, dates, quotes), a flow for
+how the money moves (who pays whom, where a dollar goes, who takes a cut), and a map for where
+things are or go (expansion, routes, where the factories, stores or money are). Aim for about 50%
+scenes, 35% board and 15% flows and maps (only where the story really has money moving or places
+in it: a flow or map for its own sake is worse than none), mostly in runs of 2-5 beats of the same
+kind (consecutive beats of one kind become one continuous segment; flows and maps share one).
 
 Variety matters: 14 minutes of the same look gets dull. Vary the rhythm (a single quick board beat
 between scenes, then a long run of five; never a strict scene, board, scene, board pattern), use
@@ -97,6 +101,25 @@ BOARD: {"kind": "board", "items": [ITEM, ...]}  1-3 items per beat
        from the fact sheet, its exact wording; the strongest evidence moments, 2-5 per episode)
     | {"type": "chapter", "number": 2, "title": "..."} | {"type": "title", "kicker": "A business documentary", "title": "..."}
   Numbers, charts, quotes and dates must come from the fact sheet.
+
+FLOW (money-flow diagram, full screen; boxes appear and arrows draw between them with money moving along):
+  {"kind": "flow", "title": "Where a $100 ticket goes",
+   "nodes": [{"id": "fan", "label": "You", "icon": ICON, "value": "$100", "on": "word"}],   2-6 boxes, labels of 1-4 words
+   "links": [{"from": "fan", "to": "tm", "label": "$27 in fees", "amount": 27, "on": "word"}],   1-7 arrows
+   "highlight": "tm" (optional: the box the money ends up with glows at the end)}
+  Boxes go left to right in the order the money moves. "amount" (a plain number) makes arrows as thick as their
+  share when every arrow has one. ICON: person, people, store, factory, bank, building, government, phone, plane,
+  ship, truck, card, cash, box, ticket, globe, chart, tv, cart, investor, oil, ad, app. Amounts from the fact sheet.
+  Several flow beats in a row can build the picture up (the same boxes, one more arrow each beat).
+MAP (animated world map, full screen; the camera flies to what the beat names, pins drop, routes draw as arcs):
+  {"kind": "map", "title": "optional caption",
+   "places": [{"name": "Orlando", "in": "Florida", "label": "Walt Disney World", "value": "$1.1B a year", "on": "word"}],
+   "routes": [{"from": "Orlando", "to": "Paris", "label": "the plan", "on": "word"}],
+   "countries": [{"name": "France", "label": "optional", "on": "word"}]}
+  1-6 places: real cities and towns ("in": their country or state when the name is common); a site that isn't a
+  town (a park, a factory) as its own "name" with "near": "the nearest city". Routes join two of its places.
+  Countries light up. Consecutive map beats fly from one view to the next. With no places or countries it shows the
+  whole world (for "around the world" lines).
 
 LOOK: optionally "look" at the top of the script: midnight, sunset, noir, teal_orange, retro, clean, neon or newsroom
   (a colour grade, wall and floor palette and board surface for the whole episode). Leave it out to get one picked.
@@ -757,7 +780,7 @@ def factcheck(ep: Episode) -> dict:
     # shot's size. A correction to items or paper is merged back into the full shot.
     def checkable(shot):
         shot = shot or {}
-        return {k: shot[k] for k in ("kind", "items", "paper") if shot.get(k)}
+        return ({"kind": shot["kind"]} if shot.get("kind") else {}) | screen_part(shot)
     beats = [{"id": beat_id(ci, bi, b), "say": b.get("say", ""), "shot": checkable(b.get("shot")), "facts": b.get("facts", [])}
              for ci, ch in enumerate(sc["chapters"]) for bi, b in enumerate(ch["beats"])]
     system = ("You are a strict fact-checker for a documentary. Check claims against the cited sources and the web. "
@@ -769,8 +792,8 @@ def factcheck(ep: Episode) -> dict:
             "the item with a quote or note if they can't be found. Any amount in a currency other "
             "than US dollars must also be given in US dollars, in the narration and on screen (on screen the dollar "
             "figure leads): add the conversion where it is missing. Reply with JSON: "
-            '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{"items" and/or "paper", '
-            'corrected, in full} or null}],'
+            '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{only the keys you '
+            'correct (items, paper, title, nodes, links, places, routes, countries), each in full} or null}],'
             '"verdict":"pass|fixed"}')
     report = llm.ask_json(system, user, max_tokens=32000, web=True)
     fixes = {str(i["id"]): i for i in report.get("issues", []) if isinstance(i, dict) and i.get("id")}
@@ -789,15 +812,26 @@ def factcheck(ep: Episode) -> dict:
     return report
 
 
+# The parts of a shot that put words and numbers on screen (board items, 3D overlays, a flow's boxes
+# and arrows, a map's pins, routes and countries): what the fact-check and the dollar check read.
+SCREEN_KEYS = ("items", "paper", "title", "nodes", "links", "places", "routes", "countries")
+
+
+def screen_part(shot) -> dict:
+    shot = shot if isinstance(shot, dict) else {}
+    return {k: shot[k] for k in SCREEN_KEYS if shot.get(k)}
+
+
 def usd_pass(ep: Episode, sc: dict, sheet: dict):
     """Code's check after the fact-check: any beat still naming foreign money without its US
     dollar value (narration or on screen) goes back to Claude once with just that to fix. Works on
     sc as given (the fact-checked script, not yet saved), never the copy on disk."""
     todo = []
     for ci, bi, b in ((ci, bi, b) for ci, ch in enumerate(sc["chapters"]) for bi, b in enumerate(ch["beats"])):
-        screen = json.dumps((b.get("shot") or {}).get("items") or [], ensure_ascii=False)
+        part = screen_part(b.get("shot"))
+        screen = json.dumps(part, ensure_ascii=False)
         if needs_usd(b.get("say", "")) or (foreign_money(screen) and not re.search(r"\$", screen)):
-            todo.append({"id": beat_id(ci, bi, b), "say": b.get("say", ""), "items": (b.get("shot") or {}).get("items")})
+            todo.append({"id": beat_id(ci, bi, b), "say": b.get("say", ""), "screen": part})
     if not todo:
         return
     print(f"  {len(todo)} beats name foreign money without US dollars; adding the conversion", flush=True)
@@ -806,7 +840,7 @@ def usd_pass(ep: Episode, sc: dict, sheet: dict):
             f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nThese beats give money in another currency without "
             f"its US dollar value:\n{json.dumps(todo, ensure_ascii=False)}\n\n{EAR}\nAdd the US dollar value to each "
             "(the fact sheet's conversion, else that time's rate, rounded, with 'about'), changing nothing else. Reply "
-            'with JSON: {"beats":[{"id":"...","say":"...","items":[...] or null}]}'), max_tokens=16000)
+            'with JSON: {"beats":[{"id":"...","say":"...","screen":{the same keys as given, corrected} or null}]}'), max_tokens=16000)
     except Exception as e:
         print(f"  USD conversion pass failed ({str(e)[:120]})", flush=True)
         return
@@ -816,5 +850,5 @@ def usd_pass(ep: Episode, sc: dict, sheet: dict):
             f = fixes.get(beat_id(ci, bi, b))
             if f and f.get("say"):
                 b["say"] = f["say"]
-            if f and isinstance(f.get("items"), list) and isinstance(b.get("shot"), dict):
-                b["shot"]["items"] = f["items"]
+            if f and isinstance(f.get("screen"), dict) and isinstance(b.get("shot"), dict):
+                b["shot"].update({k: v for k, v in f["screen"].items() if k in SCREEN_KEYS and isinstance(v, (list, str))})

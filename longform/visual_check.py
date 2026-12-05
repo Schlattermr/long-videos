@@ -47,7 +47,7 @@ SYSTEMIC = 0.4      # this share of frames seriously broken means a renderer fau
 # Repairs get a time budget (on a render machine, on top of its first render): each round takes the
 # beats (serious first) whose segments fit what is left.
 REPAIR_MINUTES = float(os.getenv("VISUAL_REPAIR_MINUTES", "45"))
-RENDER_COST = {"scene": 28.0, "board": 3.0}   # render seconds per second of video on a 4-core runner
+RENDER_COST = {"scene": 28.0, "board": 3.0, "diagram": 3.0}   # render seconds per second of video on a 4-core runner
 RANK = {None: 0, "minor": 1, "serious": 2}
 SYSTEM = "You are the last check on a documentary video before it goes to YouTube. You spot broken visuals."
 FIXER = ("You fix shots in an automated documentary video: each shot is JSON that a renderer draws. You see a frame "
@@ -93,7 +93,7 @@ def _in_group(ep: Episode, group: list | None) -> set | None:
 
 def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | None = None) -> list:
     """[{id, time, file, say, meant}] one per beat, 80% of the way through it (only: just these beats)."""
-    from .package import _texts, _visual
+    from .package import _visual, screen_texts
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     srcs = _sources(ep, group)
     folder = ep.path("build", "check")
@@ -109,7 +109,7 @@ def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | No
         video, local = _at(srcs, at)
         if video is None or not _frame(video, local, f):
             continue
-        text = _texts(shot.get("paper")) + _texts(shot.get("items") if shot.get("kind") != "scene" else [])
+        text = screen_texts(shot)
         out.append({"id": t["id"], "time": round(at, 2), "file": f, "say": beat.get("say", ""),
                     "meant": _visual(shot) + ("; on-screen text: " + "; ".join(text) if text else "")})
     return out
@@ -164,8 +164,9 @@ def scan(ep: Episode, only: set | None = None, group: list | None = None) -> lis
 def _judge(batch: list) -> list:
     blocks = [{"type": "text", "text": (
         "Frames from a faceless documentary: low-poly 3D scenes (the people are deliberately simple, faceless "
-        "figures) and an investigation board (photos, notes, numbers and stamps pinned up, handwriting that writes "
-        "itself in). Each frame is taken late in its beat, with the line being said and what the shot was meant to "
+        "figures), an investigation board (photos, notes, numbers and stamps pinned up, handwriting that writes "
+        "itself in), money-flow diagrams (boxes joined by arrows with money moving along them) and animated maps "
+        "(pins, labels, arcs between places; a whole-world view is deliberate). Each frame is taken late in its beat, with the line being said and what the shot was meant to "
         "show. Flag only what a viewer would see as broken:\n"
         "serious: a blank, black or frozen-looking frame; the shot's main content missing; a broken render "
         "(glitches, stretched or garbled picture); a figure badly cut off by the frame or stuck inside a wall or "
@@ -257,7 +258,7 @@ def _ask_fix(beat: dict, problem: dict, tries: list, cast: dict) -> dict | None:
                   f"This frame (late in the beat) came out wrong: {problem['what']}{earlier}")},
               llm.image_block(problem["file"], max_side=WIDTH),
               {"type": "text", "text": (
-                  "Write the corrected shot. Rules: keep \"kind\" as it is (\"" + ("scene" if shot.get("kind") == "scene" else "board")
+                  "Write the corrected shot. Rules: keep \"kind\" as it is (\"" + (shot.get("kind") if shot.get("kind") in ("scene", "flow", "map") else "board")
                   + "\"); keep chapter and title cards as chapter and title cards; keep any photo item exactly as it is "
                   "(its picture is already downloaded) or leave it out, and add no new photos; use only sets, marks, poses, "
                   "props, item and overlay types listed above, and only cast ids from the cast. Fix the cause, and prefer "
@@ -301,14 +302,14 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
     if beat is None:
         return False
     old = beat.get("shot") or {}
-    kind = "scene" if old.get("kind") == "scene" else "board"
+    kind = old.get("kind") if old.get("kind") in ("scene", "flow", "map") else "board"
     new = dict(new, kind=kind)   # a change of kind would move the segment boundaries
     titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
     new, _ = shots.fix_shot(new, sc.get("cast") or {}, titles, ci)
     media = None
     if kind == "board":
         new, media = _photos_follow(ep, bid, new, pool)
-    if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind == "board" and not new["items"]) or new == old:
+    if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind != "scene" and shots.empty(new)) or new == old:
         return False   # (a chapter card's length depends on it being one: the timeline must not move)
     beat["shot"] = new
     if media is not None:

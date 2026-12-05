@@ -326,7 +326,33 @@ def _texts(items: list) -> list:
     return out
 
 
+def screen_texts(shot: dict) -> list:
+    """Every piece of text a shot puts on screen, whatever its kind."""
+    shot = shot or {}
+    if shot.get("kind") == "flow":
+        out = [f"title: {shot['title']}"] if shot.get("title") else []
+        out += [f"box: {n.get('label', '')}" + (f" / {n['value']}" if n.get("value") else "") for n in shot.get("nodes") or []]
+        out += [f"arrow: {x['label']}" for x in shot.get("links") or [] if x.get("label")]
+        return out
+    if shot.get("kind") == "map":
+        out = [f"title: {shot['title']}"] if shot.get("title") else []
+        out += [f"pin: {p.get('label') or p.get('name', '')}" + (f" / {p['value']}" if p.get("value") else "") for p in shot.get("places") or []]
+        out += [f"route: {r['label']}" for r in shot.get("routes") or [] if r.get("label")]
+        out += [f"country: {c['label']}" for c in shot.get("countries") or [] if c.get("label")]
+        return out
+    return _texts(shot.get("paper")) + _texts(shot.get("items") if shot.get("kind") != "scene" else [])
+
+
 def _visual(shot: dict) -> str:
+    if shot.get("kind") == "flow":
+        links = ", ".join(f"{x.get('from')} -> {x.get('to')}" for x in shot.get("links") or [])
+        return f"Money-flow diagram: {len(shot.get('nodes') or [])} boxes" + (f"; arrows {links}" if links else "")
+    if shot.get("kind") == "map":
+        places = ", ".join(str(p.get("name")) for p in shot.get("places") or [])
+        countries = ", ".join(str(c.get("name")) for c in shot.get("countries") or [])
+        routes = ", ".join(f"{r.get('from')} -> {r.get('to')}" for r in shot.get("routes") or [])
+        return ("Animated map" + (f"; pins: {places}" if places else "") + (f"; countries lit: {countries}" if countries else "")
+                + (f"; routes: {routes}" if routes else "") + ("" if places or countries else "; the whole world"))
     if shot.get("kind") == "scene":
         cam = shot.get("camera") or {}
         cast = ", ".join(f"{c.get('id')} ({c.get('pose', 'stand')}"
@@ -358,7 +384,7 @@ def script_md(ep: Episode) -> str:
             if beat.get("say"):
                 lines.append(f"- Narration: {beat['say']}")
             lines.append(f"- Visual: {_visual(shot)}")
-            text = _texts(shot.get("paper")) + _texts(shot.get("items") if shot.get("kind") != "scene" else [])
+            text = screen_texts(shot)
             if text:
                 lines.append("- On-screen text: " + "; ".join(text))
             edit = beat.get("edit") or {}

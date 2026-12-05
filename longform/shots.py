@@ -25,6 +25,11 @@ CAMERA = {"wide", "medium", "close", "two_shot", "over_shoulder", "low", "high"}
 MOVES = {"push", "pull", "pan_left", "pan_right", "orbit", "crane_up", "crane_down", "still"}
 HOLDS = {"phone", "briefcase", "newspaper", "coffee", "cash", "folder"}
 MAX_ITEMS = 3
+MAX_NODES, MAX_LINKS = 6, 7      # a money-flow diagram stays readable
+MAX_PLACES, MAX_ROUTES, MAX_COUNTRIES = 6, 4, 6
+KIND_ALIASES = {"flow": "flow", "money_flow": "flow", "moneyflow": "flow", "diagram": "flow", "flowchart": "flow",
+                "flow_chart": "flow", "sankey": "flow", "money": "flow", "map": "map", "world_map": "map", "globe": "map",
+                "geo": "map", "route": "map", "routes": "map", "scene": "scene", "board": "board"}
 # Words Claude sometimes uses for a real name (checked before the closest-spelling match).
 ALIASES = {"graph": "chart", "line_chart": "chart", "bar_chart": "chart", "image": "photo", "picture": "photo",
            "text": "note", "handwriting": "note", "headline": "article", "newspaper": "article",
@@ -205,6 +210,14 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
     cat = catalogue()
     notes = []
     shot = dict(shot) if isinstance(shot, dict) else {}
+    k = str(shot.get("kind") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if k and KIND_ALIASES.get(k, k) != shot.get("kind") and KIND_ALIASES.get(k) in ("flow", "map", "scene", "board"):
+        notes.append(f"kind {shot.get('kind')!r} -> {KIND_ALIASES[k]!r}")
+        shot["kind"] = KIND_ALIASES[k]
+    if shot.get("kind") == "flow":
+        return _fix_flow(shot, notes), notes
+    if shot.get("kind") == "map":
+        return _fix_map(shot, notes), notes
     if shot.get("kind") == "scene":
         if not isinstance(shot.get("opts"), dict):
             shot.pop("opts", None)
@@ -313,6 +326,177 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
     return shot, notes
 
 
+@lru_cache(None)
+def icons() -> list:
+    """The flow diagram's icons, read from the template."""
+    src = (SCENES / "diagram.html").read_text()
+    block = src[src.index("const ICONS = {"):src.index("};", src.index("const ICONS = {"))]
+    return re.findall(r"^  (\w+): '", block, re.M)
+
+
+def _short(v, n: int = 60) -> str:
+    """The text, one line, at most n characters, cut at a word (never mid-word)."""
+    s = " ".join(str(v if isinstance(v, (str, int, float)) and not isinstance(v, bool) else "").split())
+    if len(s) <= n:
+        return s
+    cut = s[:n + 1].rsplit(" ", 1)[0] if " " in s[:n + 1] else s[:n]
+    return cut.rstrip(" ,;:-–—(") or s[:n]
+
+
+def _fix_flow(shot: dict, notes: list) -> dict:
+    """A money-flow diagram: nodes (unique ids, a label each), links between existing nodes."""
+    out = {"kind": "flow"}
+    if _short(shot.get("title"), 90):
+        out["title"] = _short(shot.get("title"), 90)
+    nodes, ids = [], {}
+    for n in _list(shot.get("nodes")):
+        n = {"label": n} if isinstance(n, str) else dict(n) if isinstance(n, dict) else None
+        label = _short((n or {}).get("label") or (n or {}).get("name") or (n or {}).get("text") or (n or {}).get("id"), 48)
+        if not label:
+            continue
+        nid = _short(n.get("id"), 48) or re.sub(r"\W+", "_", label.lower()).strip("_") or f"n{len(nodes)}"
+        if nid in ids:
+            continue
+        if len(nodes) >= MAX_NODES:
+            notes.append(f"flow: more than {MAX_NODES} nodes, {label!r} dropped")
+            continue
+        node = {"id": nid, "label": label}
+        if _short(n.get("value"), 24):
+            node["value"] = _short(n.get("value"), 24)
+        if n.get("icon"):
+            ic = _closest(n.get("icon"), icons(), None)
+            if ic:
+                node["icon"] = ic
+            else:
+                notes.append(f"flow: no icon {n.get('icon')!r}")
+        for key in ("on", "at"):
+            if key in n:
+                node[key] = n[key]
+        ids[nid] = nid
+        ids.setdefault(label.lower(), nid)   # links may name a node by its label
+        nodes.append(node)
+    links, seen = [], set()
+    for x in _dicts(shot.get("links")):
+        a = ids.get(_short(x.get("from"), 48)) or ids.get(_short(x.get("from"), 48).lower())
+        z = ids.get(_short(x.get("to"), 48)) or ids.get(_short(x.get("to"), 48).lower())
+        if not a or not z or a == z or (a, z) in seen:
+            notes.append(f"flow: link {x.get('from')!r} -> {x.get('to')!r} dropped")
+            continue
+        if len(links) >= MAX_LINKS:
+            notes.append(f"flow: more than {MAX_LINKS} links")
+            break
+        seen.add((a, z))
+        link = {"from": a, "to": z}
+        if _short(x.get("label"), 32):
+            link["label"] = _short(x.get("label"), 32)
+        if isinstance(x.get("amount"), (int, float, str)) and not isinstance(x.get("amount"), bool) and str(x.get("amount")).strip():
+            link["amount"] = x["amount"]
+        for key in ("on", "at"):
+            if key in x:
+                link[key] = x[key]
+        links.append(link)
+    out["nodes"], out["links"] = nodes, links
+    hl = shot.get("highlight")
+    if hl and (ids.get(_short(hl, 48)) or ids.get(_short(hl, 48).lower())):
+        out["highlight"] = ids.get(_short(hl, 48)) or ids.get(_short(hl, 48).lower())
+    return out
+
+
+def _fix_map(shot: dict, notes: list) -> dict:
+    """A map: places found in the atlas (or given with coordinates), routes between them,
+    countries the map knows."""
+    from . import geo
+    out = {"kind": "map"}
+    if _short(shot.get("title"), 90):
+        out["title"] = _short(shot.get("title"), 90)
+    places, names, alias = [], set(), {}
+    for p in _list(shot.get("places")):
+        p = {"name": p} if isinstance(p, str) else dict(p) if isinstance(p, dict) else None
+        name = _short((p or {}).get("name") or (p or {}).get("label"), 60)
+        if not name or name.lower() in names:
+            continue
+        if len(places) >= MAX_PLACES:
+            notes.append(f"map: more than {MAX_PLACES} places, {name!r} dropped")
+            continue
+        where = None
+        lat, lon = p.get("lat"), p.get("lon")
+        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and -90 <= lat <= 90 and -180 <= lon <= 180 \
+                and not isinstance(lat, bool) and not isinstance(lon, bool):
+            where = {"lat": float(lat), "lon": float(lon)}
+        else:
+            where = geo.place(name, _short(p.get("in") or p.get("country"), 60)) or \
+                (geo.place(_short(p.get("near"), 60)) if p.get("near") else None)
+        if not where:
+            notes.append(f"map: {name!r} not found (give \"near\": a city, or lat/lon)")
+            continue
+        place = {"name": name, "label": _short(p.get("label"), 40) or name, "lat": round(where["lat"], 3), "lon": round(where["lon"], 3)}
+        if _short(p.get("value"), 24):
+            place["value"] = _short(p.get("value"), 24)
+        for key in ("on", "at"):
+            if key in p:
+                place[key] = p[key]
+        names.add(name.lower())
+        same = next((q for q in places if (q["lat"], q["lon"]) == (place["lat"], place["lon"])), None)
+        if same:   # "Disneyland Paris" near Paris lands on Paris's pin: one pin, named for the more specific place
+            notes.append(f"map: {name!r} and {same['name']!r} are the same spot, one pin")
+            alias[name.lower()] = same["name"]
+            if p.get("near") and not geo.place(name, _short(p.get("in") or p.get("country"), 60)):
+                same["label"] = place["label"]
+                if place.get("value"):
+                    same["value"] = place["value"]
+            elif place.get("value") and not same.get("value"):
+                same["value"] = place["value"]
+            continue
+        places.append(place)
+    by = {p["name"].lower(): p["name"] for p in places} | alias
+    routes = []
+    for r in _dicts(shot.get("routes")):
+        a, z = by.get(_short(r.get("from"), 60).lower()), by.get(_short(r.get("to"), 60).lower())
+        if not a or not z or a == z:
+            notes.append(f"map: route {r.get('from')!r} -> {r.get('to')!r} dropped (both ends must be places on the map)")
+            continue
+        if len(routes) >= MAX_ROUTES:
+            notes.append(f"map: more than {MAX_ROUTES} routes")
+            break
+        route = {"from": a, "to": z}
+        if _short(r.get("label"), 32):
+            route["label"] = _short(r.get("label"), 32)
+        for key in ("on", "at"):
+            if key in r:
+                route[key] = r[key]
+        routes.append(route)
+    countries = []
+    for c in _list(shot.get("countries")):
+        c = {"name": c} if isinstance(c, str) else dict(c) if isinstance(c, dict) else None
+        name = geo.country((c or {}).get("name"))
+        if not name:
+            notes.append(f"map: no country {(c or {}).get('name')!r}")
+            continue
+        if any(x["name"] == name for x in countries) or len(countries) >= MAX_COUNTRIES:
+            continue
+        country = {"name": name}
+        if _short(c.get("label"), 32):
+            country["label"] = _short(c.get("label"), 32)
+        for key in ("on", "at"):
+            if key in c:
+                country[key] = c[key]
+        countries.append(country)
+    out["places"], out["routes"], out["countries"] = places, routes, countries
+    return out
+
+
+def empty(shot: dict) -> bool:
+    """Nothing for the renderer to draw."""
+    shot = shot or {}
+    if shot.get("kind") == "flow":
+        return not shot.get("nodes") and not shot.get("title")
+    if shot.get("kind") == "map":
+        return not (shot.get("places") or shot.get("countries") or shot.get("title"))
+    if shot.get("kind") == "scene":
+        return False
+    return not shot.get("items")
+
+
 def fallback(shot: dict, say: str, cast: dict) -> dict:
     """The plain version of a shot that always renders: the same kind (so the segments around it
     don't change), one person standing in the same set, or one clean note on the board with the
@@ -322,6 +506,22 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
         return {"kind": "scene", "set": _closest(shot.get("set"), catalogue()["sets"], "office"),
                 "camera": {"preset": "medium" if who else "wide", "move": "push", **({"subject": who} if who else {})},
                 "cast": [{"id": who, "mark": "center", "pose": "think"}] if who else []}
+    line = " ".join(str(say).split()[:8]).rstrip(",.;:") + "…"
+    if (shot or {}).get("kind") == "flow":   # the first two things and the money between them, or just its title
+        nodes = [n for n in _dicts(shot.get("nodes")) if n.get("id") and n.get("label")]
+        link = next((x for x in _dicts(shot.get("links")) if any(n["id"] == x.get("from") for n in nodes)
+                     and any(n["id"] == x.get("to") for n in nodes) and x.get("from") != x.get("to")), None)
+        if link:
+            keep = [n for n in nodes if n["id"] in (link["from"], link["to"])]
+            return {"kind": "flow", **({"title": shot["title"]} if shot.get("title") else {}),
+                    "nodes": [{"id": n["id"], "label": n["label"]} for n in keep],
+                    "links": [{"from": link["from"], "to": link["to"], **({"label": link["label"]} if link.get("label") else {})}]}
+        return {"kind": "flow", "title": _short(shot.get("title"), 90) or line, "nodes": [], "links": []}
+    if (shot or {}).get("kind") == "map":   # its first place, or the world with a title
+        place = next((p for p in _dicts(shot.get("places")) if isinstance(p.get("lat"), (int, float))), None)
+        return {"kind": "map", **({"title": shot["title"]} if shot.get("title") else {} if place else {"title": line}),
+                "places": [{k: place[k] for k in ("name", "label", "lat", "lon") if k in place}] if place else [],
+                "routes": [], "countries": []}
     texts = []
     for it in (shot or {}).get("items") or []:
         if not isinstance(it, dict) or it.get("type") in ("photo", "chapter", "title"):
@@ -378,9 +578,9 @@ def lint(ep: Episode) -> list:
     for ci, ch in enumerate(sc.get("chapters", [])):
         for bi, b in enumerate(ch.get("beats", [])):
             fixed, notes = fix_shot(b.get("shot") or {}, cast, titles, ci)
-            if fixed["kind"] == "board" and not fixed["items"] and str(b.get("say") or "").strip():
-                fixed = fallback(fixed, b["say"], cast)   # an empty board: the line's first words as a note
-                notes.append("empty board: a note from the line")
+            if fixed["kind"] != "scene" and empty(fixed) and str(b.get("say") or "").strip():
+                fixed = fallback(fixed, b["say"], cast)   # an empty board or diagram: the line's first words
+                notes.append(f"empty {fixed['kind']}: the line's words instead")
             if notes or fixed != b.get("shot"):
                 b["shot"] = fixed
             if notes:
@@ -394,4 +594,4 @@ def lint(ep: Episode) -> list:
     return report
 
 
-__all__ = ["lint", "fix_shot", "fallback", "catalogue", "num"]
+__all__ = ["lint", "fix_shot", "fallback", "catalogue", "num", "empty"]

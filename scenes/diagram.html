@@ -1,0 +1,441 @@
+<!doctype html>
+<!--
+  A diagram segment: money-flow diagrams and animated maps, full screen, one beat after another.
+  longform/segments.py fills in __DATA__:
+    {duration, colors: {bg, panel, ink, muted, accent, line, land, border, ocean, grid},
+     rotate (the map's centre longitude), world (TopoJSON countries, only when there is a map),
+     beats: [{start, end, kind: "flow" | "map", title, title_at,
+              nodes: [{id, label, value, icon, at}], links: [{from, to, amount, label, at}], highlight: {id, at},
+              cut (a flow building on the one before it: no fade),
+              places: [{label, value, lat, lon, at}], routes: [{from, to, label, at}] (place indexes),
+              countries: [{name, label, at}]}]}
+  Everything is drawn from the time alone (update(t)), so any frame renders the same on its own.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<script src="assets/gsap.min.js"></script>
+<script src="assets/d3-array.min.js"></script>
+<script src="assets/d3-geo.min.js"></script>
+<script src="assets/topojson-client.min.js"></script>
+<style>
+  @font-face { font-family: "Inter"; src: url("assets/fonts/Inter-Variable.ttf"); font-weight: 100 900; }
+  @font-face { font-family: "Anton"; src: url("assets/fonts/Anton-Regular.ttf"); }
+  html, body { margin: 0; padding: 0; background: #000; }
+  #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+  .abs { position: absolute; left: 0; top: 0; }
+  .card { position: absolute; box-sizing: border-box; border-radius: 18px; padding: 18px 20px 20px; text-align: center;
+          font-family: Inter; font-weight: 700; line-height: 1.12; box-shadow: 0 14px 34px rgba(0,0,0,.35); }
+  .pill { position: absolute; box-sizing: border-box; border-radius: 14px; padding: 8px 18px 10px; white-space: nowrap;
+          font-family: Anton; line-height: 1.05; box-shadow: 0 8px 20px rgba(0,0,0,.35); }
+  .title { position: absolute; left: 160px; width: 1600px; top: 56px; text-align: center; font-family: Anton; line-height: 1.04; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DURATION__" data-width="1920" data-height="1080">
+  <div id="stage" class="clip" data-start="0" data-duration="__DURATION__" style="position:absolute;inset:0;overflow:hidden"></div>
+</div>
+<script>
+// Text is measured for the layout: the fonts load first. The timeline is registered at the end of
+// this async build, which the renderer waits for.
+(async () => {
+await Promise.all(["700 38px Inter", "400 20px Inter", "100px Anton"].map(f => document.fonts.load(f))).catch(() => {});
+const DATA = __DATA__;
+const D = DATA.duration, C = DATA.colors, W = 1920, H = 1080;
+const stage = document.getElementById("stage");
+stage.style.background = C.bg;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = u => u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+const pop = u => { u = clamp(u); const c = 1.70158; return 1 + (c + 1) * Math.pow(u - 1, 3) + c * Math.pow(u - 1, 2); };
+const lerp = (a, b, u) => a + (b - a) * u;
+const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const SVGNS = "http://www.w3.org/2000/svg";
+const el = (tag, css = "", html = "", parent = stage) => { const e = document.createElement(tag); e.style.cssText = css; e.innerHTML = html; parent.appendChild(e); return e; };
+const svgEl = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+const FADE = .35;
+// how much of a beat shows at t: fades in as it starts (not the first: that is a cut) and out as the next comes in
+// (a beat marked "cut" builds on the one before: a straight cut, no fade)
+function shown(b, i, t) {
+  const next = DATA.beats[i + 1];
+  const inn = i === 0 || b.cut ? 1 : clamp((t - b.start) / FADE);
+  const out = !next ? 1 : next.cut ? (t < b.end ? 1 : 0) : clamp((b.end + FADE - t) / FADE);
+  return t < b.start - .001 ? 0 : Math.min(inn, out);
+}
+// the largest font size (down to min) at which an element's text fits in w x h
+function fit(e, size, min, w, h) {
+  let s = size;
+  e.style.fontSize = s + "px";
+  while (s > min && (e.scrollWidth > w + 1 || e.offsetHeight > h + 1)) { s -= 2; e.style.fontSize = s + "px"; }
+  return s;
+}
+const overlaps = (a, b, pad = 8) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+
+// ---------------------------------------------------------------- icons (simple line drawings, 48x48)
+const ICONS = {
+  person: '<circle cx="24" cy="15" r="8"/><path d="M8 42c2-10 8-15 16-15s14 5 16 15"/>',
+  people: '<circle cx="17" cy="16" r="7"/><circle cx="33" cy="18" r="6"/><path d="M3 42c2-9 7-13 14-13s12 4 14 13M30 30c7 0 12 4 14 12"/>',
+  store: '<path d="M6 20h36v22H6zM4 20l4-12h32l4 12M19 42V30h10v12"/>',
+  factory: '<path d="M4 42V22l10 6v-6l10 6v-6l10 6V8h8v34zM10 34h4M20 34h4M30 34h4"/>',
+  bank: '<path d="M4 18L24 6l20 12zM8 22v16M16 22v16M24 22v16M32 22v16M40 22v16M4 42h40"/>',
+  building: '<path d="M10 42V6h20v36M30 16h10v26M6 42h38M16 12h4M16 20h4M16 28h4M22 12h2M22 20h2M22 28h2"/>',
+  government: '<path d="M4 42h40M8 38h32M12 36V22M20 36V22M28 36V22M36 36V22M6 20h36M24 6L8 18h32z"/>',
+  phone: '<rect x="14" y="4" width="20" height="40" rx="4"/><path d="M21 38h6"/>',
+  plane: '<path d="M4 28l16-4 8-16h4l-2 14 12-3 4 4-14 6 2 13h-4l-8-10-14 2z"/>',
+  ship: '<path d="M4 32h40l-6 10H10zM12 32V20h22v12M18 20v-8h8v8"/>',
+  truck: '<path d="M4 12h24v22H4zM28 20h10l6 8v6H28zM12 38a4 4 0 1 0 0 1M36 38a4 4 0 1 0 0 1"/>',
+  card: '<rect x="4" y="10" width="40" height="28" rx="4"/><path d="M4 18h40M10 30h10"/>',
+  cash: '<rect x="4" y="12" width="40" height="24" rx="3"/><circle cx="24" cy="24" r="6"/><path d="M10 18v12M38 18v12"/>',
+  box: '<path d="M6 14l18-8 18 8v22l-18 8-18-8zM6 14l18 8 18-8M24 22v22"/>',
+  ticket: '<path d="M4 14h40v7a4 4 0 0 0 0 8v7H4v-7a4 4 0 0 0 0-8zM30 14v22"/>',
+  globe: '<circle cx="24" cy="24" r="19"/><path d="M5 24h38M24 5c-8 10-8 28 0 38M24 5c8 10 8 28 0 38"/>',
+  chart: '<path d="M6 42V6M6 42h36M12 34l9-10 7 6 12-16"/>',
+  tv: '<rect x="4" y="10" width="40" height="26" rx="3"/><path d="M16 42h16M24 36v6"/>',
+  cart: '<path d="M4 8h6l5 24h24l5-16H13M18 40a3 3 0 1 0 0 1M36 40a3 3 0 1 0 0 1"/>',
+  investor: '<circle cx="24" cy="13" r="7"/><path d="M10 42c1-9 6-14 14-14s13 5 14 14M24 28l-3 6 3 8 3-8z"/>',
+  oil: '<path d="M24 4c8 12 14 20 14 27a14 14 0 0 1-28 0c0-7 6-15 14-27z"/>',
+  ad: '<path d="M6 18h8l18-10v32L14 30H6zM14 30l4 12h6l-3-11"/>',
+  app: '<rect x="6" y="6" width="15" height="15" rx="4"/><rect x="27" y="6" width="15" height="15" rx="4"/><rect x="6" y="27" width="15" height="15" rx="4"/><rect x="27" y="27" width="15" height="15" rx="4"/>',
+};
+const icon = (name, size, color) => ICONS[name] ? `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" stroke="${color}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;margin:0 auto 8px">${ICONS[name]}</svg>` : "";
+
+// ---------------------------------------------------------------- titles
+const UPDATES = [];   // (t) => void, called every frame
+function titleFor(b, i, layer) {
+  if (!b.title) return 0;
+  const e = el("div", `color:${C.ink};font-size:72px`, esc(b.title), layer);
+  e.className = "title";
+  if (b.kind === "map") { e.style.textShadow = `0 4px 18px ${C.bg}, 0 0 4px ${C.bg}`; }
+  fit(e, 72, 40, 1600, 170);
+  const bottom = 56 + e.offsetHeight;
+  UPDATES.push(t => { const u = clamp((t - (b.title_at ?? b.start)) / .4); e.style.opacity = u; e.style.transform = `translateY(${(1 - ease(u)) * -24}px)`; });
+  return bottom;
+}
+
+// ---------------------------------------------------------------- money-flow diagrams
+function buildFlow(b, i) {
+  const layer = el("div", "position:absolute;inset:0");
+  UPDATES.push(t => { const s = shown(b, i, t); layer.style.opacity = s; layer.style.visibility = s > 0 ? "visible" : "hidden"; });
+  if (!(b.nodes ?? []).length) {   // nothing to draw: the caption on its own, big and in the middle
+    if (titleFor(b, i, layer)) {
+      const te = layer.querySelector(".title");
+      fit(te, 120, 48, 1600, 600); te.style.top = Math.round((H - te.offsetHeight) / 2) + "px";
+    }
+    return;
+  }
+  const top = Math.max(200, titleFor(b, i, layer) + 50), bottom = 1030;
+  const svg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, layer);   // links, under the cards
+  const nodes = b.nodes ?? [], links = (b.links ?? []).filter(l => l.from !== l.to);
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  // columns: how many steps of money each node is from where the money starts
+  const depth = Object.fromEntries(nodes.map(n => [n.id, 0]));
+  for (let k = 0; k < nodes.length; k++)
+    for (const l of links) if (byId[l.from] && byId[l.to] && depth[l.to] < depth[l.from] + 1 && depth[l.from] + 1 < nodes.length) depth[l.to] = depth[l.from] + 1;
+  const ncols = Math.max(1, ...nodes.map(n => depth[n.id] + 1));
+  const cols = [...Array(ncols)].map((_, c) => nodes.filter(n => depth[n.id] === c));
+  // cards stay well inside the frame (the slow push in grows the layer by a few percent)
+  const MARGIN = 110, cw = Math.round(clamp((W - 2 * MARGIN - (ncols - 1) * 100) / ncols, 210, ncols > 2 ? 360 : 440));
+  const gapX = ncols > 1 ? (W - 2 * MARGIN - cw) / (ncols - 1) : 0;
+  const most = Math.max(...cols.map(c => c.length));
+  // cards, measured at their real size; long labels get a smaller size so a column still fits
+  const area = bottom - top;
+  for (const n of nodes) {
+    const card = el("div", `width:${cw}px;background:${C.panel};color:${C.ink};border:3px solid ${C.line}`,
+      `${icon(n.icon, most > 3 ? 44 : 60, C.accent)}<div class="lab">${esc(n.label)}</div>${n.value ? `<div class="val" style="font-family:Anton;font-weight:400;color:${C.accent};margin-top:8px">${esc(n.value)}</div>` : ""}`, layer);
+    card.className = "card";
+    const lab = card.querySelector(".lab"), val = card.querySelector(".val");
+    const room = area / most - 40;
+    let size = 40;
+    lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.3) + "px";
+    while (size > 22 && (card.offsetHeight > room || lab.scrollWidth > cw - 40 || (val && val.scrollWidth > cw - 40))) {
+      size -= 2; lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.3) + "px";
+    }
+    n._el = card; n._h = card.offsetHeight;
+  }
+  cols.forEach((col, c) => {
+    const x = ncols > 1 ? MARGIN + cw / 2 + c * gapX : W / 2;
+    const total = col.reduce((s, n) => s + n._h, 0), gap = Math.min(90, (area - total) / (col.length + 1));
+    let y = top + Math.max(0, (area - total - gap * (col.length - 1)) / 2);
+    for (const n of col) {
+      n._x = clamp(x - cw / 2, 20, W - cw - 20); n._y = y; n._cx = n._x + cw / 2; n._cy = y + n._h / 2;
+      n._el.style.left = n._x + "px"; n._el.style.top = n._y + "px";
+      y += n._h + gap;
+    }
+  });
+  // links: thickness by amount when every link has one
+  const amounts = links.map(l => +l.amount).filter(a => a > 0), max = Math.max(...amounts, 1), sized = amounts.length === links.length && links.length > 1;
+  const boxes = nodes.map(n => ({ x: n._x, y: n._y, w: cw, h: n._h }));
+  if (b.title) { const te = layer.querySelector(".title"); boxes.push({ x: 160, y: 56, w: 1600, h: te ? te.offsetHeight : 80 }); }
+  const drawn = [];
+  links.forEach((l, k) => {
+    const a = byId[l.from], z = byId[l.to];
+    if (!a || !z) return;
+    let d;
+    if (z._x > a._x + cw / 2) {   // forward: from the right edge to the left edge
+      const x1 = a._x + cw, y1 = a._cy, x2 = z._x, y2 = z._cy, mx = (x1 + x2) / 2;
+      d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+    } else {   // same column or back again: around underneath
+      const x1 = a._cx, y1 = a._y + a._h, x2 = z._cx, y2 = z._y + z._h, low = Math.max(y1, y2) + 110;
+      d = `M${x1},${y1} C${x1},${low} ${x2},${low} ${x2},${y2}`;
+    }
+    const wdt = sized ? 6 + 30 * (+l.amount) / max : 9;
+    const glow = svgEl("path", { d, fill: "none", stroke: C.accent, "stroke-width": wdt + 10, "stroke-opacity": .18, "stroke-linecap": "round" }, svg);
+    const path = svgEl("path", { d, fill: "none", stroke: C.accent, "stroke-width": wdt, "stroke-linecap": "round" }, svg);
+    const len = path.getTotalLength();
+    const head = svgEl("path", { d: "M-16,-13 L6,0 L-16,13 z", fill: C.accent }, svg);
+    const dots = [...Array(Math.max(2, Math.round(len / 170)))].map(() => svgEl("circle", { r: Math.max(6, wdt * .42), fill: C.bg, stroke: C.accent, "stroke-width": 3 }, svg));
+    let lab = null;
+    if (l.label) {
+      lab = el("div", `background:${C.bg};color:${C.accent};border:3px solid ${C.accent};font-size:40px`, esc(l.label), layer);
+      lab.className = "pill";
+      fit(lab, 40, 26, 420, 200);
+      const lw = lab.offsetWidth, lh = lab.offsetHeight;
+      let best = null;
+      for (const u of [.5, .38, .62, .28, .72]) for (const dy of [-lh / 2 - wdt / 2 - 14, lh / 2 + wdt / 2 + 14, 0]) {
+        const p = path.getPointAtLength(len * u);
+        const r = { x: clamp(p.x - lw / 2, 20, W - lw - 20), y: clamp(p.y + dy - lh / 2, 20, H - lh - 20), w: lw, h: lh };
+        if (!boxes.some(o => overlaps(r, o)) && !drawn.some(o => overlaps(r, o))) { best = r; break; }
+        best = best ?? r;
+      }
+      lab.style.left = best.x + "px"; lab.style.top = best.y + "px";
+      drawn.push(best);
+    }
+    const end = path.getPointAtLength(len), before = path.getPointAtLength(Math.max(0, len - 4));
+    const ang = Math.atan2(end.y - before.y, end.x - before.x) * 180 / Math.PI;
+    UPDATES.push(t => {
+      const u = clamp((t - l.at) / .8), eu = ease(u);
+      path.setAttribute("stroke-dasharray", `${len} ${len}`); path.setAttribute("stroke-dashoffset", len * (1 - eu));
+      glow.setAttribute("stroke-dasharray", `${len} ${len}`); glow.setAttribute("stroke-dashoffset", len * (1 - eu));
+      const p = path.getPointAtLength(len * eu), q = path.getPointAtLength(Math.max(0, len * eu - 4));
+      const a2 = u >= 1 ? ang : Math.atan2(p.y - q.y, p.x - q.x) * 180 / Math.PI;
+      head.setAttribute("transform", `translate(${p.x},${p.y}) rotate(${a2}) scale(${1 + wdt / 30})`);
+      head.style.opacity = u > 0 ? 1 : 0;
+      const flowing = t - l.at - .8;   // money moving along it once it is drawn
+      dots.forEach((c, j) => {
+        if (flowing <= 0) { c.style.opacity = 0; return; }
+        const v = ((flowing * 220 / len) + j / dots.length) % 1, pt = path.getPointAtLength(len * v);
+        c.setAttribute("cx", pt.x); c.setAttribute("cy", pt.y); c.style.opacity = clamp(flowing / .4) * (v < .06 ? v / .06 : v > .9 ? (1 - v) / .1 : 1);
+      });
+      if (lab) { const w2 = clamp((t - l.at - .55) / .3); lab.style.opacity = w2; lab.style.transform = `scale(${.7 + .3 * pop(w2)})`; }
+    });
+  });
+  for (const n of nodes) {
+    const hl = b.highlight && b.highlight.id === n.id ? b.highlight : null;
+    UPDATES.push(t => {
+      const u = clamp((t - n.at) / .45);
+      n._el.style.opacity = clamp(u * 2);
+      let s = .82 + .18 * pop(u);
+      if (hl && t > hl.at) {   // the node the money ends up with: it grows a little and glows
+        const h = clamp((t - hl.at) / .5);
+        s *= 1 + .07 * ease(h);
+        n._el.style.boxShadow = `0 0 0 ${6 * h}px ${C.accent}, 0 14px 34px rgba(0,0,0,.35)`;
+      } else n._el.style.boxShadow = "";
+      n._el.style.transform = `scale(${s})`;
+    });
+  }
+  // a slow push in over the whole beat
+  UPDATES.push(t => { const u = clamp((t - b.start) / Math.max(1, b.end - b.start)); layer.style.transform = `scale(${1 + .035 * u})`; });
+}
+
+// ---------------------------------------------------------------- maps
+const hasMap = DATA.beats.some(b => b.kind === "map");
+let proj = null, mapLayer = null, world = null, cam = null;
+if (hasMap && DATA.world && window.d3 && window.topojson) {
+  proj = d3.geoNaturalEarth1().rotate([-(DATA.rotate || 0), 0]).scale(560).translate([0, 0]);
+  const path = d3.geoPath(proj);
+  const fc = topojson.feature(DATA.world, DATA.world.objects.countries);
+  mapLayer = el("div", `position:absolute;inset:0;background:${C.ocean}`);
+  world = el("div", "position:absolute;left:0;top:0;transform-origin:0 0", "", mapLayer);
+  const wsvg = svgEl("svg", { width: 1, height: 1, style: "position:absolute;left:0;top:0;overflow:visible" }, world);
+  svgEl("path", { d: path(d3.geoGraticule10()), fill: "none", stroke: C.grid, "stroke-width": 1, "vector-effect": "non-scaling-stroke" }, wsvg);
+  svgEl("path", { d: path({ type: "Sphere" }), fill: "none", stroke: C.grid, "stroke-width": 2, "vector-effect": "non-scaling-stroke" }, wsvg);
+  const byName = {};
+  for (const f of fc.features) {
+    const p = svgEl("path", { d: path(f) || "", fill: C.land, stroke: C.border, "stroke-width": 1.2, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }, wsvg);
+    byName[f.properties.name] = { f, p };
+  }
+  // the largest part of a country (France's mainland, not French Guiana): what the camera frames
+  const mainland = f => {
+    const g = f.geometry; if (!g || g.type !== "MultiPolygon") return f;
+    let best = null, ba = -1; for (const c of g.coordinates) { const a = d3.geoArea({ type: "Polygon", coordinates: c }); if (a > ba) { ba = a; best = c; } }
+    return { type: "Feature", geometry: { type: "Polygon", coordinates: best } };
+  };
+  const overlay = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, mapLayer);
+  const hlLayer = svgEl("g", {}, wsvg);
+  const views = [];
+  const toScreen = (p, c) => [W / 2 + (p[0] - c.x) * c.z, H / 2 + (p[1] - c.y) * c.z];
+  const sphere = path.bounds({ type: "Sphere" });
+  const worldZ = Math.min(W / (sphere[1][0] - sphere[0][0]), H / (sphere[1][1] - sphere[0][1])) * .98;
+  DATA.beats.forEach((b, i) => {
+    if (b.kind !== "map") return;
+    const layer = el("div", "position:absolute;inset:0", "", mapLayer);
+    const top = titleFor(b, i, layer);
+    UPDATES.push(t => { const s = shown(b, i, t); layer.style.opacity = s; layer.style.visibility = s > 0 ? "visible" : "hidden"; });
+    // what this beat frames: its places and countries, or the whole world
+    const pts = [];
+    const places = (b.places ?? []).map(p => ({ ...p, w: proj([p.lon, p.lat]) })).filter(p => p.w && isFinite(p.w[0]));
+    places.forEach(p => pts.push(p.w));
+    const hls = [];
+    for (const c of b.countries ?? []) {
+      const hit = byName[c.name]; if (!hit) continue;
+      const m = mainland(hit.f), bb = path.bounds(m);
+      pts.push(bb[0], bb[1]);
+      const hp = svgEl("path", { d: path(hit.f) || "", fill: C.accent, stroke: C.bg, "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", opacity: 0 }, hlLayer);
+      hls.push({ c, hp, at: c.at, centre: path.centroid(m) });
+    }
+    let view;
+    if (!pts.length) view = { x: (sphere[0][0] + sphere[1][0]) / 2, y: (sphere[0][1] + sphere[1][1]) / 2, z: worldZ };
+    else {
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const bw = Math.max(x1 - x0, 230), bh = Math.max(y1 - y0, 130);   // never closer than about 25 degrees across
+      const room = H - Math.max(top, 140) - 120;   // under the title
+      const z = clamp(Math.min(W * .72 / bw, room * .8 / bh), worldZ, 14);
+      view = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 - Math.max(0, (Math.max(top, 140) - 60)) / 2 / z, z };
+    }
+    views.push({ b, i, view });
+    // pins and their labels (laid out against the beat's own framing so they don't collide)
+    const taken = top ? [{ x: 160, y: 40, w: 1600, h: top - 30 }] : [];
+    const marks = places.map(p => {
+      const g = svgEl("g", { opacity: 0 }, overlay);
+      const ring = svgEl("circle", { r: 14, fill: "none", stroke: C.accent, "stroke-width": 4 }, g);
+      svgEl("circle", { r: 11, fill: C.accent, stroke: C.bg, "stroke-width": 4 }, g);
+      let lab = null, off = [0, 0];
+      if (p.label || p.value) {
+        lab = el("div", `background:${C.panel};color:${C.ink};border:3px solid ${C.line};font-family:Inter;font-weight:800;font-size:34px;opacity:0`,
+          `${esc(p.label || "")}${p.value ? `<div style="font-family:Anton;font-weight:400;font-size:42px;color:${C.accent};margin-top:2px">${esc(p.value)}</div>` : ""}`, layer);
+        lab.className = "pill";
+        lab.style.whiteSpace = "normal"; lab.style.maxWidth = "520px"; lab.style.textAlign = "left";
+        const lw = lab.offsetWidth, lh = lab.offsetHeight, s = toScreen(p.w, view);
+        let best = null;
+        for (const [dx, dy] of [[30, -lh / 2], [-lw - 30, -lh / 2], [-lw / 2, -lh - 34], [-lw / 2, 34], [30, -lh - 10], [30, 10], [-lw - 30, -lh - 10], [-lw - 30, 10]]) {
+          const r = { x: clamp(s[0] + dx, 20, W - lw - 20), y: clamp(s[1] + dy, 20, H - lh - 20), w: lw, h: lh };
+          const pin = { x: s[0] - 16, y: s[1] - 16, w: 32, h: 32 };
+          if (!taken.some(o => overlaps(r, o)) && !overlaps(r, pin, 2)) { best = r; break; }
+          best = best ?? r;
+        }
+        off = [best.x - s[0], best.y - s[1]];
+        taken.push(best);
+      }
+      return { p, g, ring, lab, off };
+    });
+    for (const h of hls) if (h.c.label) {
+      const lab = el("div", `background:${C.bg};color:${C.accent};border:3px solid ${C.accent};font-size:36px;opacity:0`, esc(h.c.label), layer);
+      lab.className = "pill"; h.lab = lab;
+    }
+    const routes = (b.routes ?? []).map(r => {
+      const a = places[r.from], z = places[r.to];
+      if (!a || !z) return null;
+      const gi = d3.geoInterpolate([a.lon, a.lat], [z.lon, z.lat]);
+      const pts2 = [...Array(49)].map((_, k) => proj(gi(k / 48)));
+      const line = svgEl("path", { fill: "none", stroke: C.accent, "stroke-width": 6, "stroke-linecap": "round", opacity: 0 }, overlay);
+      const shade = svgEl("path", { fill: "none", stroke: C.accent, "stroke-width": 16, "stroke-opacity": .2, "stroke-linecap": "round", opacity: 0 }, overlay);
+      overlay.insertBefore(shade, line);
+      const dot = svgEl("circle", { r: 10, fill: "#fff", stroke: C.accent, "stroke-width": 4, opacity: 0 }, overlay);
+      let lab = null;
+      if (r.label) { lab = el("div", `background:${C.bg};color:${C.accent};border:3px solid ${C.accent};font-size:40px;opacity:0`, esc(r.label), layer); lab.className = "pill"; fit(lab, 40, 26, 460, 120); }
+      return { r, pts: pts2, line, shade, dot, lab };
+    }).filter(Boolean);
+    UPDATES.push(t => {
+      const s = shown(b, i, t), c = cam;
+      if (!c) return;
+      for (const m of marks) {
+        const u = clamp((t - m.p.at) / .4), sc = toScreen(m.p.w, c);
+        m.g.setAttribute("transform", `translate(${sc[0]},${sc[1]}) scale(${pop(u)})`);
+        m.g.setAttribute("opacity", u > 0 ? s : 0);
+        const pulse = (Math.max(0, t - m.p.at) % 1.6) / 1.6;
+        m.ring.setAttribute("r", 14 + 26 * pulse); m.ring.setAttribute("stroke-opacity", u >= 1 ? 1 - pulse : 0);
+        if (m.lab) {
+          const v = clamp((t - m.p.at - .2) / .35);
+          m.lab.style.opacity = v; m.lab.style.left = clamp(sc[0] + m.off[0], 20, W - m.lab.offsetWidth - 20) + "px";
+          m.lab.style.top = clamp(sc[1] + m.off[1], 20, H - m.lab.offsetHeight - 20) + "px";
+        }
+      }
+      for (const h of hls) {
+        const u = clamp((t - h.at) / .5);
+        h.hp.setAttribute("opacity", (.25 + .6 * ease(u)) * s * (u > 0 ? 1 : 0));
+        if (h.lab) {
+          const sc = toScreen(h.centre, c), v = clamp((t - h.at - .3) / .35);
+          h.lab.style.opacity = v;
+          h.lab.style.left = clamp(sc[0] - h.lab.offsetWidth / 2, 20, W - h.lab.offsetWidth - 20) + "px";
+          h.lab.style.top = clamp(sc[1] - h.lab.offsetHeight / 2, 20, H - h.lab.offsetHeight - 20) + "px";
+        }
+      }
+      for (const R of routes) {
+        const u = ease(clamp((t - R.r.at) / 1.4));
+        // the great circle on screen, lifted into an arc
+        const sp = R.pts.map(p => toScreen(p, c));
+        const [x0, y0] = sp[0], [x1, y1] = sp[sp.length - 1], len = Math.hypot(x1 - x0, y1 - y0) || 1;
+        let nx = -(y1 - y0) / len, ny = (x1 - x0) / len; if (ny > 0) { nx = -nx; ny = -ny; }
+        const lift = sp.map((p, k) => { const h = Math.sin(Math.PI * k / (sp.length - 1)) * Math.min(220, len * .18); return [p[0] + nx * h, p[1] + ny * h]; });
+        const n = Math.max(1, Math.round(u * (lift.length - 1)));
+        let d = "";
+        for (let k = 0; k <= n; k++) d += (k && Math.abs(lift[k][0] - lift[k - 1][0]) < W * .8 ? "L" : "M") + lift[k][0].toFixed(1) + "," + lift[k][1].toFixed(1);
+        R.line.setAttribute("d", d); R.shade.setAttribute("d", d);
+        const on = t >= R.r.at ? s : 0;
+        R.line.setAttribute("opacity", on); R.shade.setAttribute("opacity", on);
+        const k = u >= 1 ? Math.floor(((t - R.r.at - 1.4) * .35 % 1) * (lift.length - 1)) : n;
+        R.dot.setAttribute("cx", lift[k][0]); R.dot.setAttribute("cy", lift[k][1]); R.dot.setAttribute("opacity", on);
+        if (R.lab) {
+          const mid = lift[Math.round((lift.length - 1) / 2)], v = clamp((t - R.r.at - 1) / .35);
+          R.lab.style.opacity = v;
+          R.lab.style.left = clamp(mid[0] - R.lab.offsetWidth / 2, 20, W - R.lab.offsetWidth - 20) + "px";
+          // above the arc, or under it when the title is in the way
+          const above = mid[1] - R.lab.offsetHeight - 22, y = above < (top ? top + 14 : 20) ? mid[1] + 22 : above;
+          R.lab.style.top = clamp(y, 20, H - R.lab.offsetHeight - 20) + "px";
+        }
+      }
+    });
+  });
+  // the camera: pushes in on the first map, flies (pulling back a little) from one map beat to the next
+  const KEYS = [];
+  views.forEach((v, k) => {
+    const prev = k && views[k - 1].i === v.i - 1 ? views[k - 1].view : null;   // the beat before was a map too
+    const t0 = v.b.start;
+    if (!prev) KEYS.push([t0, { ...v.view, z: v.view.z * .82 }], [t0 + 1.6, v.view]);
+    else {
+      const far = Math.hypot(prev.x - v.view.x, prev.y - v.view.y);
+      const zm = Math.min(prev.z, v.view.z) / (1 + far / 600);
+      KEYS.push([t0, prev], [t0 + .8, { x: (prev.x + v.view.x) / 2, y: (prev.y + v.view.y) / 2, z: Math.max(worldZ, zm) }], [t0 + 1.6, v.view]);
+    }
+    KEYS.push([Math.max(t0 + 1.7, v.b.end), { ...v.view, z: v.view.z * 1.04 }]);
+  });
+  KEYS.sort((a, b) => a[0] - b[0]);
+  const camAt = t => {
+    if (!KEYS.length) return { x: 0, y: 0, z: worldZ };
+    let j = KEYS.findIndex(k => k[0] > t); if (j < 0) return KEYS[KEYS.length - 1][1]; if (j === 0) return KEYS[0][1];
+    const [ta, a] = KEYS[j - 1], [tb, bb] = KEYS[j], u = ease(clamp((t - ta) / Math.max(.001, tb - ta)));
+    // zoom moves in log space so it doesn't rush at the far end
+    return { x: lerp(a.x, bb.x, u), y: lerp(a.y, bb.y, u), z: Math.exp(lerp(Math.log(a.z), Math.log(bb.z), u)) };
+  };
+  UPDATES.unshift(t => {
+    cam = camAt(t);
+    world.style.transform = `translate(${W / 2}px,${H / 2}px) scale(${cam.z}) translate(${-cam.x}px,${-cam.y}px)`;
+    const on = Math.max(0, ...DATA.beats.map((b, i) => b.kind === "map" ? shown(b, i, t) : 0));
+    mapLayer.style.opacity = on; mapLayer.style.visibility = on > 0 ? "visible" : "hidden";
+  });
+}
+
+// ---------------------------------------------------------------- build
+DATA.beats.forEach((b, i) => {
+  if (b.kind === "flow") buildFlow(b, i);
+  else if (b.kind === "map" && !proj) {   // no map data: the beat's title (and place names) as a plain card
+    const layer = el("div", "position:absolute;inset:0");
+    const t = { ...b, title: b.title || (b.places ?? []).map(p => p.label).filter(Boolean).join(" · ") };
+    titleFor(t, i, layer);
+    UPDATES.push(tt => { const s = shown(b, i, tt); layer.style.opacity = s; layer.style.visibility = s > 0 ? "visible" : "hidden"; });
+  }
+});
+const clock = { t: 0 };
+const update = t => { for (const f of UPDATES) f(t); };
+const tl = gsap.timeline({ paused: true });
+tl.to(clock, { t: D, duration: D, ease: "none", onUpdate: () => update(clock.t) }, 0);
+tl.set({}, {}, D);
+update(0);
+window.__timelines = window.__timelines || {};
+window.__timelines.main = tl;
+tl.seek(0);
+})();
+</script>
+</body>
+</html>

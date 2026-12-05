@@ -33,7 +33,7 @@ def plan(ep: Episode) -> list:
     out, t = [], 0.0
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)
-        kind = "scene" if (beat.get("shot") or {}).get("kind") == "scene" else "board"
+        kind = segments.seg_kind(beat.get("shot"))
         spoken = timing.get(bid, {}).get("seconds", 0.0)
         dur = spoken if spoken else max(num(beat.get("hold")), 2.0)
         dur += min(2.0, max(0.0, num((beat.get("edit") or {}).get("pause"))))   # a pause to let a line land
