@@ -338,22 +338,6 @@ for (const beat of DATA.beats) {
   clusters.push({ beat, items, boxes, cx, cy, zoom });
   X = right + 500;
 }
-// red string pinned between one piece of evidence and the next, pulled tight as the next lands
-function string(a, b, at) {
-  // pinned just outside each piece (below the first, above the next, off the tape), never on its words
-  // to a piece beside it: from its right edge to the piece's left edge (a string from the bottom
-  // up to the top of a note beside it would cross the note's words)
-  const beside = b.x >= a.x + a.w - 10;
-  const x1 = beside ? a.x + a.w + 18 : a.x + a.w / 2, y1 = beside ? a.y + Math.min(a.h || 120, 260) * .5 : a.y + (a.h || 120) + 24;
-  const x2 = beside ? b.x - 22 : b.x + b.w * .3, y2 = beside ? b.y + 36 : b.y - 24;
-  const sag = beside ? 22 : 60 + Math.abs(x2 - x1) * .08, mx = (x1 + x2) / 2, my = Math.max(y1, y2) + sag;
-  const left = Math.min(x1, x2) - 20, top = Math.min(y1, y2) - 20;
-  ink(`M${x1 - left},${y1 - top} Q${mx - left},${my - top} ${x2 - left},${y2 - top}`, left, top, Math.abs(x2 - x1) + 40, Math.max(y1, y2) - top + sag + 40, "#b3262c", 4, at, .45);
-  for (const [px, py] of [[x1, y1], [x2, y2]]) {
-    const pin = add(`<div style="width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ff6b6b,#9b1c1c);box-shadow:0 3px 4px rgba(0,0,0,.4)"></div>`, px - 11, py - 11, 0, 0, 0);
-    tl.set(pin, { opacity: 0 }, 0); tl.set(pin, { opacity: 1 }, at);
-  }
-}
 let prev = CAM.length ? CAM[CAM.length - 1] : null;
 clusters.forEach((c, k) => {
   c.items.forEach((it, i) => {
@@ -374,8 +358,6 @@ clusters.forEach((c, k) => {
     const l = Math.min(...rs.map(r => r.left)), r = Math.max(...rs.map(r => r.right)), t = Math.min(...rs.map(r => r.top)), bt = Math.max(...rs.map(r => r.bottom));
     c.mark = { t: it.at + MARK_DELAY + .2, x: b.x + ((l + r) / 2 - e.left) / s, y: b.y + ((t + bt) / 2 - e.top) / s, w: (r - l) / s, h: (bt - t) / s };
   });
-  const solid = c.items.map((it, i) => [it, c.boxes[i]]).filter(([it, b]) => !["stamp", "strike"].includes(it.type) && b.w > 0);
-  solid.forEach(([it, b], i) => { if (i) string(solid[i - 1][1], b, it.at + .25); });
   // don't arrive at an empty patch of board: wait until just before the first item appears
   const first = Math.min(...c.items.map(it => it.at ?? c.beat.start));
   const t0 = Math.min(Math.max(c.beat.start, first - .6, k === 0 && DATA.print ? .9 : 0), Math.max(c.beat.start, c.beat.end - 1));

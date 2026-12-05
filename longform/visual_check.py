@@ -165,8 +165,10 @@ def _judge(batch: list) -> list:
     blocks = [{"type": "text", "text": (
         "Frames from a faceless documentary: low-poly 3D scenes (the people are deliberately simple, faceless "
         "figures), an investigation board (photos, notes, numbers and stamps pinned up, handwriting that writes "
-        "itself in), money-flow diagrams (boxes joined by arrows with money moving along them) and animated maps "
-        "(pins, labels, arcs between places; a whole-world view is deliberate). Each frame is taken late in its beat, with the line being said and what the shot was meant to "
+        "itself in), and full-screen graphics on the same board: money-flow diagrams (paper cards joined by marker arrows "
+        "with coins moving along them), maps (a paper map with pushpins and dashed routes; a whole-world view is deliberate), "
+        "timelines (index cards along a strip of tape), charts on graph paper, webs of people joined by red string, "
+        "stacks of cash compared side by side, and typed documents (lines blacked out on purpose are redactions). Each frame is taken late in its beat, with the line being said and what the shot was meant to "
         "show. Flag only what a viewer would see as broken:\n"
         "serious: a blank, black or frozen-looking frame; the shot's main content missing; a broken render "
         "(glitches, stretched or garbled picture); a figure badly cut off by the frame or stuck inside a wall or "
@@ -258,7 +260,7 @@ def _ask_fix(beat: dict, problem: dict, tries: list, cast: dict) -> dict | None:
                   f"This frame (late in the beat) came out wrong: {problem['what']}{earlier}")},
               llm.image_block(problem["file"], max_side=WIDTH),
               {"type": "text", "text": (
-                  "Write the corrected shot. Rules: keep \"kind\" as it is (\"" + (shot.get("kind") if shot.get("kind") in ("scene", "flow", "map") else "board")
+                  "Write the corrected shot. Rules: keep \"kind\" as it is (\"" + (shot.get("kind") if shot.get("kind") in ("scene",) + shots.GRAPHIC_KINDS else "board")
                   + "\"); keep chapter and title cards as chapter and title cards; keep any photo item exactly as it is "
                   "(its picture is already downloaded) or leave it out, and add no new photos; use only sets, marks, poses, "
                   "props, item and overlay types listed above, and only cast ids from the cast. Fix the cause, and prefer "
@@ -270,10 +272,27 @@ def _ask_fix(beat: dict, problem: dict, tries: list, cast: dict) -> dict | None:
 
 
 def _photo_pool(ep: Episode, bid: str, shot: dict) -> dict:
-    """{query: downloaded picture} for a beat's photo items (media/index.json "<beat>:<n>")."""
+    """{query: downloaded picture} for a beat's photos (a board's photo items, a web's people)."""
+    from .media import photo_slots
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
-    return {it.get("query"): media[f"{bid}:{i}"] for i, it in enumerate((shot or {}).get("items") or [])
-            if isinstance(it, dict) and it.get("type") == "photo" and f"{bid}:{i}" in media}
+    return {it.get("query"): media[key] for key, it in photo_slots(bid, shot) if media.get(key)}
+
+
+def _web_photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
+    """A repaired web keeps the pictures of the people still in it (by query); one with no
+    picture already downloaded becomes a name card."""
+    media = ep.load("media/index.json") if ep.has("media/index.json") else {}
+    for k in [k for k in media if k.startswith(bid + ":web:")]:
+        media.pop(k)
+    nodes = []
+    for n in new.get("nodes") or []:
+        n = dict(n)
+        if n.get("photo") in pool:
+            media[f"{bid}:web:{n['id']}"] = pool[n["photo"]]
+        else:
+            n.pop("photo", None)
+        nodes.append(n)
+    return dict(new, nodes=nodes), media
 
 
 def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
@@ -302,13 +321,15 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
     if beat is None:
         return False
     old = beat.get("shot") or {}
-    kind = old.get("kind") if old.get("kind") in ("scene", "flow", "map") else "board"
+    kind = old.get("kind") if old.get("kind") in ("scene",) + shots.GRAPHIC_KINDS else "board"
     new = dict(new, kind=kind)   # a change of kind would move the segment boundaries
     titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
     new, _ = shots.fix_shot(new, sc.get("cast") or {}, titles, ci)
     media = None
     if kind == "board":
         new, media = _photos_follow(ep, bid, new, pool)
+    elif kind == "web":
+        new, media = _web_photos_follow(ep, bid, new, pool)
     if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind != "scene" and shots.empty(new)) or new == old:
         return False   # (a chapter card's length depends on it being one: the timeline must not move)
     beat["shot"] = new

@@ -12,14 +12,18 @@ from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids, num
 
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on
-the investigation board (photos, handwriting, stamps, numbers), a money-flow diagram, or an
-animated map. Use scenes for what people did (meetings, decisions, reactions, places), the board
-for evidence (real photos of real people and places, numbers, charts, dates, quotes), a flow for
-how the money moves (who pays whom, where a dollar goes, who takes a cut), and a map for where
-things are or go (expansion, routes, where the factories, stores or money are). Aim for about 50%
-scenes, 35% board and 15% flows and maps (only where the story really has money moving or places
-in it: a flow or map for its own sake is worse than none), mostly in runs of 2-5 beats of the same
-kind (consecutive beats of one kind become one continuous segment; flows and maps share one).
+the investigation board (photos, handwriting, stamps, numbers), or one of the full-screen graphics,
+which sit on the same board: a money-flow diagram, a map, a timeline, a chart, a red-string web,
+cash stacks or a typed document. Use scenes for what people did (meetings, decisions, reactions,
+places), the board for evidence (real photos of real people and places, numbers, quotes), and a
+graphic where the story has that shape: a flow for how the money moves (who pays whom, who takes a
+cut), a map for where things are or go, a timeline for what happened when (several dates in a row),
+a chart for a number changing over time (a rise, a crash), a web for who is connected to whom, stacks
+for how big one amount is next to another, and a document for what a memo, contract, email or
+receipt said. Aim for about 50% scenes, 30% board and 20% graphics (only where the story really has
+that shape: a graphic for its own sake is worse than none; use each kind a few times at most), mostly
+in runs of 2-5 beats of the same kind (consecutive beats of one kind become one continuous segment;
+the graphics share one).
 
 Variety matters: 14 minutes of the same look gets dull. Vary the rhythm (a single quick board beat
 between scenes, then a long run of five; never a strict scene, board, scene, board pattern), use
@@ -120,6 +124,41 @@ MAP (animated world map, full screen; the camera flies to what the beat names, p
   town (a park, a factory) as its own "name" with "near": "the nearest city". Routes join two of its places.
   Countries light up. Consecutive map beats fly from one view to the next. With no places or countries it shows the
   whole world (for "around the world" lines).
+
+TIMELINE (index cards pinned along a strip of tape; the camera tracks along it as each date lands):
+  {"kind": "timeline", "title": "optional caption",
+   "events": [{"date": "1985", "text": "First store opens in Dallas", "value": "optional, e.g. $6B", "on": "word"}],
+   "focus": 3 (optional: the index of the event that matters most, circled in marker)}
+  2-8 events in date order, text of 2-8 words. Dates and events from the fact sheet. Consecutive timeline beats can
+  add the next cards to the same strip.
+CHART (a line or bar chart drawn in marker on graph paper):
+  {"kind": "chart", "title": "Blockbuster stores", "style": "line" | "bars", "prefix": "$", "suffix": "B",
+   "points": [{"label": "1985", "value": 1, "on": "word"}, {"label": "2004", "value": 9094}],
+   "notes": [{"point": "2004", "text": "the peak", "on": "word"}], "highlight": "2004"}
+  2-16 points for a line (2-8 bars), plain numbers in one unit (prefix/suffix say what it is). Every number from the
+  fact sheet; no made-up in-between values. Up to 3 notes, each pinned to one of the points.
+WEB (people and companies pinned up and joined by red string, the classic investigation board):
+  {"kind": "web", "title": "optional caption", "center": "madoff",
+   "nodes": [{"id": "madoff", "label": "Bernie Madoff", "role": "founder", "photo": "Bernie Madoff", "on": "word"},
+             {"id": "sec", "label": "SEC", "role": "regulator", "icon": ICON}],
+   "links": [{"from": "sec", "to": "madoff", "label": "investigated", "on": "word"}]}
+  2-7 cards (labels 1-3 words, roles 1-4 words), 1-9 strings with a 1-3 word label each, only between real
+  documented connections. "photo" is a photo search for a real named person or company (as for board photos);
+  without one (or when none is found) the card shows the label and an icon.
+STACK (piles of cash side by side, each as tall as its amount, so the scale is felt):
+  {"kind": "stack", "title": "What Marvel got vs. what it made",
+   "stacks": [{"label": "Sold the rights for", "value": 225000, "text": "$225K", "on": "word"},
+              {"label": "Box office since", "value": 10000000000, "text": "$10B"}]}
+  2-4 stacks, "value" a plain number in US dollars, "text" how it is written on screen. Use it for a striking
+  contrast between amounts (the ratio is written beside it). Amounts from the fact sheet.
+DOCUMENT (a typed page that types itself in; lines can be highlighted or blacked out; a stamp can land):
+  {"kind": "document", "style": "memo" | "letter" | "email" | "receipt" | "contract", "heading": "MEMORANDUM",
+   "meta": [["From", "..."], ["Date", "March 2019"]],
+   "lines": [{"text": "...", "mark": "highlight" | "redact", "amount": "$27 (receipts only)", "on": "word"}],
+   "stamp": "CONFIDENTIAL" (optional)}
+  Up to 14 short lines. It is shown as a reconstruction: every word must be quoted from, or plainly stated in, the
+  fact sheet (what the memo, filing, email or terms actually said); never invent a signature, a letterhead or words
+  someone didn't write. A receipt lists items with amounts (a fee breakdown, what something cost).
 
 LOOK: optionally "look" at the top of the script: midnight, sunset, noir, teal_orange, retro, clean, neon or newsroom
   (a colour grade, wall and floor palette and board surface for the whole episode). Leave it out to get one picked.
@@ -814,7 +853,8 @@ def factcheck(ep: Episode) -> dict:
 
 # The parts of a shot that put words and numbers on screen (board items, 3D overlays, a flow's boxes
 # and arrows, a map's pins, routes and countries): what the fact-check and the dollar check read.
-SCREEN_KEYS = ("items", "paper", "title", "nodes", "links", "places", "routes", "countries")
+SCREEN_KEYS = ("items", "paper", "title", "nodes", "links", "places", "routes", "countries",
+               "events", "points", "notes", "stacks", "lines", "meta", "heading", "stamp", "prefix", "suffix")
 
 
 def screen_part(shot) -> dict:

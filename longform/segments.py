@@ -79,7 +79,7 @@ class Clock:
         return round(self.s + self.n - self.seg, 3)
 
 
-DIAGRAM_KINDS = ("flow", "map")
+DIAGRAM_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document")   # as shots.GRAPHIC_KINDS
 
 
 def seg_kind(shot) -> str:
@@ -419,8 +419,20 @@ def _ordered(shot: dict) -> list:
                     out.append(nodes[end])
             out.append(link)
         out += [n for n in nodes.values() if not any(x is n for x in out)]
-    else:
+    elif shot.get("kind") == "map":
         out = list(shot.get("countries") or []) + list(shot.get("places") or []) + list(shot.get("routes") or [])
+    elif shot.get("kind") == "web":   # each string after the two people it joins
+        nodes = {n["id"]: n for n in shot.get("nodes") or []}
+        for link in shot.get("links") or []:
+            for end in (link.get("from"), link.get("to")):
+                if end in nodes and not any(x is nodes[end] for x in out):
+                    out.append(nodes[end])
+            out.append(link)
+        out += [n for n in nodes.values() if not any(x is n for x in out)]
+    elif shot.get("kind") == "chart":
+        out = list(shot.get("points") or []) + list(shot.get("notes") or [])
+    else:
+        out = list(shot.get({"timeline": "events", "stack": "stacks", "document": "lines"}.get(shot.get("kind"), "")) or [])
     return out
 
 
@@ -428,7 +440,7 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
     from . import geo
     timing = ep.load("audio/timing.json")
     look = looks.look_for(ep.slug, ep.load("script.json"))
-    beats, lons, prev = [], [], None
+    beats, lons, prev, files = [], [], None, {}
     for bid, beat, t in seg["beats"]:
         clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
         shot = copy.deepcopy(beat.get("shot") or {})
@@ -462,6 +474,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             hl = shot.get("highlight")
             if hl in when:
                 b["highlight"] = {"id": hl, "at": late(max(clk.at({"at": .75}), max([x["at"] for x in links] or [0]) + .9), .8)}
+        elif shot.get("kind") in GRAPHIC_DATA:
+            GRAPHIC_DATA[shot["kind"]](ep, bid, shot, b, clk, late, prev if prev and prev.get("kind") == shot["kind"] else None, files)
         else:
             places = []
             for p in shot.get("places") or []:
@@ -496,8 +510,113 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
     data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats,
             "colors": DIAGRAM_COLORS, "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]],
             "grade": look.get("grade", ""), "vignette": look.get("vignette", ""),
-            "rotate": map_centre(lons)}
+            "rotate": map_centre(lons), "files": files}
     return data
+
+
+def _carry(b: dict, prev: dict | None, key: str, ident, start: float) -> None:
+    """A beat building on the one before (same kind): what was already up stays put and the
+    change is a cut, not a fade."""
+    if not prev:
+        return
+    had = {ident(x) for x in prev.get(key) or []}
+    hit = False
+    for x in b.get(key) or []:
+        if ident(x) in had:
+            x["at"], hit = round(start - 5, 3), True
+    if hit:
+        b["cut"] = True
+
+
+def _timeline_data(ep, bid, shot, b, clk, late, prev, files):
+    b["events"] = [{"date": e["date"], "text": e["text"], "value": str(e.get("value") or ""), "at": late(e["_at"], 1.2)}
+                   for e in shot.get("events") or []]
+    _carry(b, prev, "events", lambda e: (e["date"], e["text"]), clk.start)
+    f = shot.get("focus")
+    if isinstance(f, int) and 0 <= f < len(b["events"]):
+        b["focus"] = {"i": f, "at": late(max(clk.at({"at": .7}), b["events"][f]["at"] + .8), .8)}
+
+
+def _chart_data(ep, bid, shot, b, clk, late, prev, files):
+    pts, last = [], None
+    for p in shot.get("points") or []:
+        at = late(p["_at"], 1.0)
+        if last is not None:
+            at = max(at, round(last + .12, 3))   # the line runs left to right
+        pts.append({"label": p["label"], "value": p["value"], "at": at})
+        last = at
+    b.update(style=shot.get("style", "line"), prefix=str(shot.get("prefix") or ""), suffix=str(shot.get("suffix") or ""), points=pts)
+    _carry(b, prev, "points", lambda p: (p["label"], p["value"]), clk.start)
+    b["notes"] = [{"point": n["point"], "text": n["text"], "at": late(max(n["_at"], pts[n["point"]]["at"] + .4), 1.0)}
+                  for n in shot.get("notes") or [] if n.get("point", 99) < len(pts)]
+    hl = shot.get("highlight")
+    if isinstance(hl, int) and 0 <= hl < len(pts):
+        b["highlight"] = {"i": hl, "at": late(max(clk.at({"at": .75}), pts[hl]["at"] + .6), .8)}
+
+
+def _web_data(ep, bid, shot, b, clk, late, prev, files):
+    media = ep.load("media/index.json") if ep.has("media/index.json") else {}
+    nodes = []
+    for n in shot.get("nodes") or []:
+        node = {"id": n["id"], "label": n["label"], "role": n.get("role", ""), "icon": n.get("icon", ""), "at": late(n["_at"], 1.2)}
+        m = media.get(f"{bid}:web:{n['id']}") if n.get("photo") else None
+        if m:
+            name = f"photos/{bid}-{re.sub(r'[^A-Za-z0-9_-]', '_', n['id'])}.jpg"
+            files[name] = str(ep.dir / m["file"])
+            node["src"] = "assets/" + name
+            if m.get("needs_credit"):
+                node["credit"] = m["credit"][:90]
+        nodes.append(node)
+    when = {n["id"]: n["at"] for n in nodes}
+    b["nodes"] = nodes
+    b["strings"] = [{"from": x["from"], "to": x["to"], "label": str(x.get("label") or ""),
+                     "at": late(max(x["_at"], when.get(x["from"], 0) + .4, when.get(x["to"], 0) + .4), 1.4)}
+                    for x in shot.get("links") or [] if x.get("from") in when and x.get("to") in when]
+    _carry(b, prev, "nodes", lambda n: (n["id"], n["label"]), clk.start)
+    if b.get("cut"):
+        old = {(x["from"], x["to"]) for x in prev.get("strings") or []}
+        for x in b["strings"]:
+            if (x["from"], x["to"]) in old:
+                x["at"] = round(clk.start - 5, 3)
+    if shot.get("center") in when:
+        b["center"] = shot["center"]
+
+
+def _stack_data(ep, bid, shot, b, clk, late, prev, files):
+    b["stacks"] = [{"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": late(x["_at"], 2.2)}
+                   for x in shot.get("stacks") or []]
+    _carry(b, prev, "stacks", lambda x: (x["label"], x["value"]), clk.start)
+
+
+def _document_data(ep, bid, shot, b, clk, late, prev, files):
+    """Lines type one after another (each starts no sooner than the last one finished), squeezed
+    to fit in the beat when the script times them too late."""
+    lines = shot.get("lines") or []
+    dur = [min(1.3, .3 + len(ln["text"]) * .022) for ln in lines]
+    ats, t = [], clk.start + .5
+    for ln, d in zip(lines, dur):
+        t = max(t, ln["_at"])
+        ats.append(t)
+        t += d
+    room = max(.5, clk.end - .9 - (clk.start + .5))
+    if ats and ats[-1] + dur[-1] > clk.end - .9:   # too late to finish: everything evenly over the beat
+        span = sum(dur)
+        k = min(1.0, room / span) if span else 1.0
+        t, ats, dur = clk.start + .5, [], [d * k for d in dur]
+        for d in dur:
+            ats.append(round(t, 3))
+            t += d + (room - sum(dur)) / max(1, len(dur))
+    b.update(style=shot.get("style", "memo"), heading=str(shot.get("heading") or ""), meta=shot.get("meta") or [],
+             lines=[{"text": ln["text"], "amount": str(ln.get("amount") or ""), "mark": ln.get("mark", ""), "at": round(a, 3), "dur": round(d, 3)}
+                    for ln, a, d in zip(lines, ats, dur)])
+    if prev and prev.get("heading") == b["heading"]:
+        _carry(b, prev, "lines", lambda x: x["text"], clk.start)
+    if shot.get("stamp"):
+        end = max([x["at"] + x["dur"] for x in b["lines"]] or [clk.start])
+        b["stamp"] = {"text": shot["stamp"], "at": late(max(end + .3, clk.at({"at": .8})), .8)}
+
+
+GRAPHIC_DATA = {"timeline": _timeline_data, "chart": _chart_data, "web": _web_data, "stack": _stack_data, "document": _document_data}
 
 
 def num_or_none(v):
@@ -552,6 +671,9 @@ def render_diagram(ep: Episode, seg: dict, out: Path) -> Path:
     shutil.copytree(SCENES / "assets" / "fonts", proj / "assets" / "fonts")
     for f in ("paper.jpg", f"{data['surface']}.jpg"):
         shutil.copy(SCENES / "assets" / f, proj / "assets" / f)
+    for name, src in data["files"].items():   # the web's photos
+        (proj / "assets" / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(src, proj / "assets" / name)
     nm = ROOT / "node_modules"
     for src, name in ((nm / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"), (nm / "d3-array" / "dist" / "d3-array.min.js", "d3-array.min.js"),
                       (nm / "d3-geo" / "dist" / "d3-geo.min.js", "d3-geo.min.js"),
@@ -631,11 +753,26 @@ def sound_events(ep: Episode) -> list:
         elif seg["kind"] == "diagram":
             for b in diagram_data(ep, seg)["beats"]:
                 for n in b.get("nodes", []):
-                    ev.append((t0 + n["at"], "click"))
+                    ev.append((t0 + n["at"], "pin" if b["kind"] == "web" else "click"))
                 for x in b.get("links", []):
                     ev.append((t0 + x["at"], "cash" if "$" in x["label"] else "whoosh"))
-                if b.get("highlight"):
-                    ev.append((t0 + b["highlight"]["at"], "flash"))
+                if b.get("highlight") and b["kind"] == "flow":
+                    ev.append((t0 + b["highlight"]["at"], "scratch"))
+                for e in b.get("events", []):
+                    ev.append((t0 + e["at"], "pin"))
+                for p in b.get("points", [])[:1]:
+                    ev.append((t0 + p["at"], "scratch"))
+                for n_ in b.get("notes", []):
+                    ev.append((t0 + n_["at"], "slap"))
+                for s_ in b.get("stacks", []):
+                    ev.append((t0 + s_["at"], "cash"))
+                for ln in b.get("lines", []):
+                    ev.append((t0 + ln["at"], "typewriter"))
+                if b.get("stamp"):
+                    ev.append((t0 + b["stamp"]["at"], "stamp"))
+                if b["kind"] == "web":
+                    for x in b.get("strings", []):
+                        ev.append((t0 + x["at"], "scratch"))
                 for p in b.get("places", []):
                     ev.append((t0 + p["at"], "pin"))
                 for c in b.get("countries", []):

@@ -26,3 +26,7 @@ This Font Software is licensed under the SIL Open Font License, Version 1.1.
 Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 (Caveat-Bold.woff2: the latin 700 subset from the @fontsource/caveat package.)
+
+== courierprime (CourierPrime-Regular.woff2, CourierPrime-Bold.woff2; Latin subset from @fontsource/courier-prime)
+Copyright 2015 The Courier Prime Project Authors (https://github.com/quoteunquoteapps/CourierPrime).
+This Font Software is licensed under the SIL Open Font License, Version 1.1.

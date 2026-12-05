@@ -27,9 +27,21 @@ HOLDS = {"phone", "briefcase", "newspaper", "coffee", "cash", "folder"}
 MAX_ITEMS = 3
 MAX_NODES, MAX_LINKS = 6, 7      # a money-flow diagram stays readable
 MAX_PLACES, MAX_ROUTES, MAX_COUNTRIES = 6, 4, 6
+MAX_EVENTS, MAX_POINTS, MAX_BARS, MAX_NOTES = 8, 16, 8, 3
+MAX_PEOPLE, MAX_STRINGS, MAX_STACKS, MAX_LINES = 7, 9, 4, 14
+DOC_STYLES = ("memo", "letter", "email", "receipt", "contract")
+# the full-screen graphics (drawn by scenes/diagram.html), beside the 3D scenes and the board
+GRAPHIC_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document")
 KIND_ALIASES = {"flow": "flow", "money_flow": "flow", "moneyflow": "flow", "diagram": "flow", "flowchart": "flow",
                 "flow_chart": "flow", "sankey": "flow", "money": "flow", "map": "map", "world_map": "map", "globe": "map",
-                "geo": "map", "route": "map", "routes": "map", "scene": "scene", "board": "board"}
+                "geo": "map", "route": "map", "routes": "map", "scene": "scene", "board": "board",
+                "timeline": "timeline", "history": "timeline", "chronology": "timeline", "dates": "timeline",
+                "chart": "chart", "graph": "chart", "line_chart": "chart", "bar_chart": "chart", "bars": "chart",
+                "web": "web", "connections": "web", "network": "web", "string_board": "web", "relationships": "web",
+                "org_chart": "web", "red_string": "web",
+                "stack": "stack", "stacks": "stack", "cash_stack": "stack", "money_stack": "stack", "cash": "stack",
+                "document": "document", "doc": "document", "memo": "document", "receipt": "document", "letter": "document",
+                "email": "document", "contract": "document"}
 # Words Claude sometimes uses for a real name (checked before the closest-spelling match).
 ALIASES = {"graph": "chart", "line_chart": "chart", "bar_chart": "chart", "image": "photo", "picture": "photo",
            "text": "note", "handwriting": "note", "headline": "article", "newspaper": "article",
@@ -211,13 +223,19 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
     notes = []
     shot = dict(shot) if isinstance(shot, dict) else {}
     k = str(shot.get("kind") or "").strip().lower().replace(" ", "_").replace("-", "_")
-    if k and KIND_ALIASES.get(k, k) != shot.get("kind") and KIND_ALIASES.get(k) in ("flow", "map", "scene", "board"):
+    if k and KIND_ALIASES.get(k, k) != shot.get("kind") and KIND_ALIASES.get(k) in GRAPHIC_KINDS + ("scene", "board"):
         notes.append(f"kind {shot.get('kind')!r} -> {KIND_ALIASES[k]!r}")
+        if KIND_ALIASES[k] == "document" and k in DOC_STYLES and not shot.get("style"):
+            shot["style"] = k   # "kind": "receipt" is a document in the receipt style
+        if k in ("bar_chart", "bars") and not shot.get("style"):
+            shot["style"] = "bars"
         shot["kind"] = KIND_ALIASES[k]
     if shot.get("kind") == "flow":
         return _fix_flow(shot, notes), notes
     if shot.get("kind") == "map":
         return _fix_map(shot, notes), notes
+    if shot.get("kind") in FIXERS:
+        return FIXERS[shot["kind"]](shot, notes), notes
     if shot.get("kind") == "scene":
         if not isinstance(shot.get("opts"), dict):
             shot.pop("opts", None)
@@ -492,6 +510,8 @@ def empty(shot: dict) -> bool:
         return not shot.get("nodes") and not shot.get("title")
     if shot.get("kind") == "map":
         return not (shot.get("places") or shot.get("countries") or shot.get("title"))
+    if shot.get("kind") in CONTENT:
+        return not (shot.get(CONTENT[shot["kind"]]) or shot.get("title"))
     if shot.get("kind") == "scene":
         return False
     return not shot.get("items")
@@ -522,6 +542,14 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
         return {"kind": "map", **({"title": shot["title"]} if shot.get("title") else {} if place else {"title": line}),
                 "places": [{k: place[k] for k in ("name", "label", "lat", "lon") if k in place}] if place else [],
                 "routes": [], "countries": []}
+    if (shot or {}).get("kind") in CONTENT:   # the new graphics: what's left of it, or its title
+        k = shot["kind"]
+        rest = {key: v for key, v in shot.items() if key in ("style", "prefix", "suffix", "heading")}
+        part = _list(shot.get(CONTENT[k]))[:2 if k in ("web", "stack") else 3]
+        if k == "web":
+            ids = {n.get("id") for n in part if isinstance(n, dict)}
+            rest["links"] = [x for x in _dicts(shot.get("links")) if x.get("from") in ids and x.get("to") in ids][:1]
+        return {"kind": k, "title": _short(shot.get("title"), 90) or line, **rest, CONTENT[k]: part if len(part) >= (2 if k in ("chart", "stack") else 1) else []}
     texts = []
     for it in (shot or {}).get("items") or []:
         if not isinstance(it, dict) or it.get("type") in ("photo", "chapter", "title"):
@@ -595,3 +623,229 @@ def lint(ep: Episode) -> list:
 
 
 __all__ = ["lint", "fix_shot", "fallback", "catalogue", "num", "empty"]
+
+
+# ---------------------------------------------------------------- timelines, charts, string webs, cash stacks, documents
+
+def _amount(v):
+    """A number from 27, "27", "$27", "1.5B", "$225K", "4.2 million"; None if there's none."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v
+    m = re.search(r"-?\d[\d,]*\.?\d*", str(v or ""))
+    if not m:
+        return None
+    x = float(m.group(0).replace(",", ""))
+    rest = str(v)[m.end():].strip().lower()
+    for word, k in (("thousand", 1e3), ("million", 1e6), ("billion", 1e9), ("trillion", 1e12), ("k", 1e3), ("m", 1e6), ("b", 1e9), ("t", 1e12)):
+        if rest.startswith(word) and (len(word) > 1 or not rest[1:2].isalpha()):
+            return x * k
+    return x
+
+
+def _timing(src: dict, out: dict) -> dict:
+    for key in ("on", "at"):
+        if key in src:
+            out[key] = src[key]
+    return out
+
+
+def _title(shot: dict, out: dict) -> dict:
+    if _short(shot.get("title"), 90):
+        out["title"] = _short(shot.get("title"), 90)
+    return out
+
+
+def _fix_timeline(shot: dict, notes: list) -> dict:
+    """Dated events along a strip of tape: {date, text, value?}; "focus" names one of them."""
+    out = _title(shot, {"kind": "timeline"})
+    events = []
+    for e in _list(shot.get("events")):
+        if isinstance(e, (list, tuple)) and len(e) >= 2:
+            e = {"date": e[0], "text": e[1]}
+        if not isinstance(e, dict):
+            continue
+        date, text = _short(e.get("date") or e.get("year") or e.get("when"), 24), _short(e.get("text") or e.get("label") or e.get("event"), 70)
+        if not date or not text:
+            notes.append(f"timeline: event {e!r} needs a date and text")
+            continue
+        if len(events) >= MAX_EVENTS:
+            notes.append(f"timeline: more than {MAX_EVENTS} events, {date!r} dropped")
+            continue
+        ev = {"date": date, "text": text}
+        if _short(e.get("value"), 24):
+            ev["value"] = _short(e.get("value"), 24)
+        events.append(_timing(e, ev))
+    out["events"] = events
+    f = shot.get("focus")
+    if isinstance(f, int) and not isinstance(f, bool) and 0 <= f < len(events):
+        out["focus"] = f
+    elif f is not None:
+        hit = next((i for i, e in enumerate(events) if str(f).strip().lower() in (e["date"].lower(), e["text"].lower())), None)
+        if hit is not None:
+            out["focus"] = hit
+    return out
+
+
+def _fix_chart(shot: dict, notes: list) -> dict:
+    """A line or bar chart on graph paper: points {label, value}, notes pinned to points."""
+    out = _title(shot, {"kind": "chart", "style": "bars" if str(shot.get("style", "")).lower().startswith("bar") else "line"})
+    for key in ("prefix", "suffix"):
+        if _short(shot.get(key), 12):
+            out[key] = _short(shot.get(key), 12)
+    pts = []
+    cap = MAX_BARS if out["style"] == "bars" else MAX_POINTS
+    for p in _list(shot.get("points")):
+        if isinstance(p, (list, tuple)) and len(p) >= 2:
+            p = {"label": p[0], "value": p[1]}
+        if not isinstance(p, dict):
+            continue
+        label, v = _short(p.get("label") or p.get("x") or p.get("date"), 16), p.get("value", p.get("y"))
+        if isinstance(v, str):
+            n = _amount(v)
+            v = n if n is not None else v
+        if not label or not isinstance(v, (int, float)) or isinstance(v, bool):
+            notes.append(f"chart: point {p!r} needs a label and a number")
+            continue
+        if len(pts) >= cap:
+            notes.append(f"chart: more than {cap} points, {label!r} dropped")
+            continue
+        pts.append(_timing(p, {"label": label, "value": v}))
+    out["points"] = pts
+    labels = [p["label"].lower() for p in pts]
+    marks = []
+    for n_ in _dicts(shot.get("notes")):
+        at = str(n_.get("point", n_.get("label", ""))).strip().lower()
+        i = int(at) if at.isdigit() and int(at) < len(pts) and at not in labels else labels.index(at) if at in labels else None
+        if i is None or not _short(n_.get("text"), 40):
+            notes.append(f"chart: note {n_!r} dropped (\"point\" must be one of the labels)")
+            continue
+        if len(marks) < MAX_NOTES:
+            marks.append(_timing(n_, {"point": i, "text": _short(n_.get("text"), 40)}))
+    out["notes"] = marks
+    hl = shot.get("highlight")
+    if hl is not None and str(hl).strip().lower() in labels:
+        out["highlight"] = labels.index(str(hl).strip().lower())
+    elif isinstance(hl, int) and not isinstance(hl, bool) and 0 <= hl < len(pts):
+        out["highlight"] = hl
+    return out
+
+
+def _fix_web(shot: dict, notes: list) -> dict:
+    """People and companies pinned up and joined by red string: nodes {id, label, role?, photo?, icon?}."""
+    out = _title(shot, {"kind": "web"})
+    nodes, ids = [], {}
+    for n_ in _list(shot.get("nodes")):
+        n_ = {"label": n_} if isinstance(n_, str) else dict(n_) if isinstance(n_, dict) else None
+        label = _short((n_ or {}).get("label") or (n_ or {}).get("name") or (n_ or {}).get("id"), 40)
+        if not label:
+            continue
+        nid = _short(n_.get("id"), 48) or re.sub(r"\W+", "_", label.lower()).strip("_") or f"n{len(nodes)}"
+        if nid in ids:
+            continue
+        if len(nodes) >= MAX_PEOPLE:
+            notes.append(f"web: more than {MAX_PEOPLE} cards, {label!r} dropped")
+            continue
+        node = {"id": nid, "label": label}
+        if _short(n_.get("role"), 40):
+            node["role"] = _short(n_.get("role"), 40)
+        if isinstance(n_.get("photo"), str) and n_["photo"].strip():
+            node["photo"] = _short(n_["photo"], 120)
+        if n_.get("icon"):
+            ic = _closest(n_.get("icon"), icons(), None)
+            if ic:
+                node["icon"] = ic
+        ids[nid] = nid
+        ids.setdefault(label.lower(), nid)
+        nodes.append(_timing(n_, node))
+    links, seen = [], set()
+    for x in _dicts(shot.get("links")):
+        a = ids.get(_short(x.get("from"), 48)) or ids.get(_short(x.get("from"), 48).lower())
+        z = ids.get(_short(x.get("to"), 48)) or ids.get(_short(x.get("to"), 48).lower())
+        if not a or not z or a == z or frozenset((a, z)) in seen:
+            notes.append(f"web: string {x.get('from')!r} -> {x.get('to')!r} dropped")
+            continue
+        if len(links) >= MAX_STRINGS:
+            notes.append(f"web: more than {MAX_STRINGS} strings")
+            break
+        seen.add(frozenset((a, z)))
+        link = {"from": a, "to": z}
+        if _short(x.get("label"), 30):
+            link["label"] = _short(x.get("label"), 30)
+        links.append(_timing(x, link))
+    out["nodes"], out["links"] = nodes, links
+    c = shot.get("center")
+    if c and (ids.get(_short(c, 48)) or ids.get(_short(c, 48).lower())):
+        out["center"] = ids.get(_short(c, 48)) or ids.get(_short(c, 48).lower())
+    return out
+
+
+def _fix_stack(shot: dict, notes: list) -> dict:
+    """Piles of cash side by side, as tall as the money: stacks {label, value (a plain number), text}."""
+    out = _title(shot, {"kind": "stack"})
+    stacks = []
+    for x in _list(shot.get("stacks") or shot.get("items")):
+        if not isinstance(x, dict):
+            continue
+        label, v = _short(x.get("label"), 40), x.get("value")
+        if isinstance(v, str):
+            n = _amount(v)
+            if n is not None and not x.get("text"):
+                x = dict(x, text=v)
+            v = n
+        if not label or not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0:
+            notes.append(f"stack: {x!r} needs a label and a positive number")
+            continue
+        if len(stacks) >= MAX_STACKS:
+            notes.append(f"stack: more than {MAX_STACKS} stacks")
+            break
+        st = {"label": label, "value": v}
+        if _short(x.get("text"), 24):
+            st["text"] = _short(x.get("text"), 24)
+        stacks.append(_timing(x, st))
+    out["stacks"] = stacks
+    return out
+
+
+def _fix_document(shot: dict, notes: list) -> dict:
+    """A typed document (memo, letter, email, receipt, contract) whose lines type on; lines can be
+    highlighted or blacked out; a stamp can land at the end."""
+    style = str(shot.get("style") or "memo").lower()
+    out = _title(shot, {"kind": "document", "style": style if style in DOC_STYLES else "memo"})
+    if _short(shot.get("heading"), 40):
+        out["heading"] = _short(shot.get("heading"), 40)
+    meta = []
+    for m in _list(shot.get("meta"))[:4]:
+        if isinstance(m, dict):
+            m = [m.get("label") or m.get("key"), m.get("value") or m.get("text")]
+        if isinstance(m, (list, tuple)) and len(m) >= 2 and _short(m[0], 14) and _short(m[1], 60):
+            meta.append([_short(m[0], 14), _short(m[1], 60)])
+    out["meta"] = meta
+    lines = []
+    for ln in _list(shot.get("lines")):
+        ln = {"text": ln} if isinstance(ln, str) else dict(ln) if isinstance(ln, dict) else None
+        text = _short((ln or {}).get("text"), 110)
+        if not text:
+            continue
+        if len(lines) >= MAX_LINES:
+            notes.append(f"document: more than {MAX_LINES} lines")
+            break
+        row = {"text": text}
+        if _short(ln.get("amount"), 18):
+            row["amount"] = _short(ln.get("amount"), 18)
+        mark = str(ln.get("mark") or "").lower()
+        if mark in ("highlight", "redact"):
+            row["mark"] = mark
+        elif mark in ("redacted", "black", "blackout", "censor"):
+            row["mark"] = "redact"
+        elif mark in ("highlighted", "marker", "yellow"):
+            row["mark"] = "highlight"
+        lines.append(_timing(ln, row))
+    out["lines"] = lines
+    if _short(shot.get("stamp"), 18):
+        out["stamp"] = _short(shot.get("stamp"), 18).upper()
+    return out
+
+
+FIXERS = {"timeline": _fix_timeline, "chart": _fix_chart, "web": _fix_web, "stack": _fix_stack, "document": _fix_document}
+# where each one's content is (empty without it)
+CONTENT = {"timeline": "events", "chart": "points", "web": "nodes", "stack": "stacks", "document": "lines"}

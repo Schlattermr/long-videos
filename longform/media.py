@@ -172,6 +172,17 @@ def _generic(query: str) -> bool:
     return not any(w[:1].isupper() for w in str(query).split()[1:])
 
 
+def photo_slots(bid: str, shot: dict) -> list:
+    """[(media/index.json key, {query, alt_queries, caption})] for a shot's photos: a board's photo
+    items ("<beat>:<n>") and a string web's people and companies ("<beat>:web:<id>")."""
+    shot = shot if isinstance(shot, dict) else {}
+    if shot.get("kind") == "web":
+        return [(f"{bid}:web:{n['id']}", {"query": n["photo"], "caption": n.get("label", "")})
+                for n in shot.get("nodes") or [] if isinstance(n, dict) and n.get("id") and isinstance(n.get("photo"), str)]
+    return [(f"{bid}:{i}", it) for i, it in enumerate(shot.get("items") or [])
+            if isinstance(it, dict) and it.get("type") == "photo"]
+
+
 def gather(ep: Episode) -> dict:
     import shutil
     llm.STAGE["name"] = "photos"
@@ -189,8 +200,8 @@ def gather(ep: Episode) -> dict:
         shot = beat.get("shot") or {}
         if shot.get("kind") == "scene":
             continue
-        for i, item in enumerate(shot.get("items", [])):
-            if isinstance(item, dict) and item.get("type") == "photo" and f"{beat_id(ci, bi, beat)}:{i}" not in index:
+        for key, item in photo_slots(beat_id(ci, bi, beat), shot):
+            if key not in index:
                 todo += [x for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) for x in split_query(q)]
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(lambda q: photos.search(q, n=6, generic=_generic(q)), dict.fromkeys(todo)))
@@ -199,9 +210,8 @@ def gather(ep: Episode) -> dict:
         if shot.get("kind") == "scene":   # as segments.py: every shot that isn't a 3D scene is a board
             continue
         bid = beat_id(ci, bi, beat)
-        for i, item in enumerate(shot.get("items", [])):
-            key = f"{bid}:{i}"
-            if not isinstance(item, dict) or item.get("type") != "photo" or key in index:
+        for key, item in photo_slots(bid, shot):
+            if key in index:
                 continue
             cands = []
             for q in [x for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) for x in split_query(q)]:

@@ -340,6 +340,25 @@ def screen_texts(shot: dict) -> list:
         out += [f"route: {r['label']}" for r in shot.get("routes") or [] if r.get("label")]
         out += [f"country: {c['label']}" for c in shot.get("countries") or [] if c.get("label")]
         return out
+    k = shot.get("kind")
+    head = [f"title: {shot['title']}"] if shot.get("title") and k in ("timeline", "chart", "web", "stack", "document") else []
+    if k == "timeline":
+        return head + [f"card: {e.get('date', '')}: {e.get('text', '')}" + (f" / {e['value']}" if e.get("value") else "") for e in shot.get("events") or []]
+    if k == "chart":
+        pre, suf = shot.get("prefix", ""), shot.get("suffix", "")
+        return head + [f"point: {p.get('label', '')} = {pre}{p.get('value', '')}{suf}" for p in shot.get("points") or []] \
+            + [f"note: {n.get('text', '')}" for n in shot.get("notes") or []]
+    if k == "web":
+        return head + [f"card: {n.get('label', '')}" + (f" ({n['role']})" if n.get("role") else "") for n in shot.get("nodes") or []] \
+            + [f"string: {x['label']}" for x in shot.get("links") or [] if x.get("label")]
+    if k == "stack":
+        return head + [f"stack: {x.get('label', '')} / {x.get('text') or x.get('value', '')}" for x in shot.get("stacks") or []]
+    if k == "document":
+        out = head + ([f"heading: {shot['heading']}"] if shot.get("heading") else [])
+        out += [f"{m[0]}: {m[1]}" for m in shot.get("meta") or [] if isinstance(m, (list, tuple)) and len(m) >= 2]
+        out += [("[blacked out] " if ln.get("mark") == "redact" else "") + ln.get("text", "") + (f"  {ln['amount']}" if ln.get("amount") else "")
+                for ln in shot.get("lines") or []]
+        return out + ([f"stamp: {shot['stamp']}"] if shot.get("stamp") else [])
     return _texts(shot.get("paper")) + _texts(shot.get("items") if shot.get("kind") != "scene" else [])
 
 
@@ -353,6 +372,17 @@ def _visual(shot: dict) -> str:
         routes = ", ".join(f"{r.get('from')} -> {r.get('to')}" for r in shot.get("routes") or [])
         return ("Animated map" + (f"; pins: {places}" if places else "") + (f"; countries lit: {countries}" if countries else "")
                 + (f"; routes: {routes}" if routes else "") + ("" if places or countries else "; the whole world"))
+    k = shot.get("kind")
+    if k == "timeline":
+        return f"Timeline: {len(shot.get('events') or [])} index cards along a strip of tape"
+    if k == "chart":
+        return f"{'Bar' if shot.get('style') == 'bars' else 'Line'} chart on graph paper: {len(shot.get('points') or [])} points"
+    if k == "web":
+        return f"Red-string web: {len(shot.get('nodes') or [])} cards, {len(shot.get('links') or [])} strings"
+    if k == "stack":
+        return "Cash stacks: " + ", ".join(str(x.get("label")) for x in shot.get("stacks") or [])
+    if k == "document":
+        return f"Typed {shot.get('style', 'memo')}: {len(shot.get('lines') or [])} lines" + (f", stamped {shot['stamp']}" if shot.get("stamp") else "")
     if shot.get("kind") == "scene":
         cam = shot.get("camera") or {}
         cast = ", ".join(f"{c.get('id')} ({c.get('pose', 'stand')}"
