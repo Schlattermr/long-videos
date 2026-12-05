@@ -110,12 +110,180 @@ def plan_segments(ep: Episode) -> list:
 
 # ---------------------------------------------------------------- scene segments (Remotion)
 
+# The words a line can say that point at a prop on screen: the line names it, the camera goes to it.
+PROP_WORDS = {
+    "cash": "cash money dollars dollar paid pay paying payment bucks fee fees price profit profits revenue",
+    "money_bag": "fortune billion billions million millions rich",
+    "gold_bars": "gold reserves treasure",
+    "laptop": "laptop computer email emails software code website online internet",
+    "phone": "phone phones call called calls text texted app iphone smartphone",
+    "phone_old": "phone call called calls",
+    "briefcase": "deal contract offer acquisition merger lawyers",
+    "newspaper": "newspaper headline headlines article press reported",
+    "tv": "tv television show ad ads commercial broadcast",
+    "servers": "servers server data cloud database",
+    "car": "car cars drove drive driving vehicle",
+    "plane": "plane jet flight flew flying",
+    "cart": "shopping shoppers cart",
+    "boxes": "shipments shipped boxes inventory stock warehouse",
+    "crate": "shipments shipped crates cargo",
+    "dvd_stack": "dvd dvds discs movies rentals",
+    "coffee": "coffee",
+    "burger": "burger burgers food",
+    "trophy": "award awards trophy won winning",
+    "sign": "sign store stores shop",
+    "piggy_bank": "savings saved save",
+    "easel": "plan chart presentation pitch",
+}
+_PROP_WORDS = {k: set(v.split()) for k, v in PROP_WORDS.items()}
+CLAUSE = re.compile(r"[.,;:!?\u2014\u2013)]['\"\u201d\u2019]?$")
+# Where an establishing shot looks first, for a scene that opens indoors: the outside of the place.
+EXTERIOR = {**{k: "city" for k in ("office", "boardroom", "trading_floor", "bank", "newsroom", "press_conference",
+                                   "data_center", "lab", "keynote", "courtroom", "interrogation", "vault")},
+            **{k: "storefront" for k in ("store", "aisle", "restaurant")},
+            **{k: "street" for k in ("home", "garage")},
+            **{k: "port" for k in ("warehouse", "factory")},
+            **{k: k for k in ("street", "storefront", "port", "car_lot", "city")}}
+
+
+def last_scene_set(ep: Episode, bid: str):
+    """The set of the last 3D beat before this one in the episode (None if there was none)."""
+    last = None
+    for ci, bi, beat in ep.beats():
+        if beat_id(ci, bi, beat) == bid:
+            return last
+        sh = beat.get("shot") or {}
+        if isinstance(sh, dict) and sh.get("kind") == "scene":
+            last = sh.get("set", "office")
+    return last
+
+
+def _word_key(w: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(w).lower())
+
+
+def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actors: list, before: str = None) -> list:
+    """Split one beat's shot into pieces: [shot, ...] with times in segment seconds. A new angle at a
+    clause or sentence break every 2-3.5 s, and a detail insert (1.3-1.8 s) on the word that names a
+    prop in the shot. A beat the script marks "one_angle" (or the city, or the map room) stays whole
+    but can still get its insert. before: the preset of the shot just before, in this set: the beat
+    does not open on the same one (a jump cut)."""
+    words = [w for w in words if isinstance(w, (list, tuple)) and len(w) >= 2 and not str(w[0]).startswith("<")]
+    props = shot.get("props") or []
+    still = sh.get("one_angle") or shot["set"] in ("city", "map_room")
+    # the insert: the script's own ("detail": {"on": word, "prop": type or index}) or the first word naming a prop
+    insert = None
+    d = sh.get("detail")
+    if isinstance(d, dict) and props and d.get("on"):
+        target = [_word_key(x) for x in str(d["on"]).split() if _word_key(x)]
+        at = next((float(w[1]) for i, w in enumerate(words) if target and [_word_key(x[0]) for x in words[i:i + len(target)]] == target), None)
+        pi = d.get("prop", 0)
+        if isinstance(pi, str):
+            pi = next((i for i, p in enumerate(props) if p.get("type") == pi), 0)
+        if at is not None and isinstance(pi, int) and 0 <= pi < len(props):
+            insert = (at, pi)
+    elif d is not False and props:
+        for w in words:
+            key = _word_key(w[0])
+            pi = next((i for i, p in enumerate(props) if key in _PROP_WORDS.get(p.get("type"), ())), None)
+            if pi is not None and 1.0 <= float(w[1]) <= seconds - 1.6:
+                insert = (float(w[1]), pi)
+                break
+    # the cuts: the starts of words after a clause break, spaced 2-3.5 s apart
+    cuts = []
+    if not still and seconds > 4.4:
+        breaks = [float(words[i + 1][1]) for i in range(len(words) - 1) if CLAUSE.search(str(words[i][0]))]
+        starts = [float(w[1]) for w in words]
+        cur = 0.0
+        while seconds - cur > 3.8:
+            ok = lambda c: cur + 2.0 <= c <= cur + 3.6 and seconds - c >= 1.8
+            pick = [c for c in breaks if ok(c)] or [c for c in starts if ok(c)]
+            if not pick:
+                break
+            c = min(pick, key=lambda c: abs(c - (cur + 2.8)))
+            cuts.append(c)
+            cur = c
+    ins = None
+    if insert:
+        a, b = max(.6, insert[0] - .08), 0.0
+        b = min(seconds - .6, a + 1.6)
+        if b - a >= 1.1:
+            ins = (a, b, insert[1])
+            # no sliver of a shot around the insert
+            cuts = [c for c in cuts if not (a - 1.0 < c < b + 1.0)]
+            cuts += [a, b] if seconds - b >= 1.0 else [a]
+            cuts = sorted(set(cuts))
+    bounds = [0.0] + [c for c in cuts if 0 < c < seconds] + [seconds]
+    cam = dict(shot.get("camera") or {})
+    ids = [a["id"] for a in actors]
+    subject = cam.get("subject") if cam.get("subject") in ids else (ids[0] if ids else None)
+    other = cam.get("other") if cam.get("other") in ids else next((i for i in ids if i != subject), None)
+    if len(ids) >= 2:
+        plan = ["two_shot", "over_shoulder", "close", "over_shoulder", "medium", "wide"]
+    elif ids:
+        plan = ["medium", "close", "low", "wide"]
+    else:
+        plan = ["wide", "high"] if shot["set"] not in ("city", "map_room") else ["wide"]
+    moves = ["push", "orbit", "pan_left", "still", "pull", "pan_right"]
+    out, prev, k, flip = [], None, 0, False
+    for i in range(len(bounds) - 1):
+        a, b = bounds[i], bounds[i + 1]
+        piece = {**shot, "start": round(t0 + a, 3), "end": round(t0 + b, 3)}
+        if i > 0:
+            piece["whip_in"] = False
+        if ins and abs(a - ins[0]) < 1e-6:
+            piece["camera"] = {"preset": "detail", "prop": ins[2], "move": "push"}
+        elif i == 0 and (cam.get("preset", "wide") != before or still or len(plan) < 2):
+            piece["camera"] = cam
+            prev = cam.get("preset", "wide")
+        elif still:
+            piece["camera"] = cam   # the same angle either side of the insert
+        else:
+            prev = prev or before
+            for _ in range(len(plan)):
+                p = plan[k % len(plan)]
+                k += 1
+                if p != prev:
+                    break
+            prev = p
+            # the shots on one person go back and forth between the two
+            s1, s2 = (other, subject) if flip and other else (subject, other)
+            if p in ("over_shoulder", "close"):
+                flip = not flip
+            c = {"preset": p, "move": moves[(i + k) % len(moves)] if p not in ("close", "over_shoulder") else ("push" if i % 2 else "still")}
+            if s1:
+                c["subject"] = s1
+            if s2 and p in ("two_shot", "over_shoulder"):
+                c["other"] = s2
+            piece["camera"] = c
+        out.append(piece)
+    return out
+
+
+def establishing(shot: dict, sh: dict, prev_set, seconds: float, ep: Episode, look: dict):
+    """A short look at the place from outside when the scene moves somewhere new ("establish": false
+    leaves it out, true asks for it, or a set name chooses the outside to show)."""
+    e = sh.get("establish")
+    if e is False or sh.get("continue"):
+        return None
+    if e is None and (prev_set == shot["set"] or seconds < 4.6):
+        return None
+    ext = e if isinstance(e, str) and e in EXTERIOR.values() else EXTERIOR.get(shot["set"])
+    if not ext or seconds < 3.4:
+        return None
+    opts = {"time": shot["opts"].get("time")} if shot["opts"].get("time") else {}
+    return {"start": shot["start"], "end": round(shot["start"] + (2.0 if seconds > 7 else 1.7), 3), "set": ext,
+            "opts": looks.dress(opts, ext, ep.slug, look), "actors": [], "props": [],
+            "camera": {"preset": "establish", "move": "orbit" if ext == "city" else "crane_down"}, "whip_in": False}
+
+
 def scene_props(ep: Episode, seg: dict) -> dict:
     script, timing = ep.load("script.json"), ep.load("audio/timing.json")
     cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items()}
     look = looks.look_for(ep.slug, script)
     shots, paper = [], []
     beats = seg["beats"]
+    prev_set = last_scene_set(ep, beats[0][0])
     for k, (bid, beat, t) in enumerate(beats):
         sh = copy.deepcopy(beat.get("shot") or {})   # never change the script itself
         clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
@@ -145,26 +313,24 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                 # the city is an aerial view of towers with nobody in it: anyone cast there would stand inside a tower
                 "camera": sh.get("camera", {}), "actors": [] if sh.get("set") == "city" else actors, "props": sh.get("props", []),
                 "whip_in": (beat.get("edit") or {}).get("transition") == "whip" and k > 0}
-        # A long beat cuts to a second angle near its middle (on a word), so nothing sits still.
-        second = None
-        cam = shot["camera"] or {}
-        subject = cam.get("subject") or (actors[0]["id"] if actors else None)
-        if (t["seconds"] > 6.5 and actors and not sh.get("continue") and not sh.get("one_angle")
-                and shot["set"] not in ("city", "map_room")):
-            words = timing.get(bid, {}).get("words") or []
-            mid = t["seconds"] / 2
-            cut = min((w[1] for w in words if 2.5 < w[1] < t["seconds"] - 2.5), key=lambda w: abs(w - mid), default=None)
-            if cut:
-                alt = {"wide": "medium", "medium": "close", "close": "medium", "two_shot": "over_shoulder",
-                       "over_shoulder": "two_shot", "low": "medium", "high": "wide"}.get(cam.get("preset", "wide"), "medium")
-                other = cam.get("other") or next((x["id"] for x in actors if x["id"] != subject), None)
-                if alt in ("two_shot", "over_shoulder") and not other:
-                    alt = "medium"
-                ncam = {"preset": alt, "subject": subject, "move": "orbit" if cam.get("move") in (None, "push") else "push"}
-                if other:
-                    ncam["other"] = other
-                second = {**shot, "start": round(clk.start + cut - .05, 3), "camera": ncam, "whip_in": False}
-                shot["end"] = second["start"]
+        # Cut the beat up: a new angle every clause or sentence (2-3.5 s), an insert on a prop when the
+        # line names it, and an establishing look at the place when the scene has just moved there.
+        pieces = [] if (sh.get("continue") and shots and shots[-1]["set"] == shot["set"]) else cut_beat(
+            shot, sh, timing.get(bid, {}).get("words") or [], t["seconds"], clk.start, actors,
+            (shots[-1]["camera"] or {}).get("preset", "wide") if shots and shots[-1]["set"] == shot["set"] else None)
+        est = establishing(shot, sh, prev_set, t["seconds"], ep, look) if pieces else None
+        if est:
+            # the establishing shot takes the start of the beat; a piece it leaves too short goes
+            while len(pieces) > 1 and pieces[0]["end"] - est["end"] < 1.2:
+                pieces.pop(0)
+            pieces[0]["start"] = est["end"]
+            pieces[0]["cut_in"] = True
+            est["whip_in"] = shot["whip_in"]
+            pieces.insert(0, est)
+        prev_set = shot["set"]
+        second = pieces[1:] if pieces else []
+        if pieces:
+            shot = pieces[0]
         # one continuous shot across beats: "continue": true extends the previous shot
         if sh.get("continue") and shots and shots[-1]["set"] == shot["set"]:
             shots[-1]["end"] = shot["end"]
@@ -179,8 +345,7 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                     shots[-1]["actors"].append(a)
         else:
             shots.append(shot)
-        if second:
-            shots.append(second)
+        shots.extend(second)
         for j, p in enumerate(sh.get("paper", [])):
             q = {key: v for key, v in p.items() if key not in ("on", "at", "until")}
             q["at"] = clk.at(p, j, len(sh.get("paper", [])))
@@ -593,14 +758,16 @@ def _document_data(ep, bid, shot, b, clk, late, prev, files):
     """Lines type one after another (each starts no sooner than the last one finished), squeezed
     to fit in the beat when the script times them too late."""
     lines = shot.get("lines") or []
+    tot = shot.get("total") if isinstance(shot.get("total"), dict) else None
+    keep = 1.7 if tot else 0.0   # the end of the beat kept for the total to land in
     dur = [min(1.3, .3 + len(ln["text"]) * .022) for ln in lines]
     ats, t = [], clk.start + .5
     for ln, d in zip(lines, dur):
         t = max(t, ln["_at"])
         ats.append(t)
         t += d
-    room = max(.5, clk.end - .9 - (clk.start + .5))
-    if ats and ats[-1] + dur[-1] > clk.end - .9:   # too late to finish: everything evenly over the beat
+    room = max(.5, clk.end - .9 - keep - (clk.start + .5))
+    if ats and ats[-1] + dur[-1] > clk.end - .9 - keep:   # too late to finish: everything evenly over the beat
         span = sum(dur)
         k = min(1.0, room / span) if span else 1.0
         t, ats, dur = clk.start + .5, [], [d * k for d in dur]
@@ -612,8 +779,12 @@ def _document_data(ep, bid, shot, b, clk, late, prev, files):
                     for ln, a, d in zip(lines, ats, dur)])
     if prev and prev.get("heading") == b["heading"]:
         _carry(b, prev, "lines", lambda x: x["text"], clk.start)
-    if shot.get("stamp"):
+    if tot:
         end = max([x["at"] + x["dur"] for x in b["lines"]] or [clk.start])
+        w = clk.at(tot) if (tot.get("on") or tot.get("at") is not None) else end + .4
+        b["total"] = {"label": str(tot.get("label") or "TOTAL"), "amount": str(tot["amount"]), "at": late(max(end + .35, w), 1.4)}
+    if shot.get("stamp"):
+        end = max([x["at"] + x["dur"] for x in b["lines"]] + ([b["total"]["at"] + 1.1] if b.get("total") else []) or [clk.start])
         b["stamp"] = {"text": shot["stamp"], "at": late(max(end + .3, clk.at({"at": .8})), .8)}
 
 
@@ -770,6 +941,8 @@ def sound_events(ep: Episode) -> list:
                     ev.append((t0 + s_["at"], "cash"))
                 for ln in b.get("lines", []):
                     ev.append((t0 + ln["at"], "typewriter"))
+                if b.get("total"):
+                    ev.append((t0 + b["total"]["at"] + .9, "cash" if "$" in b["total"]["amount"] else "impact"))
                 if b.get("stamp"):
                     ev.append((t0 + b["stamp"]["at"], "stamp"))
                 if b["kind"] == "web":

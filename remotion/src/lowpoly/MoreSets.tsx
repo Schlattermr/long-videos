@@ -5,6 +5,7 @@ import * as D from './Detail';
 import {chartTex, boardTex} from './Surfaces';
 import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, flat, glow, Bg, Fog, SKY} from './Sets';
 import type {SetDef, V3} from './Sets';
+import {Concept} from './Concept';
 
 // More places for the stories: the garage a company starts in, the TV studio that breaks the
 // news, the press conference, the interrogation room, the lab, the mansion, the private jet.
@@ -421,5 +422,6 @@ export const MORE_SETS: Record<string, SetDef> = {
 	interrogation: {C: Interrogation, walkway: 2.5, bounds: [-3.2, 3.2, -2.8, 4.5, 3], marks: M({suspect: [0, -1.4, 0], detective: [0, .25, Math.PI], door: [2, -2.4, 0], mirror: [-2.6, -.4, -Math.PI / 2], left: [-1.4, .6, .5], right: [1.4, .6, -.5], center: [0, 1.2, 0]}), wide: {pos: [1.6, 1.9, 3.8], look: [-.2, 1.0, -.7], fov: 42}},
 	lab: {C: Lab, walkway: 0, bounds: [-5.7, 5.7, -3.2, 6.5, 4], marks: M({bench: [-3.3, -1.3, 0], bench_r: [3.3, -1.3, 0], hood: [2.3, -2.3, Math.PI]}), wide: {pos: [0, 2.0, 5.6], look: [0, 1.15, -1.4], fov: 40}},
 	mansion: {C: Mansion, walkway: 1.5, bounds: [-5.7, 5.7, -3.7, 6.5, 5], marks: M({sofa: [-3.4, .2, Math.PI / 2], piano: [3.1, -1.2, -.5], window: [1, -3.4, Math.PI], fireplace: [-4.6, -1.6, Math.PI / 2]}), wide: {pos: [2.4, 2.2, 5.8], look: [-.6, 1.4, -1.5], fov: 42}},
+	concept: {C: Concept, walkway: 0, bounds: [-9, 9, -9, 9, 6], marks: M({idea: [0, -2.6, 0], left: [-1.9, .2, .5], right: [1.9, .2, -.5]}), wide: {pos: [0, 1.9, 5.8], look: [0, 1.4, -1.8], fov: 40}, high: {pos: [0, 4.6, 5.2], look: [0, .9, -2.2], fov: 42}, establish: {pos: [0, 4.2, 9], look: [0, 1.4, -2.6], fov: 40}},
 	jet: {C: Jet, bounds: [-1, 1, -8, 3.4, 2.1], marks: M({left: [-.68, .35, 0], right: [.68, .35, 0], center: [0, -.6, 0], back_left: [-.68, -3.25, 0], back_right: [.68, -3.25, 0], seat_l: [-.68, .35, 0], seat_r: [.68, .35, 0], aisle: [0, -.9, 0], sofa: [0, -5.9, 0]}), wide: {pos: [0, 1.55, 3.2], look: [0, 1.05, -3], fov: 48}},
 };

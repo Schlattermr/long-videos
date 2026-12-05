@@ -20,6 +20,7 @@ from .episode import Episode, beat_id, num
 REMOTION = ROOT / "remotion" / "src" / "lowpoly"
 BOARD_TYPES = {"photo", "note", "stamp", "sticky", "quote", "number", "dots", "chart", "timeline", "list", "compare",
                "chapter", "title", "strike", "article"}
+MOTIFS = ("lock", "chip", "network", "money", "data")   # the concept set's ideas (Concept.tsx)
 OVERLAY_TYPES = {"label", "tag", "counter", "stamp", "sticky", "checklist", "title"}
 CAMERA = {"wide", "medium", "close", "two_shot", "over_shoulder", "low", "high"}
 MOVES = {"push", "pull", "pan_left", "pan_right", "orbit", "crane_up", "crane_down", "still"}
@@ -292,6 +293,20 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
                 continue
             props.append(dict(p, type=t, at=_closest(p.get("at"), marks, "center")))
         shot["props"] = props
+        # the insert on a word: of a prop that is in the scene, else none
+        d = shot.get("detail")
+        if isinstance(d, dict):
+            t = _closest(d.get("prop"), [p["type"] for p in props], None) if isinstance(d.get("prop"), str) else None
+            if not d.get("on") or not props:
+                notes.append("detail: no word or no prop to show")
+                shot.pop("detail")
+            else:
+                shot["detail"] = {"on": str(d["on"]), "prop": t or props[0]["type"]}
+        elif d not in (None, False):
+            shot.pop("detail")
+        if shot["set"] == "concept":
+            o = shot.setdefault("opts", {})
+            o["motif"] = _closest(o.get("motif"), MOTIFS, "network")
         cam = shot.get("camera")
         cam = dict(cam) if isinstance(cam, dict) else {"preset": cam} if isinstance(cam, str) else {}
         cam["preset"] = _closest(cam.get("preset"), CAMERA, "medium" if actors else "wide")
@@ -843,6 +858,11 @@ def _fix_document(shot: dict, notes: list) -> dict:
             row["mark"] = "highlight"
         lines.append(_timing(ln, row))
     out["lines"] = lines
+    # the bottom line: the items add up to it, and it lands big at the end
+    tot = shot.get("total")
+    tot = {"amount": tot} if isinstance(tot, (str, int, float)) and not isinstance(tot, bool) else tot
+    if isinstance(tot, dict) and _short(tot.get("amount"), 18):
+        out["total"] = _timing(tot, {"label": _short(tot.get("label"), 24) or "TOTAL", "amount": _short(tot.get("amount"), 18)})
     if _short(shot.get("stamp"), 18):
         out["stamp"] = _short(shot.get("stamp"), 18).upper()
     return out

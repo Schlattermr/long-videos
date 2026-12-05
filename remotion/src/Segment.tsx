@@ -6,7 +6,8 @@ import {useThree} from '@react-three/fiber';
 import {LowPerson, Look, Pose} from './lowpoly/Person';
 import {Cam, SETS, SetOpts, V3} from './lowpoly/Sets';
 import {Extras} from './lowpoly/Extras';
-import {Prop, PropSpec} from './lowpoly/Variety';
+import {Prop, PropSpec, PROP_FRAME} from './lowpoly/Variety';
+import {Dof} from './lowpoly/Dof';
 import {Checklist, Hand, PaperCard, Stamp, Sticky} from './Paper';
 
 // One scene segment of an episode: consecutive low-poly shots, written by longform/segments.py.
@@ -25,10 +26,12 @@ export type PaperSpec = {
 };
 export type ShotSpec = {
 	start: number; end: number; set: string; opts?: SetOpts;
-	camera?: {preset?: string; subject?: string; other?: string; move?: string};
+	// detail: a close look at shot.props[prop]; establish: the opening look at a place
+	camera?: {preset?: string; subject?: string; other?: string; move?: string; prop?: number};
 	actors?: ActorSpec[]; paper?: PaperSpec[];
 	props?: (Omit<PropSpec, 'pos'> & {pos?: [number, number]; at?: string; dx?: number; dz?: number})[];
 	whip_in?: boolean;  // the script's editing note: a whip pan into this shot
+	cut_in?: boolean;   // a plain cut into this shot even from another set (an establishing shot cutting inside)
 };
 // enter / exit: a whip-pan into the segment's first frame / out of its last (cuts between places).
 // look: the episode's colour grade (a CSS filter on the picture) and a light tint in the 3D.
@@ -67,7 +70,7 @@ const unitOf = (m: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => {
 	return u;
 };
 const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _cam = new THREE.Vector3(), _to = new THREE.Vector3();
-const Occlude: React.FC<{cam: Cam; targets: V3[]; keep: string[]}> = ({cam, targets, keep}) => {
+const Occlude: React.FC<{cam: Cam; targets: V3[]; keep: string[]; margin?: number}> = ({cam, targets, keep, margin = .45}) => {
 	const {scene} = useThree();
 	React.useLayoutEffect(() => {
 		const meshes: THREE.Mesh[] = [];
@@ -89,7 +92,7 @@ const Occlude: React.FC<{cam: Cam; targets: V3[]; keep: string[]}> = ({cam, targ
 				_to.set(...tg);
 				const d = _cam.distanceTo(_to);
 				_ray.set(_cam, _to.clone().sub(_cam).normalize());
-				blocks = !!_ray.intersectBox(_box, _hit) && _cam.distanceTo(_hit) < d - .45;
+				blocks = !!_ray.intersectBox(_box, _hit) && _cam.distanceTo(_hit) < d - margin;
 			}
 			if (!blocks) continue;
 			if (owner) people.add(owner); else units.add(unitOf(m, scene));
@@ -157,7 +160,7 @@ const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Rec
 // Cameras are placed in front of the subject (the way they face), so a close-up never
 // shows the back of someone's head; a two-shot looks across the line between two people
 // from the side the set's wide camera is on.
-const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>): Cam => {
+const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number}[] = []): Cam => {
 	const set = SETS[shot.set] ?? SETS.office;
 	const c = shot.camera ?? {};
 	const subj = c.subject && spots[c.subject] ? spots[c.subject] : null;
@@ -186,6 +189,15 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			base = {pos: [other[0] - dx / n * 1.7 + px * 1.2, 1.7, other[1] - dz / n * 1.7 + pz * 1.2], look: add(S, [0, 1.3, 0]), fov: 36};
 		} break;
 		case 'high': base = set.high ?? {pos: add(set.wide.pos, [0, 4, 1]), look: set.wide.look, fov: set.wide.fov}; break;
+		case 'detail': {
+			// close on a prop, from the side the wide camera is on and a little above: an insert
+			const th = things[c.prop ?? 0] ?? things[0];
+			if (!th) break;
+			let dx = set.wide.pos[0] - th.at[0], dz = set.wide.pos[2] - th.at[2]; const n = Math.hypot(dx, dz) || 1; dx /= n; dz /= n;
+			const d = Math.max(.7, th.size * 1.9);
+			base = {pos: add(th.at, [dx * d * .85 + dz * d * .25, d * .5, dz * d * .85 - dx * d * .25]), look: th.at, fov: 34};
+		} break;
+		case 'establish': base = set.establish ?? {pos: add(set.wide.pos, [0, 1.6, 1.4]), look: set.wide.look, fov: set.wide.fov + 6}; break;
 		default: break;
 	}
 	const u = ease((t - shot.start) / Math.max(.1, shot.end - shot.start));
@@ -201,9 +213,16 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 };
 
 // What a shot must show (head and chest of its subjects) and who may stand in front of them.
-const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>): {targets: V3[]; keep: string[]} => {
+const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number}[] = []): {targets: V3[]; keep: string[]; margin?: number} => {
 	const c = shot.camera ?? {}, preset = c.preset ?? 'wide';
-	if (preset === 'wide' || preset === 'high') return {targets: [], keep: []};
+	if (preset === 'wide' || preset === 'high' || preset === 'establish') return {targets: [], keep: []};
+	if (preset === 'detail') {
+		// the prop's middle and its four sides, so nothing at the edge of the insert stands in front of it either
+		const th = things[c.prop ?? 0] ?? things[0];
+		if (!th) return {targets: [], keep: []};
+		const h = th.size * .6;
+		return {targets: [th.at, add(th.at, [h, 0, 0]), add(th.at, [-h, 0, 0]), add(th.at, [0, 0, h]), add(th.at, [0, 0, -h])], keep: [], margin: Math.max(.12, th.size * .5)};
+	}
 	const who = [c.subject, preset === 'two_shot' ? c.other : undefined].filter((x): x is string => !!x && !!spots[x]);
 	const keep = [...who, ...(preset === 'over_shoulder' && c.other ? [c.other] : [])];
 	return {targets: who.flatMap((id) => [[spots[id][0], 1.45, spots[id][1]], [spots[id][0], 1.1, spots[id][1]]] as V3[]), keep};
@@ -292,13 +311,24 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	// the facing the camera is set from is where someone ends up facing once settled, not where they
 	// face mid-turn: a camera set in front of someone turning would swing round with them
 	for (const a of actors) rots[a.id] = place(shot, a.face === 'camera' ? {...a, face: undefined} : a, a.walk ? Math.max(t, a.walk.end + .6) : t, null, spots).rot;
-	const cam = cameraFor(shot, t, spots, rots);
+	// the props, where they stand (by a mark or at a spot), and where a detail shot looks at each
+	const props = (shot.props ?? []).map((p) => {
+		const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
+		const pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
+		return {...p, pos};
+	});
+	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k}; });
+	const cam = cameraFor(shot, t, spots, rots, things);
+	// shallow focus on the shots that look at someone (or something): sharp on them, the room behind soft
+	const BLUR: Record<string, number> = {medium: .8, close: 1, low: .8, over_shoulder: 1, two_shot: .55, detail: .6};
+	const blur = BLUR[shot.camera?.preset ?? 'wide'] ?? 0;
+	const focus = Math.hypot(cam.pos[0] - cam.look[0], cam.pos[1] - cam.look[1], cam.pos[2] - cam.look[2]);
 	// Whip pans where the place changes (between shots in different sets, and into or out of
 	// the segment): the picture streaks sideways and blurs for ~0.2 s either side of the cut.
 	const W = .22, idx = shots.indexOf(shot);
 	const prevSet = idx > 0 ? shots[idx - 1].set : null, nextSet = idx + 1 < shots.length ? shots[idx + 1].set : null;
-	const into = (idx === 0 ? enter : prevSet !== shot.set || shot.whip_in) ? clamp(1 - (t - shot.start) / W) : 0;
-	const outof = (idx === shots.length - 1 ? exit : nextSet !== shot.set || shots[idx + 1]?.whip_in) ? clamp(1 - (shot.end - t) / W) : 0;
+	const into = (idx === 0 ? enter : (prevSet !== shot.set && !shot.cut_in) || shot.whip_in) ? clamp(1 - (t - shot.start) / W) : 0;
+	const outof = (idx === shots.length - 1 ? exit : (nextSet !== shot.set && !shots[idx + 1]?.cut_in) || shots[idx + 1]?.whip_in) ? clamp(1 - (shot.end - t) / W) : 0;
 	const whip = Math.pow(into, 2) * -1 + Math.pow(outof, 2);
 	return (
 		<AbsoluteFill style={{background: '#101420', transform: `translateX(${whip * -260}px) scale(${1 + Math.abs(whip) * .06})`, filter: [look.grade, whip ? `blur(${Math.abs(whip) * 22}px)` : ''].filter(Boolean).join(' ') || undefined}}>
@@ -306,11 +336,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 				<Rig cam={cam} />
 				<Scene o={shot.opts ?? {}} t={t - shot.start} />
 				{look.tint ? <hemisphereLight args={[look.tint, look.tint, look.tintK ?? .25]} /> : null}
-				{(shot.props ?? []).map((p, i) => {
-					const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
-					const pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
-					return <Prop key={`p${i}`} p={{...p, pos}} t={t} />;
-				})}
+				{props.map((p, i) => <Prop key={`p${i}`} p={p} t={t} />)}
 				{actors.filter((a) => cast[a.id]).map((a, i) => {
 					const p = place(shot, a, t, cam.pos, spots);
 					const poses = a.poses?.length ? a.poses : [[shot.start, 'stand']] as [number, Pose][];
@@ -326,10 +352,11 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 						t={t + i * 1.3} pos={[p.x, 0, p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} /></group>;
 				})}
 				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={Object.values(spots)} /></group>
-				<Occlude cam={cam} {...occlusion(shot, spots)} />
+				<Occlude cam={cam} {...occlusion(shot, spots, things)} />
+				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>
 			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />
-			{[...paper, ...(shot.paper ?? [])].map((p, i) => <Paper key={i} p={p} t={t} i={i} closeShot={['close', 'medium', 'low'].includes(shot.camera?.preset ?? '')} />)}
+			{[...paper, ...(shot.paper ?? [])].map((p, i) => <Paper key={i} p={p} t={t} i={i} closeShot={['close', 'medium', 'low', 'detail'].includes(shot.camera?.preset ?? '')} />)}
 		</AbsoluteFill>
 	);
 };

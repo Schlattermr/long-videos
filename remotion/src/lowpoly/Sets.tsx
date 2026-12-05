@@ -19,14 +19,15 @@ import {MORE_SETS} from './MoreSets';
 export type SetOpts = {
 	time?: 'day' | 'dusk' | 'night' | 'evening'; accent?: string; sign?: string; screen?: string; wall?: string; ticker?: string;
 	lit?: number | [number, number][]; stacks?: number | [number, number][]; products?: string[]; signColor?: string;
-	floor?: string; variant?: number; road?: boolean;  // per-episode floor colour and dressing seed (set by longform/looks.py)
+	floor?: string; variant?: number; road?: boolean;
+	motif?: string;  // the concept set's idea: lock | chip | network | money | data  // per-episode floor colour and dressing seed (set by longform/looks.py)
 };
 export type V3 = [number, number, number];
 export type Cam = {pos: V3; look: V3; fov: number};
 // bounds: the room's inside [xmin, xmax, zmin, zmax, ceiling] (the camera stays inside it);
 // walkway: x of a clear lane from front to back, so people walking to or from a mark behind
 // furniture go around it instead of through it.
-export type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam;
+export type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam; establish?: Cam;
 	bounds?: [number, number, number, number, number]; walkway?: number};
 
 export const kf = (v: number | [number, number][] | undefined, t: number, dflt = 1): number => {

@@ -38,9 +38,12 @@ long stretch of evidence, a board beat can add "recap": true to pull back over t
 
 Keep the screen moving: in every scene beat give the people something to do: 1-3 pose changes
 on the words that carry the meaning, a walk in or out, a turn to face someone, a laugh. Walks
-around furniture are routed automatically. Beats over ~6.5 s get a second camera angle
-automatically ("one_angle": true to keep one). Background life (passers-by, shoppers, traders,
-traffic) is added by the set.
+around furniture are routed automatically. The editing is automatic too: a scene beat cuts to a new
+angle at each sentence or clause (every 2-3.5 s; "one_angle": true keeps one angle), cuts to a close
+insert of a prop when the narrator names it (a line saying "paid in cash" with a cash prop in the
+scene), and opens on an establishing look at the place from outside when the story moves somewhere
+new. So put the props the line talks about in the scene. Background life (passers-by, shoppers,
+traders, traffic) is added by the set.
 
 Timing: anything with "on": "word" happens as the narrator says that word (use a distinctive
 word from that beat's "say"); "at": 0.5 is half way through the beat.
@@ -49,7 +52,9 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
         "cast": [{"id": "castId", "mark": MARK, "pose": POSE, "face": "camera" | "otherId",
                   "then": [{"on": "word", "pose": POSE}], "walk": {"to": MARK, "on": "word", "seconds": 2},
                   "laugh": {"on": "word"}}],
-        "paper": [OVERLAY], "continue": true (optional: same shot continues from the previous beat, no cut)}
+        "paper": [OVERLAY], "continue": true (optional: same shot continues from the previous beat, no cut),
+        "detail": {"on": "word", "prop": TYPE} (optional: the insert on that word, of that prop; false: no insert),
+        "establish": false (optional: no establishing shot even though the place is new)}
   SET and its MARKs (every set also has left, center, right, back_left, back_right):
     office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), store (counter, aisle),
     aisle (far), street, storefront (door), warehouse (forklift), factory (line), trading_floor (desk),
@@ -61,7 +66,11 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
     is the headline on the video wall, opts.ticker the crawl), press_conference (podium, podium_l, podium_r; reporters,
     flashing cameras, opts.sign on the backdrop), interrogation (suspect, detective, door, mirror; a police room),
     lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, piano, window, fireplace; the founder's
-    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit)
+    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit),
+    concept (idea, left, right; a dark void over a glowing grid with one glowing idea in it, opts.motif: lock
+    (encryption, security, a breach), chip (hardware, AI, computing), network (the internet, a platform, users),
+    money (money moving, profit, a fortune), data (data, metrics, growth); opts.accent its colour. For an idea
+    with no place of its own: people can stand in it and point at it, or leave it empty)
   Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
   opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
     wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),
@@ -155,6 +164,9 @@ DOCUMENT (a typed page that types itself in; lines can be highlighted or blacked
   {"kind": "document", "style": "memo" | "letter" | "email" | "receipt" | "contract", "heading": "MEMORANDUM",
    "meta": [["From", "..."], ["Date", "March 2019"]],
    "lines": [{"text": "...", "mark": "highlight" | "redact", "amount": "$27 (receipts only)", "on": "word"}],
+   "total": {"label": "TOTAL", "amount": "$4.9 million", "on": "word"} (optional: the items add up to it; it lands
+     last, big, counting up, and the camera pushes in on it. Use it when a list of costs or losses adds up to the
+     shocking number. The total must be the real figure from the fact sheet, and the lines must add up to it),
    "stamp": "CONFIDENTIAL" (optional)}
   Up to 14 short lines. It is shown as a reconstruction: every word must be quoted from, or plainly stated in, the
   fact sheet (what the memo, filing, email or terms actually said); never invent a signature, a letterhead or words
@@ -854,7 +866,7 @@ def factcheck(ep: Episode) -> dict:
 # The parts of a shot that put words and numbers on screen (board items, 3D overlays, a flow's boxes
 # and arrows, a map's pins, routes and countries): what the fact-check and the dollar check read.
 SCREEN_KEYS = ("items", "paper", "title", "nodes", "links", "places", "routes", "countries",
-               "events", "points", "notes", "stacks", "lines", "meta", "heading", "stamp", "prefix", "suffix")
+               "events", "points", "notes", "stacks", "lines", "meta", "heading", "stamp", "total", "prefix", "suffix")
 
 
 def screen_part(shot) -> dict:
@@ -891,4 +903,4 @@ def usd_pass(ep: Episode, sc: dict, sheet: dict):
             if f and f.get("say"):
                 b["say"] = f["say"]
             if f and isinstance(f.get("screen"), dict) and isinstance(b.get("shot"), dict):
-                b["shot"].update({k: v for k, v in f["screen"].items() if k in SCREEN_KEYS and isinstance(v, (list, str))})
+                b["shot"].update({k: v for k, v in f["screen"].items() if k in SCREEN_KEYS and isinstance(v, (list, str, dict))})

@@ -17,6 +17,11 @@ export type PropSpec = {type: string; pos: [number, number]; y?: number; rot?: n
 export const PROP_TYPES = ['laptop', 'phone', 'briefcase', 'cash', 'money_bag', 'cart', 'boxes', 'newspaper', 'car', 'plane',
 	'coffee', 'burger', 'dvd_stack', 'tv', 'trophy', 'easel', 'servers', 'crate', 'sign', 'piggy_bank', 'gold_bars', 'phone_old'];
 
+// Where a detail shot looks at each prop: [height of its middle, how big it is] in metres (before scale).
+export const PROP_FRAME: Record<string, [number, number]> = {laptop: [.13, .45], phone: [.02, .2], phone_old: [.07, .25], briefcase: [.2, .5],
+	cash: [.07, .5], money_bag: [.22, .5], gold_bars: [.08, .4], piggy_bank: [.16, .4], cart: [.55, .8], boxes: [.35, .9], crate: [.3, .8],
+	newspaper: [.02, .45], coffee: [.07, .2], burger: [.06, .25], dvd_stack: [.07, .25], tv: [.55, 1.1], trophy: [.2, .35],
+	easel: [1.1, 1.0], servers: [1.1, 1.6], car: [.55, 2.2], plane: [.2, 4], sign: [1.6, 1.4]};
 // A prop on its own, standing on the floor (or at height y: a desk is about 0.8).
 export const Prop: React.FC<{p: PropSpec; t: number}> = ({p, t}) => {
 	const c = p.color ?? '#c1272d';

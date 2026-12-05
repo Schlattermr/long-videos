@@ -13,7 +13,7 @@
               style, prefix, suffix, points: [{label, value, at}], notes: [{point, text, at}], highlight: {i, at}   (chart)
               nodes: [{id, label, role, icon, src, credit, at}], strings: [{from, to, label, at}], center   (web)
               stacks: [{label, value, text, at}]   (stack)
-              style, heading, meta: [[k, v]], lines: [{text, amount, mark, at, dur}], stamp: {text, at}   (document)}]}
+              style, heading, meta: [[k, v]], lines: [{text, amount, mark, at, dur}], total: {label, amount, at}, stamp: {text, at}   (document)}]}
   Everything is drawn from the time alone (update(t)), so any frame renders the same on its own.
 -->
 <html lang="en">
@@ -871,7 +871,12 @@ function buildDocument(b, i) {
   const page = el("div", `position:absolute;left:${PX}px;top:${PY}px;width:${PW}px;box-sizing:border-box;padding:${rcpt ? "46px 44px" : "64px 80px"} ${b.stamp ? 190 : 70}px;color:${INK};
     filter:drop-shadow(0 16px 18px rgba(0,0,0,.45))`,
     `<div style="position:absolute;inset:0;background:${rcpt ? "#fdfdfb" : "url(assets/paper.jpg) 0 0/400px"};clip-path:${rcpt ? torn(i * 3 + 1, 1.6, 30) : torn(i * 3 + 1, .5)}"></div>
-     <div style="position:relative">${head}${meta}${rule}${rows}
+     <div style="position:relative">${head}${meta}${rule}${rows}${b.total ? `<div class="tot" style="margin-top:${rcpt ? 18 : 26}px;opacity:0">
+         <div class="tr" style="border-top:4px ${rcpt ? "dashed" : "double"} ${INK};border-top-width:${rcpt ? 4 : 9}px;width:0"></div>
+         <div style="display:flex;align-items:baseline;gap:30px;margin-top:16px;font-family:${FONT}">
+           <div style="flex:1;font-weight:700;font-size:${rcpt ? 50 : 56}px;letter-spacing:.08em">${esc(b.total.label)}</div>
+           <div class="ta" style="font-family:Anton;font-size:${rcpt ? 110 : 132}px;line-height:1;white-space:nowrap;padding:0 14px;
+             background:linear-gradient(transparent 58%, ${HL} 58%, ${HL} 94%, transparent 94%) no-repeat;background-size:0% 100%">${esc(b.total.amount)}</div></div></div>` : ""}
        <div style="font:500 22px Inter;color:#7a7266;margin-top:30px">Reconstruction for illustration: not the original document</div></div>`, view);
   slapIn(page, b.cut ? b.start - 5 : b.start + .05, (rnd(i + 2) - .5) * 1.4);
   const PH = page.offsetHeight;
@@ -890,9 +895,9 @@ function buildDocument(b, i) {
       L.e.style.opacity = t >= L.ln.at ? 1 : 0;
       if (L.ln.mark === "redact") { L.tx.firstChild.style.backgroundSize = `${ease(u) * 100}% 84%`; }
       else {
-        const nch = Math.round(u * L.full.length);
-        if (L.tx._n !== nch) {
-          L.tx._n = nch;
+        const nch = Math.round(u * L.full.length), key = nch + (u < 1 && t >= L.ln.at ? "|" : "");
+        if (L.tx._n !== key) {   // (the cursor is part of the key: it goes when the line is done, not when the last letter shows)
+          L.tx._n = key;
           L.tx.firstChild.textContent = L.full.slice(0, nch) + (u < 1 && t >= L.ln.at ? "▌" : "");
           L.tx.lastChild.textContent = L.full.slice(nch + (u < 1 ? 1 : 0));
         }
@@ -905,15 +910,36 @@ function buildDocument(b, i) {
       if (L.am) L.am.style.opacity = u >= 1 ? 1 : 0;
     }
   });
+  // the total: a rule draws across under the items, then the amount counts up to itself and is marked
+  const tot = b.total ? page.querySelector(".tot") : null;
+  let totY = 0;
+  if (tot) {
+    const tr = tot.querySelector(".tr"), ta = tot.querySelector(".ta"), full = b.total.amount;
+    totY = PY + tot.offsetTop + tot.offsetHeight / 2 + 60;
+    ta.style.minWidth = ta.offsetWidth + "px"; ta.style.textAlign = "right";   // the counting digits don't shift it
+    const m = full.match(/^(\D*?)(\d[\d,]*(?:\.\d+)?)(.*)$/);
+    const fmt = v => { if (!m) return full; const dec = (m[2].split(".")[1] ?? "").length, s = v.toFixed(dec);
+      const [a, d] = s.split("."); return m[1] + (m[2].includes(",") ? a.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : a) + (d ? "." + d : "") + m[3]; };
+    const goal = m ? parseFloat(m[2].replace(/,/g, "")) : 0;
+    UPDATES.push(t => {
+      const u = t - b.total.at;
+      tot.style.opacity = u >= 0 ? 1 : 0;
+      tr.style.width = `${ease(clamp(u / .35)) * 100}%`;
+      const c = ease(clamp((u - .3) / .75));
+      ta.textContent = u < .3 ? "" : c >= 1 ? full : fmt(goal * c);
+      ta.style.backgroundSize = `${ease(clamp((u - 1.1) / .4)) * 100}% 100%`;
+    });
+  }
   if (b.stamp) {
     const sp = el("div", `position:absolute;font-family:Anton;font-size:${rcpt ? 84 : 110}px;color:#c1272d;border:10px solid #c1272d;padding:0 34px;letter-spacing:.06em;
       white-space:nowrap;mix-blend-mode:multiply;opacity:0`, esc(b.stamp.text), view);
     const sw = sp.offsetWidth, sh = sp.offsetHeight;
-    sp.style.left = (PX + PW - sw - (rcpt ? 10 : 60)) + "px"; sp.style.top = (PY + PH - sh - 34) + "px";   // in the space left for it under the text
+    sp.style.left = (b.total ? PX + (rcpt ? 10 : 60) : PX + PW - sw - (rcpt ? 10 : 60)) + "px"; sp.style.top = (PY + PH - sh - 34) + "px";   // in the space left for it under the text (with a total: at the left, off its amount)
     UPDATES.push(t => { const u = clamp((t - b.stamp.at) / .22); sp.style.opacity = u > 0 ? .86 : 0; sp.style.transform = `rotate(-12deg) scale(${1 + 1.3 * (1 - ease(u))})`; });
   }
   // the camera reads down the page with the typing, closer on what's marked
   const EV = lines.map(L => [L.ln.at, W / 2, L.y + 20, L.ln.mark ? 1.25 : 1.08]);
+  if (tot) EV.push([b.total.at, W / 2 + PW * .18, totY, 1.5]);
   if (b.stamp) EV.push([b.stamp.at, W / 2, PY + PH - 160, 1.05]);
   camera(b, view, EV, [PX, PY - 20, PX + PW, PY + PH], top);
 }
