@@ -765,7 +765,7 @@ export const SETS: Record<string, SetDef> = {
 	office: {C: Office, marks: M({desk: [1.6, -2.4, 0], window: [-1.2, -2.8, 0]}), wide: {pos: [-1, 1.7, 5.4], look: [.3, 1.2, -.8], fov: 38}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], walkway: -.4},
 	boardroom: {walkway: 2.9, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Boardroom, marks: M({head: [0, -2.6, 0], screen: [1.9, -2.6, -.5], seat_l: [-1, -1.9, 0], seat_r: [1, -1.9, 0], near_l: [-1, .2, Math.PI], near_r: [1, .2, Math.PI]}), wide: {pos: [0, 2.3, 4.8], look: [0, 1.2, -1.2], fov: 40}},
 	store: {walkway: .4, bounds: [-6.7, 6.7, -4.2, 7, 4], C: Store, marks: M({counter: [1.6, .45, 0], aisle: [-2.4, -.5, .3]}), wide: {pos: [-.5, 2, 6], look: [0, 1.1, -1], fov: 40}},
-	aisle: {C: AisleSet, marks: M({left: [-.4, -1, .3], center: [0, -2, 0], right: [.4, -1, -.3], far: [0, -6, 0]}), wide: {pos: [0, 1.6, 3.6], look: [0, 1.2, -6], fov: 42}, high: {pos: [.3, 2.45, 3.4], look: [0, .8, -3], fov: 44}},  // high stays under the ceiling lights
+	aisle: {bounds: [-1.45, 1.45, -9, 4, 2.7], C: AisleSet, marks: M({left: [-.4, -1, .3], center: [0, -2, 0], right: [.4, -1, -.3], far: [0, -6, 0]}), wide: {pos: [0, 1.6, 3.6], look: [0, 1.2, -6], fov: 42}, high: {pos: [.3, 2.45, 3.4], look: [0, .8, -3], fov: 44}},  // high stays under the ceiling lights
 	street: {C: Street, marks: M({}), wide: {pos: [0, 1.6, 6.5], look: [0, 1.1, 0], fov: 36}},
 	storefront: {C: Storefront, marks: M({door: [0, -1.4, 0]}), wide: {pos: [0, 1.6, 7], look: [0, 1.6, -2], fov: 38}},
 	warehouse: {walkway: 0, bounds: [-7.7, 7.7, -4.7, 8, 5.8], C: Warehouse, marks: M({forklift: [1.8, 1.4, -.6]}), wide: {pos: [-1, 2.4, 7], look: [0, 1.4, -2], fov: 42}},
@@ -780,7 +780,7 @@ export const SETS: Record<string, SetDef> = {
 	airport: {C: Airport, marks: M({gate: [3.2, 1.7, -.3], window: [0, -2.4, Math.PI]}), wide: {pos: [0, 1.8, 7], look: [0, 1.4, -3], fov: 42}},
 	bank: {walkway: 3, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Bank, marks: M({teller: [0, -2.4, 0], vault: [4.4, -1.8, -.4]}), wide: {pos: [0, 2, 5.6], look: [0, 1.2, -1.5], fov: 40}},
 	car_lot: {C: CarLot, marks: M({cars: [0, -1.2, 0], office: [0, -7.6, 0]}), wide: {pos: [-2, 2.2, 7], look: [0, 1, -3], fov: 42}},
-	data_center: {C: DataCenter, marks: M({aisle: [0, -1.5, 0], far: [0, -4.5, 0]}), wide: {pos: [0, 1.7, 4], look: [0, 1.2, -4], fov: 44}, high: {pos: [.3, 2.5, 3.8], look: [0, .8, -2.5], fov: 46}},
+	data_center: {bounds: [-1.9, 1.9, -8, 5, 2.85], C: DataCenter, marks: M({aisle: [0, -1.5, 0], far: [0, -4.5, 0]}), wide: {pos: [0, 1.7, 4], look: [0, 1.2, -4], fov: 44}, high: {pos: [.3, 2.5, 3.8], look: [0, .8, -2.5], fov: 46}},
 	port: {C: Port, marks: M({dock: [0, -1, 0]}), wide: {pos: [-3, 3, 8], look: [0, 2, -4], fov: 44}},
 	keynote: {C: Keynote, marks: M({stage: [0, -.2, 0], stage_l: [-1.6, -.2, .3], stage_r: [1.6, -.2, -.3]}), wide: {pos: [0, 1.6, 7], look: [0, 1.8, -1], fov: 40}},
 	...MORE_SETS,

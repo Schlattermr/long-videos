@@ -178,8 +178,12 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			base = {pos: [mid[0] + nx * dist, 1.55, mid[2] + nz * dist], look: add(mid, [0, 1.15, 0]), fov: 36};
 		} break;
 		case 'over_shoulder': if (S && other) {
+			// behind the other's shoulder, on the side the set's wide camera is on: looking into the room,
+			// not out through its open front
 			const dx = S[0] - other[0], dz = S[2] - other[1], n = Math.hypot(dx, dz) || 1;
-			base = {pos: [other[0] - dx / n * 1.9 + dz / n * .95, 1.7, other[1] - dz / n * 1.9 - dx / n * .95], look: add(S, [0, 1.3, 0]), fov: 36};
+			let px = dz / n, pz = -dx / n;
+			if (px * (set.wide.pos[0] - other[0]) + pz * (set.wide.pos[2] - other[1]) < 0) { px = -px; pz = -pz; }
+			base = {pos: [other[0] - dx / n * 1.7 + px * 1.2, 1.7, other[1] - dz / n * 1.7 + pz * 1.2], look: add(S, [0, 1.3, 0]), fov: 36};
 		} break;
 		case 'high': base = set.high ?? {pos: add(set.wide.pos, [0, 4, 1]), look: set.wide.look, fov: set.wide.fov}; break;
 		default: break;
@@ -277,7 +281,10 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	if (!shot) return null;
 	const set = SETS[shot.set] ?? SETS.office;
 	const Scene = set.C;
-	const actors = shot.actors ?? [];
+	// In a two-shot or over the shoulder the pair talk to each other: unless the script turns them
+	// elsewhere, they face each other (or the camera, over the shoulder, sees the back of the head).
+	const pc = shot.camera ?? {}, pair = (pc.preset === 'two_shot' || pc.preset === 'over_shoulder') && pc.subject && pc.other ? [pc.subject, pc.other] : null;
+	const actors = (shot.actors ?? []).map((a) => pair && a.face === undefined && !a.walk && pair.includes(a.id) ? {...a, face: pair[0] === a.id ? pair[1] : pair[0]} : a);
 	// positions without facing first (facing depends on others and on the camera)
 	const spots: Record<string, [number, number]> = {};
 	for (const a of actors) { const p = place(shot, a, t, null, {}); spots[a.id] = [p.x, p.z]; }
