@@ -102,9 +102,27 @@ const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: TH
 	</group></group>
 );
 
-// While someone holds a pose they keep moving a little, like a person talking or listening:
-// arms sway, the head nods, weight shifts. gesture = 0 (still) .. 1 (animated); each person
-// has their own rhythm (phase) so a group never moves in unison.
+// Living motion. People don't move in smooth sines: they hold, then move quickly. Each person has
+// their own rhythm (phase), so a group never moves in unison.
+const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const smooth = (u: number) => { const c = Math.min(1, Math.max(0, u)); return c * c * (3 - 2 * c); };
+// a value that holds, then moves quickly (in `move` s) to a new random one: a glance, a settle
+const glance = (t: number, seed: number, every: number, move = .28) => {
+	const s = t + seed * 5.3, k = Math.floor(s / every), u = s / every - k;
+	const v = (i: number) => hash(i * 7.31 + seed * 13.7) * 2 - 1;
+	return v(k - 1) + (v(k) - v(k - 1)) * smooth(u * every / move);
+};
+// talking hands: a beat every so often (some beats rest), a quick lift and a slower fall,
+// sometimes one hand, sometimes both
+const stroke = (t: number, seed: number) => {
+	const every = .95, s = t + seed * 3.1, k = Math.floor(s / every), tau = (s / every - k) * every;
+	const h = hash(k * 3.7 + seed * 9.1);
+	if (h < .3) return {s: 0, side: 0};
+	const amp = .55 + .45 * hash(k * 5.3 + seed), shape = tau < .17 ? Math.sin(tau / .17 * Math.PI / 2) : Math.exp(-(tau - .17) * 3.2);
+	return {s: amp * shape, side: h < .55 ? 1 : h < .8 ? -1 : 0};   // 1 right, -1 left, 0 both
+};
+// which hands are free to talk with in a pose
+const TALK: Partial<Record<Pose, 'both' | 'r' | 'l'>> = {stand: 'both', pitch: 'both', shrug: 'both', slump: 'both', point: 'l', present: 'l', handshake: 'l', shocked: 'both'};
 const STILL: Pose[] = ['walk', 'sit', 'sit_slump', 'type', 'phone', 'head_in_hands', 'laugh', 'lean', 'read', 'facepalm'];
 const withGesture = (rig: Rig, pose: Pose, t: number, g: number, phase: number): Rig => {
 	const mo = MOTION[pose];
@@ -113,10 +131,53 @@ const withGesture = (rig: Rig, pose: Pose, t: number, g: number, phase: number):
 		if (mo.rig) rig = mixRig(rig, mo.rig, pose === 'clap' ? u ** 2.5 : u);
 		if (mo.head) rig = {...rig, head: [rig.head[0] + Math.sin(2 * Math.PI * mo.hz * t + phase) * mo.head[0], rig.head[1] + Math.sin(Math.PI * mo.hz * t + phase) * mo.head[1]]};
 	}
-	if (!g || STILL.includes(pose) || HOLD.includes(pose)) return {...rig, head: [rig.head[0] + Math.sin(t * 1.3 + phase) * .04 * g, rig.head[1] + Math.sin(t * .7 + phase) * .12 * g]};
-	const s1 = Math.sin(t * 2.1 + phase), s2 = Math.sin(t * 1.6 + phase * 1.7), s3 = Math.sin(t * 3.3 + phase * .5);
-	const arm = (j: number[], k: number) => [j[0] + (k ? s1 : s2) * .06 * g, j[1] + (k ? s2 : s3) * .1 * g, j[2] + (k ? s3 : s1) * .14 * g, j[3] ?? 0];
-	return {...rig, r: arm(rig.r, 1), l: arm(rig.l, 0), head: [rig.head[0] + s3 * .05 * g, rig.head[1] + s2 * .14 * g], lean: rig.lean + s1 * .025 * g};
+	// glances: the head looks somewhere, holds, looks somewhere else (more often the more animated)
+	const look = Math.max(.35, g);
+	const head = [rig.head[0] + glance(t, phase + 1, 2.6) * .05 * look, rig.head[1] + glance(t, phase, 2.1 - g * .6) * .26 * look];
+	if (!g || pose === 'walk') return {...rig, head};
+	const talk = TALK[pose];
+	if (!talk || STILL.includes(pose) || HOLD.includes(pose)) return {...rig, head};
+	const st = stroke(t, phase), a = st.s * g;
+	const ready = pose === 'stand' ? g : 0;   // a speaker's hands rest a little forward, not dead at their sides
+	const arm = (j: number[], side: 1 | -1) => {
+		const free = talk === 'both' || (talk === 'r') === (side === 1);
+		const on = free && (talk !== 'both' || st.side === 0 || st.side === side);
+		const k = on ? a : free ? a * .3 : 0;   // the other hand follows a little
+		return [j[0] + side * (.3 * k + .05 * ready), j[1] - .45 * k - .14 * ready, j[2] - 1.0 * k - .42 * ready, (j[3] ?? 0) - .6 * k + .2 * ready];   // up, out and open, palms up
+	};
+	return {...rig, r: arm(rig.r, 1), l: arm(rig.l, -1), head: [head[0] + a * .09, head[1]], lean: rig.lean + a * .03};
+};
+
+// A pose change overshoots a little and settles, like a person (u: 0..1 through the change)
+const settle = (u: number) => { const c = Math.min(1, Math.max(0, u)) - 1; return 1 + 2.1 * c ** 3 + 1.1 * c ** 2; };
+
+// Hair: a cap that hugs the skull (no scalp showing through the top), tilted back so the forehead
+// shows, with each style built on it. "bald" is a fringe round the back and sides.
+const CAP = (r: number, cover: number) => <sphereGeometry args={[r, 30, 16, 0, Math.PI * 2, 0, cover]} />;
+const CURLS = Array.from({length: 16}, (_, k) => { const a = k * 2.399, h = .12 + .78 * ((k * .618) % 1); return [Math.cos(a) * Math.sin(h * 1.45), Math.cos(h * 1.45), Math.sin(a) * Math.sin(h * 1.45)]; });
+const Hair: React.FC<{style?: string; mat: THREE.Material}> = ({style = 'short', mat}) => {
+	const head = {position: [0, 0.07, 0] as [number, number, number], scale: [1, 1.15, 1] as [number, number, number]};
+	if (style === 'bald')
+		return <group {...head}><group rotation={[0, -0.9 * Math.PI, 0]}>
+			<mesh position={[0, -0.005, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 1.6]} material={mat}><torusGeometry args={[0.127, 0.022, 8, 28, Math.PI * 1.2]} /></mesh>
+		</group></group>;
+	const cover = style === 'long' ? 1.62 : style === 'curly' ? 1.5 : 1.42;
+	return (
+		<group {...head}>
+			<group rotation={[-0.24, 0, 0]}>
+				{/* a little fuller on top than at the edges, so it reads as hair, not paint */}
+				<mesh position={[0, style === 'curly' ? 0 : -0.004, 0]} scale={style === 'curly' ? [1.08, 1.1, 1.08] : [1.03, 1.1, 1.05]} material={mat}>{CAP(style === 'curly' ? 0.142 : 0.137, cover)}</mesh>
+				{style === 'curly' ? CURLS.map((c, k) => <mesh key={k} position={[c[0] * .15, c[1] * .155, c[2] * .15]} material={mat}><icosahedronGeometry args={[0.042, 1]} /></mesh>) : null}
+			</group>
+			{/* a side part: a second layer swept over from one side, its edge running across the forehead */}
+			{style === 'side' ? <group rotation={[-0.1, 0, -0.42]}><mesh scale={[1.05, 1.08, 1.07]} material={mat}>{CAP(0.138, 1.12)}</mesh></group> : null}
+			{style === 'long' ? <>
+				<mesh position={[0, -0.075, -0.075]} scale={[1.05, 1.55, .55]} material={mat}><sphereGeometry args={[0.13, 20, 14]} /></mesh>
+				{[-1, 1].map((s) => <mesh key={s} position={[0.118 * s, -0.04, 0.0]} rotation={[0.1, 0, s * 0.06]} scale={[.42, 1, .75]} material={mat}><capsuleGeometry args={[0.05, 0.13, 6, 12]} /></mesh>)}
+			</> : null}
+			{style === 'bun' ? <mesh position={[0, 0.1, -0.14]} material={mat}><icosahedronGeometry args={[0.062, 2]} /></mesh> : null}
+		</group>
+	);
 };
 
 export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds}) => {
@@ -125,31 +186,38 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 		jacket: flat(look.jacket ?? look.shirt), tie: flat(look.tie ?? '#000', .5), shoe: flat('#1c1c22', .45), lens: flat('#111', .3),
 		sole: flat('#0d0d10'), frame: flat('#15151a', .35),
 	}), [look]);
-	const rig = withGesture(mixRig(RIGS[from ?? pose] ?? RIGS.stand, RIGS[pose] ?? RIGS.stand, blend), pose, t, gesture, phase);
-	const walking = pose === 'walk';
+	let rig = withGesture(mixRig(RIGS[from ?? pose] ?? RIGS.stand, RIGS[pose] ?? RIGS.stand, from && from !== pose ? settle(blend) : 1), pose, t, gesture, phase);
+	const walking = pose === 'walk', seated = pose === 'sit' || pose === 'sit_slump';
 	const step = walking ? Math.sin(t * 7) : 0;
+	// walking: arms swing against the legs, the shoulders turn with them
+	if (walking) rig = {...rig, r: [rig.r[0], rig.r[1] - .42 * step, rig.r[2] - .18 * Math.max(0, step), rig.r[3]], l: [rig.l[0], rig.l[1] + .42 * step, rig.l[2] - .18 * Math.max(0, -step), rig.l[3]]};
+	// standing: the weight moves from one leg to the other now and then; the hips swing over the
+	// standing leg, the other knee relaxes, the shoulders tilt the other way
+	const shift = walking || seated ? 0 : glance(t, phase + 3, 3.4, .9) * (.6 + .4 * gesture);
+	const twist = walking ? step * .1 : glance(t, phase + 7, 2.9, .6) * .07 * gesture;
 	const breathe = Math.sin(t * 2.2) * 0.01;
 	const shake = laughing ? Math.abs(Math.sin(t * 13)) * 0.05 : 0;
 	const wave = 0;   // (the wave is in MOTION now)
 	const sleeve = look.jacket ? m.jacket : m.shirt;
-	const hairScale: Record<string, [number, number, number]> = {curly: [1.2, .9, 1.2], side: [1.08, .55, 1.1], short: [1.04, .6, 1.06], long: [1.1, .8, 1.12], bun: [1.04, .6, 1.06]};
 	return (
 		<group position={pos} rotation={[0, rotY + (STILL.includes(pose) ? 0 : Math.sin(t * .5 + phase) * .08 * gesture), 0]} scale={look.height ?? 1}>
 			<group position={[0, -rig.drop, 0]}>
 				{/* legs (a skirt is a cone over the upper legs) */}
-				{([1, -1] as const).map((s) => (
-					<group key={s} position={[0.09 * s, 0.86, 0]} rotation={[step * 0.45 * s + rig.hip, 0, 0]}>
+				{([1, -1] as const).map((s) => {
+					const loose = Math.max(0, -shift * s);   // this leg carries less weight: its knee bends
+					return (
+					<group key={s} position={[0.09 * s + shift * .03, 0.86 - loose * .012, 0]} rotation={[step * 0.45 * s + rig.hip - loose * .1, 0, shift * .045]}>
 						<mesh position={[0, -0.22, 0]} material={m.pants}><capsuleGeometry args={[0.068, 0.34, 6, 14]} /></mesh>
-						<group position={[0, -0.44, 0]} rotation={[Math.max(0, -step * s) * 0.6 + rig.knee, 0, 0]}>
+						<group position={[0, -0.44, 0]} rotation={[Math.max(0, -step * s) * 0.6 + rig.knee + loose * .2, 0, 0]}>
 							<mesh position={[0, -0.19, 0]} material={look.skirt ? m.skin : m.pants}><capsuleGeometry args={[0.056, 0.3, 6, 14]} /></mesh>
 							<mesh position={[0, -0.395, 0.045]} material={m.shoe} geometry={rounded([0.105, 0.075, 0.24])} />
 							<mesh position={[0, -0.43, 0.045]} material={m.sole} geometry={rounded([0.11, 0.02, 0.25])} />
 						</group>
-					</group>
-				))}
+					</group>);
+				})}
 				{look.skirt ? <mesh position={[0, 0.72, 0]} material={m.pants}><cylinderGeometry args={[0.17, 0.27, 0.38, 20]} /></mesh> : null}
 				{/* everything above the hips leans and breathes */}
-				<group position={[0, 0.86 + breathe + shake + Math.abs(step) * 0.02, 0]} rotation={[rig.lean, 0, 0]}>
+				<group position={[shift * .03, 0.86 + breathe + shake + Math.abs(step) * 0.02 - Math.abs(shift) * .008, 0]} rotation={[rig.lean, twist, -shift * .035]}>
 					<group position={[0, -0.86, 0]}>
 						<mesh position={[0, 0.95, 0]} scale={[1, 1, .72]} material={m.pants}><capsuleGeometry args={[0.15, 0.06, 6, 20]} /></mesh>
 						<mesh position={[0, 0.985, 0]} scale={[1, 1, .72]} material={m.shoe}><cylinderGeometry args={[0.158, 0.158, 0.035, 20]} /></mesh>
@@ -172,13 +240,7 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 							{[-1, 1].map((s) => <mesh key={`e${s}`} position={[0.128 * s, 0.06, 0]} scale={[.5, 1, .8]} material={m.skin}><sphereGeometry args={[0.03, 10, 8]} /></mesh>)}
 							{/* a small nose: faceless, but you can tell which way someone faces */}
 							<mesh position={[0, 0.06, 0.135]} rotation={[Math.PI / 2, 0, 0]} material={m.skin}><coneGeometry args={[0.026, 0.06, 10]} /></mesh>
-							{look.hairStyle === 'bald' ? null : (
-								<mesh position={[0, look.hairStyle === 'curly' ? 0.15 : 0.13, -0.02]} scale={hairScale[look.hairStyle] ?? hairScale.short} material={m.hair}>
-									<icosahedronGeometry args={[0.13, look.hairStyle === 'curly' ? 2 : 3]} />
-								</mesh>
-							)}
-							{look.hairStyle === 'long' ? <mesh position={[0, -0.04, -0.07]} scale={[1.05, 1.3, .6]} material={m.hair}><icosahedronGeometry args={[0.13, 3]} /></mesh> : null}
-							{look.hairStyle === 'bun' ? <mesh position={[0, 0.2, -0.1]} material={m.hair}><icosahedronGeometry args={[0.07, 2]} /></mesh> : null}
+							<Hair style={look.hairStyle} mat={m.hair} />
 							{look.beard ? <mesh position={[0, 0.0, 0.04]} scale={[1, .7, .9]} material={m.hair}><icosahedronGeometry args={[0.11, 2]} /></mesh> : null}
 							{look.glasses ? (
 								<group position={[0, 0.08, 0.125]}>

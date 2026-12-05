@@ -303,7 +303,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					const from: Pose = k ? poses[k - 1][1] : pose;
 					const laughing = !!a.laugh && t >= a.laugh[0] && t < a.laugh[1];
 					const subject = shot.camera?.subject === a.id || actors.length === 1;
-					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={ease((t - poses[k][0]) / .45)}
+					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, (t - poses[k][0]) / .55))}
 						t={t + i * 1.3} pos={[p.x, 0, p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} /></group>;
 				})}
 				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={Object.values(spots)} /></group>
