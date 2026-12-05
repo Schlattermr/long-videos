@@ -22,6 +22,7 @@
 <style>
   @font-face { font-family: "Inter"; src: url("assets/fonts/Inter-Variable.ttf"); font-weight: 100 900; }
   @font-face { font-family: "Anton"; src: url("assets/fonts/Anton-Regular.ttf"); }
+  @font-face { font-family: "Caveat"; src: url("assets/fonts/Caveat-Bold.woff2"); }
   html, body { margin: 0; padding: 0; background: #000; }
   #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
   .abs { position: absolute; left: 0; top: 0; }
@@ -40,11 +41,16 @@
 // Text is measured for the layout: the fonts load first. The timeline is registered at the end of
 // this async build, which the renderer waits for.
 (async () => {
-await Promise.all(["700 38px Inter", "400 20px Inter", "100px Anton"].map(f => document.fonts.load(f))).catch(() => {});
+await Promise.all(["700 38px Inter", "800 38px Inter", "400 20px Inter", "100px Anton", "56px Caveat"].map(f => document.fonts.load(f))).catch(() => {});
 const DATA = __DATA__;
 const D = DATA.duration, C = DATA.colors, W = 1920, H = 1080;
 const stage = document.getElementById("stage");
-stage.style.background = C.bg;
+stage.style.background = `url(assets/${DATA.surface || "cork"}.jpg) 0 0/512px`;
+if (DATA.grade) stage.style.filter = DATA.grade;   // the episode's colour grade, as on the 3D scenes
+stage.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute"><defs>
+  <radialGradient id="pinShine" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".8"/><stop offset=".35" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient>
+  <filter id="coinShadow" x="-60%" y="-60%" width="220%" height="220%"><feDropShadow dx="0" dy="4" stdDeviation="3" flood-opacity=".45"/></filter>
+  <filter id="sheetShadow" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="14" stdDeviation="14" flood-opacity=".5"/></filter></defs></svg>`);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const ease = u => u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
 const pop = u => { u = clamp(u); const c = 1.70158; return 1 + (c + 1) * Math.pow(u - 1, 3) + c * Math.pow(u - 1, 2); };
@@ -99,14 +105,36 @@ const ICONS = {
 };
 const icon = (name, size, color) => ICONS[name] ? `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" stroke="${color}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;margin:0 auto 8px">${ICONS[name]}</svg>` : "";
 
-// ---------------------------------------------------------------- shared look
-const DARK = (() => { const v = parseInt(C.bg.slice(1), 16); return ((v >> 16) * .299 + ((v >> 8) & 255) * .587 + (v & 255) * .114) < 128; })();
-// the money is yellow; the others give each step of a flow its own colour
-const HUES = DARK ? [C.accent, "#2ec4b6", "#ff6b6b", "#a78bfa", "#4cc9f0", "#7bd389"]
-                  : [C.accent, "#109c90", "#e5484d", "#7c5cdb", "#1b8dbf", "#3b9f55"];
-const GLOW = DARK ? "#22304d" : "#fffdf6";
+// ---------------------------------------------------------------- shared look: the episode's investigation board
+// Diagrams sit on the same surface as the boards (cork, a desk, a chalkboard, a blueprint), on the
+// same torn paper, slapped on the same way, with marker ink and pushpins, so they cut together.
+const SURF = DATA.surface || "cork", SURF_INK = DATA.surface_ink || "#1d1b19";
+const DARKSURF = parseInt(SURF_INK.slice(1, 3), 16) > 128;   // slate, blueprint, desk: light ink on a dark board
+const INK = "#1d1b19", RED = "#c1272d", MARK = DARKSURF ? "#ff7466" : RED;
+const HL = "rgba(255, 221, 51, .85)";   // the boards' highlighter
+// pushpin colours (one per step of a flow)
+const PINS = ["#d62828", "#f2b705", "#2a9d8f", "#3a6fd8", "#8e5cc8", "#3f9b4f"];
 const rnd = s => { const x = Math.sin(s * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };   // the same every frame
 const decay = (k, len) => k < 0 || k > len ? 0 : Math.sin(Math.PI * k / len);
+function torn(seed, amp = 1.2, n = 22) {
+  const pts = [], j = k => (rnd(seed * 97 + k) * amp).toFixed(2);
+  for (let i = 0; i < n; i++) pts.push(`${(i / n * 100).toFixed(2)}% ${j(i)}%`);
+  for (let i = 0; i < n; i++) pts.push(`${100 - j(i + n)}% ${(i / n * 100).toFixed(2)}%`);
+  for (let i = 0; i < n; i++) pts.push(`${(100 - i / n * 100).toFixed(2)}% ${100 - j(i + 2 * n)}%`);
+  for (let i = 0; i < n; i++) pts.push(`${j(i + 3 * n)}% ${(100 - i / n * 100).toFixed(2)}%`);
+  return `polygon(${pts.join(",")})`;
+}
+// a paper card: the torn sheet behind, the content on top (the shadow follows the torn edge)
+function paper(css, inner, parent, seed) {
+  const e = el("div", `position:absolute;box-sizing:border-box;filter:drop-shadow(0 14px 16px rgba(0,0,0,.42));${css}`,
+    `<div style="position:absolute;inset:0;background:url(assets/paper.jpg);background-size:400px;clip-path:${torn(seed)}"></div><div class="in" style="position:relative">${inner}</div>`, parent);
+  return e;
+}
+const pinSvg = (color, size = 46) => `<svg width="${size}" height="${size * 1.25}" viewBox="0 0 40 50" style="display:block;overflow:visible">
+  <ellipse cx="22" cy="46" rx="9" ry="3.5" fill="rgba(0,0,0,.35)"/><path d="M20 26 L21 46" stroke="#777" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="20" cy="17" r="15" fill="${color}"/><circle cx="20" cy="17" r="15" fill="url(#pinShine)"/></svg>`;
+// the board's slap: in from above, a little big and turned, settling with a bounce
+const slap = (u, rot) => ({ o: clamp(u * 4), s: 1 + .25 * (1 - pop(u)), r: rot - 8 * (1 - pop(u)), y: -40 * (1 - pop(u)) });
 // money that counts up: "$1.1B a year" runs 0 -> 1.1 (years and plain numbers are left alone)
 function counter(text) {
   const s = String(text ?? "");
@@ -120,71 +148,35 @@ function counter(text) {
     return s.slice(0, m.index) + v + s.slice(m.index + raw.length);
   };
 }
+const markHtml = s => `<span class="mk" style="background:linear-gradient(transparent 12%, ${HL} 12%, ${HL} 88%, transparent 88%) no-repeat;background-size:0% 100%;padding:0 .08em">${esc(s)}</span>`;
+// the board surface, which the camera moves over (bigger than the frame so its edges never show)
+function surface(parent) {
+  return el("div", `position:absolute;left:-1200px;top:-800px;width:${W + 2400}px;height:${H + 1600}px;background:url(assets/${SURF}.jpg);background-size:512px`, "", parent);
+}
 
 // ---------------------------------------------------------------- titles
 const UPDATES = [];   // (t) => void, called every frame
-// word by word, rising in; money and numbers get a highlighter swipe
-function titleFor(b, i, layer) {
+// a torn paper strip at the top, slapped on like a board's heading; money and numbers get highlighted
+function titleFor(b, i, layer, big = false) {
   if (!b.title) return 0;
   const words = String(b.title).split(/\s+/).filter(Boolean);
-  const e = el("div", `color:${C.ink};font-size:72px`, words.map(w =>
-    `<span class="w" style="display:inline-block;margin:0 .12em">${/[\d$%]/.test(w)
-      ? `<span class="hl" style="display:inline-block;padding:0 .14em;border-radius:10px;background:linear-gradient(${C.accent},${C.accent}) no-repeat left/0% 100%">${esc(w)}</span>` : esc(w)}</span>`).join(""), layer);
-  e.className = "title";
-  if (b.kind === "map") { e.style.textShadow = `0 4px 18px ${C.bg}, 0 0 4px ${C.bg}`; }
-  fit(e, 72, 40, 1600, 170);
-  const bottom = 56 + e.offsetHeight;
-  const ws = [...e.querySelectorAll(".w")];
+  const html = words.map(w => /[\d$%]/.test(w) ? markHtml(w) : esc(w)).join(" ");
+  const e = paper(`left:0;top:0;padding:18px 44px 22px;max-width:1560px`, `<div class="tt" style="font-family:Anton;color:${INK};font-size:${big ? 110 : 70}px;line-height:1.05;text-align:center">${html}</div>`, layer, i * 13 + 5);
+  const tt = e.querySelector(".tt");
+  fit(tt, big ? 110 : 70, 38, 1460, big ? 520 : 170);
+  const w = e.offsetWidth, h = e.offsetHeight, rot = (rnd(i + 3) - .5) * 3;
+  const x = (W - w) / 2, y = big ? (H - h) / 2 : 34;
+  e.style.left = x + "px"; e.style.top = y + "px";
+  const marks = [...e.querySelectorAll(".mk")];
   UPDATES.push(t => {
-    const t0 = b.title_at ?? b.start;
-    ws.forEach((w, k) => {
-      const u = clamp((t - t0 - k * .07) / .45);
-      w.style.opacity = clamp(u * 2.5);
-      w.style.transform = `translateY(${(1 - pop(u)) * 46}px) rotate(${(1 - ease(u)) * (k % 2 ? 4 : -4)}deg)`;
-      const h = w.querySelector(".hl");
-      if (h) {
-        const v = ease(clamp((t - t0 - k * .07 - .35) / .35));
-        h.style.backgroundSize = `${v * 100}% 100%`;
-        h.style.color = v > .45 ? (DARK ? C.bg : "#1d1b19") : "";
-        h.style.textShadow = v > .45 ? "none" : "";
-      }
-    });
+    const t0 = b.title_at ?? b.start, sl = slap(clamp((t - t0) / .42), rot);
+    e.style.opacity = sl.o; e.style.transform = `translateY(${sl.y}px) rotate(${sl.r}deg) scale(${sl.s})`;
+    marks.forEach((m, k) => { m.style.backgroundSize = `${ease(clamp((t - t0 - .5 - k * .2) / .4)) * 100}% 100%`; });
   });
-  return bottom;
+  return y + h;
 }
 
 // ---------------------------------------------------------------- money-flow diagrams
-// A lit stage that never sits still: a soft spotlight, a drifting dot grid, slow colour clouds and
-// dollar signs floating up. It moves a little against the camera (depth).
-function flowBackdrop(layer, uid, seed) {
-  const back = el("div", "position:absolute;inset:-120px", "", layer);
-  el("div", `position:absolute;inset:0;background:radial-gradient(ellipse 60% 55% at 50% 50%, ${GLOW} 0%, ${C.bg} 100%)`, "", back);
-  const blobs = [0, 1, 2].map(k => el("div", `position:absolute;width:1100px;height:1100px;border-radius:50%;
-    background:radial-gradient(circle, ${HUES[(k * 2 + seed) % HUES.length]}${DARK ? "2e" : "26"} 0%, transparent 65%)`, "", back));
-  const grid = svgEl("svg", { width: W + 400, height: H + 400, style: "position:absolute;left:0;top:0" }, back);
-  const pat = svgEl("pattern", { id: `dots${uid}`, width: 44, height: 44, patternUnits: "userSpaceOnUse" }, svgEl("defs", {}, grid));
-  svgEl("circle", { cx: 4, cy: 4, r: 2.2, fill: C.ink, "fill-opacity": DARK ? .09 : .1 }, pat);
-  svgEl("rect", { width: W + 400, height: H + 400, fill: `url(#dots${uid})` }, grid);
-  const bucks = [...Array(14)].map((_, k) => {
-    const d = el("div", `position:absolute;font-family:Anton;color:${C.ink};opacity:${(.035 + rnd(k + seed * 31) * .05).toFixed(3)};
-      font-size:${Math.round(60 + rnd(k * 7 + seed) * 120)}px`, "$", back);
-    return { d, x: rnd(k * 3 + seed) * (W + 160), sp: 22 + rnd(k * 5 + seed) * 40, ph: rnd(k * 11 + seed) * (H + 300), sw: rnd(k * 13) * 6 };
-  });
-  el("div", `position:absolute;inset:0;background:radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, ${DARK ? "rgba(0,0,0,.45)" : "rgba(90,70,30,.12)"} 100%)`, "", back);
-  return (t, cam) => {
-    back.style.transform = `translate(${(W / 2 - cam.x) * .25}px,${(H / 2 - cam.y) * .25}px)`;
-    blobs.forEach((bl, k) => {
-      bl.style.left = (W / 2 - 550 + Math.sin(t * .23 + k * 2.1) * 520) + "px";
-      bl.style.top = (H / 2 - 550 + Math.cos(t * .19 + k * 1.7) * 300) + "px";
-    });
-    grid.style.transform = `translate(${-(t * 14) % 44}px,${-(t * 9) % 44}px)`;
-    for (const bk of bucks) {
-      const y = H + 200 - ((bk.ph + t * bk.sp) % (H + 300));
-      bk.d.style.transform = `translate(${bk.x + Math.sin(t * .8 + bk.sw) * 24}px,${y}px) rotate(${Math.sin(t * .5 + bk.sw) * 14}deg)`;
-    }
-  };
-}
-
 // the nodes and links of the run of flow beats this one belongs to (each building on the one before)
 function flowChain(i) {
   let a = i, z = i;
@@ -201,22 +193,16 @@ function flowChain(i) {
 function buildFlow(b, i) {
   const layer = el("div", "position:absolute;inset:0;overflow:hidden");
   UPDATES.push(t => { const s = shown(b, i, t); layer.style.opacity = s; layer.style.visibility = s > 0 ? "visible" : "hidden"; });
-  const backdrop = flowBackdrop(layer, i, flowChain(i).head);
-  const view = el("div", "position:absolute;inset:0;transform-origin:0 0", "", layer);   // what the camera moves
-  if (!(b.nodes ?? []).length) {   // nothing to draw: the caption on its own, big and in the middle
-    if (titleFor(b, i, layer)) {
-      const te = layer.querySelector(".title");
-      fit(te, 120, 48, 1600, 600); te.style.top = Math.round((H - te.offsetHeight) / 2) + "px";
-    }
-    UPDATES.push(t => backdrop(t, { x: W / 2, y: H / 2 }));
+  const view = el("div", "position:absolute;inset:0;transform-origin:0 0", "", layer);   // the board, which the camera moves over
+  surface(view);
+  if (!(b.nodes ?? []).length) {   // nothing to draw: the caption on its own, big, in the middle of the board
+    titleFor(b, i, view, true);
     return;
   }
-  const BADGE = 92;
-  const top = Math.max(200, titleFor(b, i, layer) + 50) + BADGE / 2, bottom = 1030;
-  const under = el("div", "position:absolute;inset:0", "", view);   // bursts behind the cards
-  const svg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);   // links, under the cards
-  const defs = svgEl("defs", {}, svg);
-  // Beats that build on each other share one layout (every card the chain will show), so a card
+  const PIN = 46;
+  const top = Math.max(190, titleFor(b, i, layer) + 40) + PIN / 2, bottom = 1030;
+  const svg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);   // marker ink, under the cards
+  // Beats that build on each other share one layout (every card the run will show), so a card
   // keeps its place from one beat to the next and the new ones arrive in the gaps.
   const own = new Set((b.nodes ?? []).map(n => n.id));
   const all = flowChain(i), mine = Object.fromEntries((b.nodes ?? []).map(n => [n.id, n]));
@@ -230,193 +216,164 @@ function buildFlow(b, i) {
   const ncols = Math.max(1, ...nodes.map(n => depth[n.id] + 1));
   const cols = [...Array(ncols)].map((_, c) => nodes.filter(n => depth[n.id] === c));
   // cards stay well inside the frame
-  const MARGIN = 110, cw = Math.round(clamp((W - 2 * MARGIN - (ncols - 1) * 110) / ncols, 210, ncols > 2 ? 360 : 440));
+  const MARGIN = 110, cw = Math.round(clamp((W - 2 * MARGIN - (ncols - 1) * 150) / ncols, 210, ncols > 2 ? 360 : 440));
   const gapX = ncols > 1 ? (W - 2 * MARGIN - cw) / (ncols - 1) : 0;
   const most = Math.max(...cols.map(c => c.length));
   const area = bottom - top;
+  const cardLayer = el("div", "position:absolute;inset:0", "", view);
   nodes.forEach((n, k) => {
-    n._hue = HUES[depth[n.id] % HUES.length];
-    const card = el("div", `width:${cw}px;color:${C.ink};border:3px solid ${n._hue}55;border-top:7px solid ${n._hue};
-      background:linear-gradient(180deg, ${C.panel} 0%, ${DARK ? "#161e2b" : "#f6efe0"} 100%);padding-top:${BADGE / 2 + 14}px`,
-      `<div class="lab">${esc(n.label)}</div>${n.value ? `<div class="val" style="font-family:Anton;font-weight:400;color:${n._hue === C.accent || !DARK ? C.accent : n._hue};margin-top:8px">${esc(n.value)}</div>` : ""}`, view);
-    card.className = "card";
-    const badge = el("div", `position:absolute;left:50%;top:${-BADGE / 2}px;width:${BADGE}px;height:${BADGE}px;margin-left:${-BADGE / 2}px;border-radius:50%;
-      display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 32% 28%, #ffffffaa 0%, ${n._hue} 42%, ${n._hue} 100%);
-      box-shadow:0 10px 24px ${n._hue}66, 0 0 0 5px ${C.bg}`, n.icon && ICONS[n.icon] ? icon(n.icon, 52, "#15171c").replace("margin:0 auto 8px", "margin:0")
-        : `<span style="font-family:Anton;font-size:50px;color:#15171c;line-height:1">${esc((String(n.label).match(/[A-Za-z0-9$]/) || ["$"])[0].toUpperCase())}</span>`, card);
+    const id = all.nodes.findIndex(x => x.id === n.id);
+    n._pin = PINS[depth[n.id] % PINS.length];
+    n._rot = (rnd(id * 7 + all.head) - .5) * 5;
+    const card = paper(`width:${cw}px;padding:${PIN / 2 + 10}px 20px 22px;text-align:center;font-family:Inter;font-weight:800;color:${INK};line-height:1.12`,
+      `${n.icon && ICONS[n.icon] ? icon(n.icon, most > 3 ? 46 : 58, INK) : ""}<div class="lab">${esc(n.label)}</div>${n.value
+        ? `<div style="margin-top:8px"><span class="val" style="font-family:Anton;font-weight:400;background:linear-gradient(transparent 12%, ${HL} 12%, ${HL} 88%, transparent 88%) no-repeat;background-size:0% 100%;padding:0 .1em">${esc(n.value)}</span></div>` : ""}`,
+      cardLayer, id * 31 + all.head);
+    const pin = el("div", `position:absolute;left:50%;top:${-PIN * .62}px;margin-left:${-PIN / 2}px`, pinSvg(n._pin, PIN), card);
     const lab = card.querySelector(".lab"), val = card.querySelector(".val");
-    const room = area / most - 40 - BADGE / 2;
+    const room = area / most - 40 - PIN / 2;
     let size = 40;
-    lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.35) + "px";
+    lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.4) + "px";
     while (size > 22 && (card.offsetHeight > room || lab.scrollWidth > cw - 40 || (val && val.scrollWidth > cw - 40))) {
-      size -= 2; lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.35) + "px";
+      size -= 2; lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.4) + "px";
     }
-    if (val) val.style.minHeight = val.offsetHeight + "px";
-    n._el = card; n._badge = badge; n._val = val; n._count = counter(n.value); n._h = card.offsetHeight;
+    if (val) { val.style.display = "inline-block"; val.style.minWidth = val.offsetWidth + "px"; }
+    n._el = card; n._pinEl = pin; n._val = val; n._count = counter(n.value); n._h = card.offsetHeight;
   });
   cols.forEach((col, c) => {
     const x = ncols > 1 ? MARGIN + cw / 2 + c * gapX : W / 2;
-    const total = col.reduce((s, n) => s + n._h + BADGE / 2, 0), gap = Math.min(90, (area - total) / (col.length + 1));
+    const total = col.reduce((s, n) => s + n._h + PIN / 2, 0), gap = Math.min(90, (area - total) / (col.length + 1));
     let y = top + Math.max(0, (area - total - gap * (col.length - 1)) / 2);
     for (const n of col) {
-      y += BADGE / 2;
+      y += PIN / 2;
       n._x = clamp(x - cw / 2, 20, W - cw - 20); n._y = y; n._cx = n._x + cw / 2; n._cy = y + n._h / 2;
       n._el.style.left = n._x + "px"; n._el.style.top = n._y + "px";
-      n._el.style.transformOrigin = "50% 100%";
       y += n._h + gap;
     }
   });
   for (const n of nodes) if (!own.has(n.id)) { n._el.remove(); delete byId[n.id]; }   // a card a later beat brings
   nodes = nodes.filter(n => own.has(n.id));
-  // links: fat ribbons, thicker for more money, coloured from where the money leaves to where it lands
+  // links: marker arrows drawn on the board, thicker for more money, with coins sliding along them
   const amounts = links.map(l => +l.amount).filter(a => a > 0), max = Math.max(...amounts, 1), sized = amounts.length === links.length && links.length > 1;
-  const boxes = nodes.map(n => ({ x: n._x, y: n._y - BADGE / 2, w: cw, h: n._h + BADGE / 2 }));
-  if (b.title) { const te = layer.querySelector(".title"); boxes.push({ x: 160, y: 56, w: 1600, h: te ? te.offsetHeight : 80 }); }
+  const boxes = nodes.map(n => ({ x: n._x, y: n._y - PIN / 2, w: cw, h: n._h + PIN / 2 }));
+  const tpaper = layer.querySelector(".tt");
+  if (tpaper) { const r = tpaper.parentElement.parentElement; boxes.push({ x: r.offsetLeft, y: r.offsetTop, w: r.offsetWidth, h: r.offsetHeight }); }
   const drawn = [], arrivals = {};
+  const noteLayer = el("div", "position:absolute;inset:0", "", view);   // stickies and handwriting, over the cards
   links.forEach((l, k) => {
     const a = byId[l.from], z = byId[l.to];
     if (!a || !z) return;
-    let d, x1, y1, x2, y2;
+    let d;
+    // a hand-drawn line wobbles a little
+    const wob = (rnd(k * 5 + i) - .5) * 26;
     if (z._x > a._x + cw / 2) {   // forward: from the right edge to the left edge
-      x1 = a._x + cw; y1 = a._cy; x2 = z._x - 10; y2 = z._cy; const mx = (x1 + x2) / 2;
-      d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+      const x1 = a._x + cw + 6, y1 = a._cy + (rnd(k) - .5) * 16, x2 = z._x - 16, y2 = z._cy + (rnd(k + 1) - .5) * 16, mx = (x1 + x2) / 2;
+      d = `M${x1},${y1} C${mx + wob},${y1 - wob * .6} ${mx - wob},${y2 + wob * .6} ${x2},${y2}`;
     } else {   // same column or back again: around underneath
-      x1 = a._cx; y1 = a._y + a._h; x2 = z._cx; y2 = z._y + z._h + 10; const low = Math.max(y1, y2) + 120;
-      d = `M${x1},${y1} C${x1},${low} ${x2},${low} ${x2},${y2}`;
+      const x1 = a._cx, y1 = a._y + a._h + 6, x2 = z._cx, y2 = z._y + z._h + 16, low = Math.max(y1, y2) + 120;
+      d = `M${x1},${y1} C${x1 + wob},${low} ${x2 - wob},${low} ${x2},${y2}`;
     }
-    const wdt = sized ? 12 + 30 * (+l.amount) / max : 16;
-    const gid = `lg${i}_${k}`;
-    const lg = svgEl("linearGradient", { id: gid, gradientUnits: "userSpaceOnUse", x1, y1, x2, y2 }, defs);
-    svgEl("stop", { offset: "0", "stop-color": a._hue }, lg); svgEl("stop", { offset: "1", "stop-color": z._hue }, lg);
-    const pipe = svgEl("path", { d, fill: "none", stroke: DARK ? "#000" : "#8a7a5a", "stroke-opacity": DARK ? .35 : .18, "stroke-width": wdt + 14, "stroke-linecap": "round" }, svg);
-    const glow = svgEl("path", { d, fill: "none", stroke: `url(#${gid})`, "stroke-width": wdt + 22, "stroke-opacity": .16, "stroke-linecap": "round" }, svg);
-    const path = svgEl("path", { d, fill: "none", stroke: `url(#${gid})`, "stroke-width": wdt, "stroke-linecap": "round" }, svg);
-    const stripes = svgEl("path", { d, fill: "none", stroke: "#fff", "stroke-opacity": 0, "stroke-width": Math.max(4, wdt * .32), "stroke-linecap": "round", "stroke-dasharray": "2 30" }, svg);
+    const wdt = sized ? 7 + 15 * (+l.amount) / max : 9;
+    const path = svgEl("path", { d, fill: "none", stroke: MARK, "stroke-width": wdt, "stroke-linecap": "round", opacity: .92 }, svg);
     const len = path.getTotalLength();
-    const head = svgEl("path", { d: "M-18,-16 L10,0 L-18,16 z", fill: z._hue, stroke: C.bg, "stroke-width": 3, "stroke-linejoin": "round" }, svg);
-    const comet = svgEl("g", {}, svg);
-    svgEl("circle", { r: wdt * 1.1 + 16, fill: a._hue, "fill-opacity": .25 }, comet);
-    svgEl("circle", { r: wdt * .45 + 7, fill: "#fff" }, comet);
-    const R = 14 + wdt * .22;
-    const coins = [...Array(Math.max(2, Math.round(len / 200)))].map(() => {
-      const g = svgEl("g", {}, svg), f = svgEl("g", {}, g);
-      svgEl("circle", { r: R, fill: C.accent, stroke: DARK ? "#7a5c00" : "#8a6400", "stroke-width": 3 }, f);
-      const tx = svgEl("text", { "text-anchor": "middle", y: R * .38, "font-family": "Anton", "font-size": R * 1.15, fill: DARK ? "#5c4500" : "#6b4d00" }, f);
+    const end = path.getPointAtLength(len), before = path.getPointAtLength(Math.max(0, len - 6));
+    const ang = Math.atan2(end.y - before.y, end.x - before.x);
+    const hl = 22 + wdt * 1.3, head = svgEl("path", {
+      d: `M${end.x - hl * Math.cos(ang - .5)},${end.y - hl * Math.sin(ang - .5)} L${end.x},${end.y} L${end.x - hl * Math.cos(ang + .5)},${end.y - hl * Math.sin(ang + .5)}`,
+      fill: "none", stroke: MARK, "stroke-width": wdt, "stroke-linecap": "round", "stroke-linejoin": "round", opacity: .92 }, svg);
+    const hlen = head.getTotalLength();
+    const R = 13 + wdt * .35;
+    const coins = [...Array(Math.max(2, Math.round(len / 230)))].map(() => {
+      const g = svgEl("g", { filter: "url(#coinShadow)" }, svg), f = svgEl("g", {}, g);
+      svgEl("circle", { r: R, fill: "#f2c230", stroke: "#9a7300", "stroke-width": 3 }, f);
+      svgEl("circle", { r: R * .68, fill: "none", stroke: "#c99a10", "stroke-width": 2 }, f);
+      const tx = svgEl("text", { "text-anchor": "middle", y: R * .36, "font-family": "Anton", "font-size": R * 1.05, fill: "#7a5a00" }, f);
       tx.textContent = "$";
       return { g, f };
     });
-    let lab = null;
-    if (l.label) {
-      lab = el("div", `background:${a._hue === C.accent ? C.accent : C.bg};color:${a._hue === C.accent ? "#15171c" : a._hue};border:3px solid ${a._hue};font-size:42px`, esc(l.label), view);
-      lab.className = "pill";
-      fit(lab, 42, 26, 420, 200);
-      const lw = lab.offsetWidth, lh = lab.offsetHeight;
+    let tag = null;
+    if (l.label) {   // the amount on a sticky note by the arrow
+      tag = el("div", `position:absolute;background:#ffe066;color:${INK};font-family:Anton;font-size:40px;line-height:1.05;padding:10px 18px 12px;white-space:nowrap;
+        filter:drop-shadow(0 8px 8px rgba(0,0,0,.32))`, esc(l.label), noteLayer);
+      fit(tag, 40, 24, 380, 200);
+      const lw = tag.offsetWidth, lh = tag.offsetHeight;
       let best = null;
-      for (const u of [.5, .38, .62, .28, .72]) for (const dy of [-lh / 2 - wdt / 2 - 16, lh / 2 + wdt / 2 + 16, 0]) {
+      for (const u of [.5, .38, .62, .28, .72]) for (const dy of [-lh / 2 - wdt / 2 - 22, lh / 2 + wdt / 2 + 22]) {
         const p = path.getPointAtLength(len * u);
         const r = { x: clamp(p.x - lw / 2, 20, W - lw - 20), y: clamp(p.y + dy - lh / 2, 20, H - lh - 20), w: lw, h: lh };
         if (!boxes.some(o => overlaps(r, o)) && !drawn.some(o => overlaps(r, o))) { best = r; break; }
         best = best ?? r;
       }
-      lab.style.left = best.x + "px"; lab.style.top = best.y + "px";
+      tag.style.left = best.x + "px"; tag.style.top = best.y + "px"; tag._rot = (rnd(k * 3 + i) - .5) * 9;
       drawn.push(best);
     }
-    const DRAW = .9, land = l.at + DRAW;
-    (arrivals[z.id] = arrivals[z.id] || []).push({ at: land, l, hue: a._hue });
-    const end = path.getPointAtLength(len), before = path.getPointAtLength(Math.max(0, len - 4));
-    const ang = Math.atan2(end.y - before.y, end.x - before.x) * 180 / Math.PI;
+    const DRAW = .8, land = l.at + DRAW;
+    (arrivals[z.id] = arrivals[z.id] || []).push({ at: land, l });
     UPDATES.push(t => {
-      const u = clamp((t - l.at) / DRAW), eu = ease(u);
-      for (const p of [path, glow, pipe]) { p.setAttribute("stroke-dasharray", `${len} ${len}`); p.setAttribute("stroke-dashoffset", len * (1 - eu)); }
-      const p = path.getPointAtLength(len * eu), q = path.getPointAtLength(Math.max(0, len * eu - 4));
-      const a2 = u >= 1 ? ang : Math.atan2(p.y - q.y, p.x - q.x) * 180 / Math.PI;
-      head.setAttribute("transform", `translate(${p.x},${p.y}) rotate(${a2}) scale(${(1 + wdt / 34) * (u >= 1 ? 1 + .35 * decay(t - land, .35) : 1)})`);
-      head.style.opacity = u > .02 ? 1 : 0;
-      comet.setAttribute("transform", `translate(${p.x},${p.y}) scale(${.8 + .2 * Math.sin(t * 20)})`);
-      comet.style.opacity = u > 0 && u < 1 ? 1 : 0;
-      const flowing = t - land;   // money moving along it once it is drawn
-      stripes.setAttribute("stroke-opacity", flowing > 0 ? .4 * clamp(flowing / .4) : 0);
-      stripes.setAttribute("stroke-dashoffset", -t * 110);
+      const u = ease(clamp((t - l.at) / DRAW));
+      path.setAttribute("stroke-dasharray", `${len} ${len + 10}`); path.setAttribute("stroke-dashoffset", len * (1 - u));
+      const hu = clamp((t - land + .05) / .18);
+      head.setAttribute("stroke-dasharray", `${hlen} ${hlen + 10}`); head.setAttribute("stroke-dashoffset", hlen * (1 - hu));
+      const flowing = t - land;   // money sliding along once it is drawn
       coins.forEach((c, j) => {
         if (flowing <= 0) { c.g.style.opacity = 0; return; }
-        const v = ((flowing * 240 / len) + j / coins.length) % 1, pt = path.getPointAtLength(len * v);
-        c.g.setAttribute("transform", `translate(${pt.x},${pt.y - wdt * .1})`);
-        c.f.setAttribute("transform", `scale(${(.25 + .75 * Math.abs(Math.cos(t * 4.2 + j * 1.3))).toFixed(3)},1)`);
-        c.g.style.opacity = clamp(flowing / .4) * (v < .06 ? v / .06 : v > .9 ? (1 - v) / .1 : 1);
+        const v = ((flowing * 230 / len) + j / coins.length) % 1, pt = path.getPointAtLength(len * v);
+        c.g.setAttribute("transform", `translate(${pt.x},${pt.y})`);
+        c.f.setAttribute("transform", `scale(${(.3 + .7 * Math.abs(Math.cos(t * 3.6 + j * 1.3))).toFixed(3)},1)`);
+        c.g.style.opacity = clamp(flowing / .4) * (v < .06 ? v / .06 : v > .88 ? (1 - v) / .12 : 1);
       });
-      if (lab) {
-        const w2 = clamp((t - l.at - .5) / .4);
-        lab.style.opacity = clamp(w2 * 3);
-        lab.style.transform = `scale(${.4 + .6 * pop(w2)}) rotate(${(1 - w2) * -12 + Math.sin(t * 2 + k) * 1.5}deg)`;
-      }
+      if (tag) { const sl = slap(clamp((t - l.at - .45) / .42), tag._rot); tag.style.opacity = sl.o; tag.style.transform = `translateY(${sl.y}px) rotate(${sl.r}deg) scale(${sl.s})`; }
     });
   });
-  // the node the money ends up with: rays turning behind it and a burst of confetti
+  // the node the money ends up with: a marker circle scrawled round it
   const hl = b.highlight && byId[b.highlight.id] ? b.highlight : null;
-  let rays = null, bits = [];
   if (hl) {
-    const n = byId[hl.id];
-    rays = svgEl("svg", { width: 900, height: 900, viewBox: "-450 -450 900 900", style: `position:absolute;left:${n._cx - 450}px;top:${n._cy - 450}px;opacity:0` }, under);
-    for (let r = 0; r < 18; r++) svgEl("path", { d: "M0,0 L-34,-440 L34,-440 z", fill: C.accent, "fill-opacity": .16, transform: `rotate(${r * 20})` }, rays);
-    bits = [...Array(46)].map((_, k) => {
-      const e = el("div", `position:absolute;left:${n._cx}px;top:${n._cy - n._h / 2}px;width:${10 + rnd(k) * 10}px;height:${6 + rnd(k + 9) * 8}px;
-        background:${HUES[k % HUES.length]};border-radius:2px;opacity:0`, "", view);
-      const ang = -Math.PI / 2 + (rnd(k * 3.3) - .5) * 2.4, sp = 500 + rnd(k * 5.1) * 700;
-      return { e, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, spin: (rnd(k * 7.7) - .5) * 1400 };
-    });
+    const n = byId[hl.id], rx = cw / 2 + 46, ry = n._h / 2 + PIN / 2 + 40;
+    let d = "";
+    for (let k = 0; k <= 64; k++) {   // a bit more than once round, not quite closing on itself
+      const a = -2.2 + k / 64 * (Math.PI * 2 + .7), wob = 1 + .045 * Math.sin(k * .9) + k * .0012;
+      d += (k ? "L" : "M") + (n._cx + Math.cos(a) * rx * wob).toFixed(1) + "," + (n._cy - PIN / 4 + Math.sin(a) * ry * wob).toFixed(1);
+    }
+    const ring = svgEl("path", { d, fill: "none", stroke: MARK, "stroke-width": 9, "stroke-linecap": "round", "stroke-linejoin": "round", opacity: .92 }, svgEl("svg", {
+      width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, noteLayer));
+    const rl = ring.getTotalLength();
+    UPDATES.push(t => { const u = ease(clamp((t - hl.at) / .6)); ring.setAttribute("stroke-dasharray", `${rl} ${rl + 10}`); ring.setAttribute("stroke-dashoffset", rl * (1 - u)); });
   }
   for (const n of nodes) {
     const isHl = hl && hl.id === n.id;
-    const ring = el("div", `position:absolute;left:${n._x}px;top:${n._y}px;width:${cw}px;height:${n._h}px;box-sizing:border-box;border-radius:18px;
-      border:5px solid ${n._hue};opacity:0`, "", under);
-    const pops = (arrivals[n.id] || []).map(a => {
+    // what landed, scribbled by the card in marker ("+$73")
+    const scribbles = (arrivals[n.id] || []).map((a, k) => {
       const txt = a.l.label || (a.l.amount ? "$" + Number(a.l.amount).toLocaleString("en-US") : "");
       if (!txt) return { a, e: null };
-      const e = el("div", `font-family:Anton;font-size:52px;color:${a.hue === C.accent || !DARK ? C.accent : a.hue};opacity:0;
-        text-shadow:0 4px 0 ${DARK ? "#000" : "#fff"},0 0 18px ${C.bg};white-space:nowrap;position:absolute`, esc(/^[\d$]/.test(txt) ? "+" + txt : txt), view);
-      return { a, e, w: e.offsetWidth };
+      const e = el("div", `position:absolute;font-family:Caveat;font-size:56px;color:${MARK};white-space:nowrap;line-height:1;opacity:0`, esc(/^[\d$]/.test(txt) ? "+" + txt : txt), noteLayer);
+      e.style.left = clamp(n._x + cw - 30, 20, W - e.offsetWidth - 20) + "px"; e.style.top = (n._y - PIN / 2 - 50 - k * 52) + "px";
+      e.style.transform = `rotate(${-6 + rnd(k + n._x) * 4}deg)`;
+      return { a, e };
     });
-    const ph = rnd(n._cx * .01 + n._cy * .003) * 6;
     UPDATES.push(t => {
-      const u = clamp((t - n.at) / .6);
-      n._el.style.opacity = clamp(u * 3);
-      let s = .7 + .3 * pop(u), lift = (1 - ease(u)) * 70 + Math.sin(t * 1.7 + ph) * 5;
-      let bump = 0;
-      for (const p of pops) {
-        const k = t - p.a.at;
-        bump = Math.max(bump, decay(k, .45));
-        if (p.e) {
-          const v = clamp(k / 1.5);
-          p.e.style.opacity = k < 0 ? 0 : clamp(k / .15) * (1 - clamp((k - 1.0) / .5));
-          p.e.style.left = (n._cx - p.w / 2) + "px";
-          p.e.style.top = (n._y - BADGE / 2 - 70 - ease(v) * 70) + "px";
-          p.e.style.transform = `scale(${.6 + .4 * pop(clamp(k / .35))})`;
+      const sl = slap(clamp((t - n.at) / .42), n._rot);
+      // a jolt when money lands on it
+      let jolt = 0;
+      for (const sc of scribbles) {
+        const k = t - sc.a.at;
+        jolt = Math.max(jolt, decay(k, .35));
+        if (sc.e) {
+          sc.e.style.opacity = k < 0 ? 0 : 1 - clamp((k - 1.8) / .5);
+          sc.e.style.clipPath = `inset(-20% ${100 - clamp(k / .45) * 100}% -20% 0)`;   // written left to right
         }
-        if (k >= 0 && k < .8) { ring.style.opacity = 1 - k / .8; ring.style.transform = `scale(${1 + .3 * ease(k / .8)})`; }
       }
-      if (!pops.some(p => t - p.a.at >= 0 && t - p.a.at < .8)) ring.style.opacity = 0;
-      s *= 1 + .08 * bump;
-      if (isHl && t > hl.at) {   // it grows a little and glows
-        const h = clamp((t - hl.at) / .5);
-        s *= 1 + .1 * pop(h) - .03 * h;
-        n._el.style.boxShadow = `0 0 0 ${6 * h}px ${C.accent}, 0 0 ${60 * h}px ${C.accent}88, 0 14px 34px rgba(0,0,0,.35)`;
-      } else n._el.style.boxShadow = "";
-      n._el.style.transform = `perspective(900px) translateY(${lift}px) rotateX(${(1 - pop(u)) * 55}deg) scale(${s})`;
-      const bu = clamp((t - n.at - .18) / .5);
-      n._badge.style.transform = `scale(${pop(bu)}) rotate(${(1 - ease(bu)) * -140 + Math.sin(t * 1.3 + ph) * 4}deg)`;
-      if (n._val && n._count) n._val.textContent = n._count(ease(clamp((t - n.at - .25) / 1.3)));
+      const grow = isHl && t > hl.at ? .06 * pop(clamp((t - hl.at) / .5)) : 0;
+      n._el.style.opacity = sl.o;
+      n._el.style.transform = `translateY(${sl.y - 6 * jolt}px) rotate(${sl.r + 1.6 * jolt * Math.sin(t * 40)}deg) scale(${sl.s + .03 * jolt + grow})`;
+      const pu = clamp((t - n.at - .3) / .3);   // the pin goes in after the card lands
+      n._pinEl.style.opacity = pu > 0 ? 1 : 0;
+      n._pinEl.style.transform = `translateY(${-30 * (1 - ease(pu))}px) scale(${1 + .4 * (1 - ease(pu))})`;
+      if (n._val) {
+        if (n._count) n._val.textContent = n._count(ease(clamp((t - n.at - .3) / 1.2)));
+        n._val.style.backgroundSize = `${ease(clamp((t - n.at - 1.2) / .4)) * 100}% 100%`;
+      }
     });
   }
-  if (hl) UPDATES.push(t => {
-    const k = t - hl.at;
-    rays.style.opacity = clamp(k / .5) * .95;
-    rays.style.transform = `scale(${.4 + .6 * ease(clamp(k / .6))}) rotate(${t * 18}deg)`;
-    for (const c of bits) {
-      if (k < 0 || k > 2.4) { c.e.style.opacity = 0; continue; }
-      c.e.style.opacity = 1 - clamp((k - 1.6) / .8);
-      c.e.style.transform = `translate(${c.vx * k * .9}px,${c.vy * k + 900 * k * k}px) rotate(${c.spin * k}deg)`;
-    }
-  });
   // the camera follows the money: up close on each new card and link, then back out to show the whole thing
   const EV = [];
   for (const n of nodes) if (n.at >= b.start - .01) EV.push([n.at, n._cx, n._cy - 20, 1.22]);
@@ -424,13 +381,14 @@ function buildFlow(b, i) {
     EV.push([l.at + .15, (byId[l.from]._cx + byId[l.to]._cx) / 2, (byId[l.from]._cy + byId[l.to]._cy) / 2, 1.14]);
   if (hl) EV.push([hl.at, byId[hl.id]._cx, byId[hl.id]._cy, 1.28]);
   EV.sort((x, y) => x[0] - y[0]);
-  const last = EV.length ? EV[EV.length - 1][0] : b.start;
   const OVER = [W / 2, H / 2, 1.0], MOVE = 1.0;   // the camera is all the way back before the beat ends
-  const keys = [[b.start, ...(b.cut || !EV.length ? OVER : [EV[0][1], EV[0][2], 1.3])], ...EV,
-                [Math.min(Math.max(last + 1.3, b.start + (b.end - b.start) * .7), b.end - MOVE - .2), ...OVER]];
+  const last = EV.length ? EV[EV.length - 1][0] : b.start;
+  const back = Math.max(b.start + .2, Math.min(Math.max(last + 1.3, b.start + (b.end - b.start) * .7), b.end - MOVE - .2));
+  // nothing pulls it in again after that (a late highlight is seen from where the camera is)
+  const keys = [[b.start, ...(b.cut || !EV.length ? OVER : [EV[0][1], EV[0][2], 1.3])], ...EV.filter(e => e[0] < back - .3), [back, ...OVER]];
   keys.sort((x, y) => x[0] - y[0]);
   // up close, but never so close that a card is cut off at the edge (wide flows barely zoom; small ones get close)
-  const bx0 = Math.min(...boxes.slice(0, nodes.length).map(r => r.x)) - 40, bx1 = Math.max(...boxes.slice(0, nodes.length).map(r => r.x + r.w)) + 40;
+  const bx0 = Math.min(...boxes.slice(0, nodes.length).map(r => r.x)) - 60, bx1 = Math.max(...boxes.slice(0, nodes.length).map(r => r.x + r.w)) + 60;
   const by0 = Math.min(...boxes.slice(0, nodes.length).map(r => r.y)) - 110, by1 = Math.max(...boxes.slice(0, nodes.length).map(r => r.y + r.h)) + 60;
   const zfit = Math.max(1.04, Math.min(W / (bx1 - bx0), H / (by1 - by0)));
   const fit2 = c => {
@@ -450,9 +408,8 @@ function buildFlow(b, i) {
     return c;
   };
   UPDATES.push(t => {
-    const c = camAt(t), z = c.z * (1 + .012 * Math.sin(t * .7));   // and it breathes
-    view.style.transform = `translate(${W / 2}px,${H / 2}px) scale(${z}) rotate(${Math.sin(t * .45) * .35}deg) translate(${-c.x}px,${-c.y}px)`;
-    backdrop(t, c);
+    const c = camAt(t), z = c.z * (1 + .01 * Math.sin(t * .7));   // and it breathes
+    view.style.transform = `translate(${W / 2}px,${H / 2}px) scale(${z}) translate(${-c.x}px,${-c.y}px)`;
   });
 }
 
@@ -463,14 +420,19 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
   proj = d3.geoNaturalEarth1().rotate([-(DATA.rotate || 0), 0]).scale(560).translate([0, 0]);
   const path = d3.geoPath(proj);
   const fc = topojson.feature(DATA.world, DATA.world.objects.countries);
-  mapLayer = el("div", `position:absolute;inset:0;background:${C.ocean}`);
+  mapLayer = el("div", `position:absolute;inset:0;background:url(assets/${SURF}.jpg) 0 0/512px`);
   world = el("div", "position:absolute;left:0;top:0;transform-origin:0 0", "", mapLayer);
   const wsvg = svgEl("svg", { width: 1, height: 1, style: "position:absolute;left:0;top:0;overflow:visible" }, world);
-  svgEl("path", { d: path(d3.geoGraticule10()), fill: "none", stroke: C.grid, "stroke-width": 1, "vector-effect": "non-scaling-stroke" }, wsvg);
-  svgEl("path", { d: path({ type: "Sphere" }), fill: "none", stroke: C.grid, "stroke-width": 2, "vector-effect": "non-scaling-stroke" }, wsvg);
+  // the sheet: paper, the sea printed on it, a grid
+  const sb = path.bounds({ type: "Sphere" }), M = 40;
+  const pat = svgEl("pattern", { id: "paperPat", patternUnits: "userSpaceOnUse", width: 260, height: 260 }, svgEl("defs", {}, wsvg));
+  svgEl("image", { href: "assets/paper.jpg", width: 260, height: 260, preserveAspectRatio: "none" }, pat);
+  svgEl("rect", { x: sb[0][0] - M, y: sb[0][1] - M, width: sb[1][0] - sb[0][0] + 2 * M, height: sb[1][1] - sb[0][1] + 2 * M, fill: "url(#paperPat)", filter: "url(#sheetShadow)" }, wsvg);
+  svgEl("path", { d: path({ type: "Sphere" }), fill: C.ocean, "fill-opacity": .7, stroke: C.border, "stroke-width": 2, "vector-effect": "non-scaling-stroke" }, wsvg);
+  svgEl("path", { d: path(d3.geoGraticule10()), fill: "none", stroke: C.grid, "stroke-width": 1, "stroke-opacity": .6, "vector-effect": "non-scaling-stroke" }, wsvg);
   const byName = {};
   for (const f of fc.features) {
-    const p = svgEl("path", { d: path(f) || "", fill: C.land, stroke: C.border, "stroke-width": 1.2, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }, wsvg);
+    const p = svgEl("path", { d: path(f) || "", fill: C.land, "fill-opacity": .88, stroke: C.border, "stroke-width": 1.2, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }, wsvg);
     byName[f.properties.name] = { f, p };
   }
   // the largest part of a country (France's mainland, not French Guiana): what the camera frames
@@ -484,7 +446,7 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
   const views = [];
   const toScreen = (p, c) => [W / 2 + (p[0] - c.x) * c.z, H / 2 + (p[1] - c.y) * c.z];
   const sphere = path.bounds({ type: "Sphere" });
-  const worldZ = Math.min(W / (sphere[1][0] - sphere[0][0]), H / (sphere[1][1] - sphere[0][1])) * .98;
+  const worldZ = Math.min(W / (sphere[1][0] - sphere[0][0]), H / (sphere[1][1] - sphere[0][1])) * .9;   // the whole sheet, on the board
   DATA.beats.forEach((b, i) => {
     if (b.kind !== "map") return;
     const layer = el("div", "position:absolute;inset:0", "", mapLayer);
@@ -499,7 +461,7 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       const hit = byName[c.name]; if (!hit) continue;
       const m = mainland(hit.f), bb = path.bounds(m);
       pts.push(bb[0], bb[1]);
-      const hp = svgEl("path", { d: path(hit.f) || "", fill: C.accent, stroke: C.bg, "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", opacity: 0 }, hlLayer);
+      const hp = svgEl("path", { d: path(hit.f) || "", fill: "#ffd633", stroke: "#8a6a00", "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", opacity: 0, "mix-blend-mode": "multiply" }, hlLayer);
       hls.push({ c, hp, at: c.at, centre: path.centroid(m) });
     }
     let view;
@@ -517,19 +479,23 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
     const taken = top ? [{ x: 160, y: 40, w: 1600, h: top - 30 }] : [];
     const marks = places.map(p => {
       const g = svgEl("g", { opacity: 0 }, overlay);
-      const ring = svgEl("circle", { r: 14, fill: "none", stroke: C.accent, "stroke-width": 4 }, g);
-      svgEl("circle", { r: 11, fill: C.accent, stroke: C.bg, "stroke-width": 4 }, g);
+      // a pushpin stuck in the map at the place
+      const ring = svgEl("circle", { r: 14, fill: "none", stroke: "none" }, g);
+      svgEl("ellipse", { cx: 6, cy: 1, rx: 10, ry: 4, fill: "rgba(0,0,0,.35)" }, g);
+      svgEl("path", { d: "M0,0 L-3,-24", stroke: "#666", "stroke-width": 3, "stroke-linecap": "round" }, g);
+      svgEl("circle", { cx: -4, cy: -34, r: 14, fill: RED }, g);
+      svgEl("circle", { cx: -4, cy: -34, r: 14, fill: "url(#pinShine)" }, g);
       let lab = null, off = [0, 0];
       if (p.label || p.value) {
-        lab = el("div", `background:${C.panel};color:${C.ink};border:3px solid ${C.line};font-family:Inter;font-weight:800;font-size:34px;opacity:0`,
-          `${esc(p.label || "")}${p.value ? `<div style="font-family:Anton;font-weight:400;font-size:42px;color:${C.accent};margin-top:2px">${esc(p.value)}</div>` : ""}`, layer);
+        lab = el("div", `background:url(assets/paper.jpg) 0 0/300px;color:${INK};font-family:Inter;font-weight:800;font-size:34px;opacity:0;border-radius:3px`,
+          `${esc(p.label || "")}${p.value ? `<div style="font-family:Anton;font-weight:400;font-size:42px;color:${RED};margin-top:2px">${esc(p.value)}</div>` : ""}`, layer);
         lab.className = "pill";
         lab.style.whiteSpace = "normal"; lab.style.maxWidth = "520px"; lab.style.textAlign = "left";
         const lw = lab.offsetWidth, lh = lab.offsetHeight, s = toScreen(p.w, view);
         let best = null;
         for (const [dx, dy] of [[30, -lh / 2], [-lw - 30, -lh / 2], [-lw / 2, -lh - 34], [-lw / 2, 34], [30, -lh - 10], [30, 10], [-lw - 30, -lh - 10], [-lw - 30, 10]]) {
           const r = { x: clamp(s[0] + dx, 20, W - lw - 20), y: clamp(s[1] + dy, 20, H - lh - 20), w: lw, h: lh };
-          const pin = { x: s[0] - 16, y: s[1] - 16, w: 32, h: 32 };
+          const pin = { x: s[0] - 20, y: s[1] - 50, w: 36, h: 56 };
           if (!taken.some(o => overlaps(r, o)) && !overlaps(r, pin, 2)) { best = r; break; }
           best = best ?? r;
         }
@@ -539,7 +505,7 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       return { p, g, ring, lab, off };
     });
     for (const h of hls) if (h.c.label) {
-      const lab = el("div", `background:${C.bg};color:${C.accent};border:3px solid ${C.accent};font-size:36px;opacity:0`, esc(h.c.label), layer);
+      const lab = el("div", `background:#ffe066;color:${INK};font-size:36px;opacity:0;border-radius:2px`, esc(h.c.label), layer);
       lab.className = "pill"; h.lab = lab;
     }
     const routes = (b.routes ?? []).map(r => {
@@ -547,12 +513,13 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       if (!a || !z) return null;
       const gi = d3.geoInterpolate([a.lon, a.lat], [z.lon, z.lat]);
       const pts2 = [...Array(97)].map((_, k) => proj(gi(k / 96)));
-      const line = svgEl("path", { fill: "none", stroke: C.accent, "stroke-width": 6, "stroke-linecap": "round", opacity: 0 }, overlay);
-      const shade = svgEl("path", { fill: "none", stroke: C.accent, "stroke-width": 16, "stroke-opacity": .2, "stroke-linecap": "round", opacity: 0 }, overlay);
+      // a dashed marker line, like a route drawn on a printed map
+      const line = svgEl("path", { fill: "none", stroke: RED, "stroke-width": 7, "stroke-linecap": "round", "stroke-dasharray": "20 13", opacity: 0 }, overlay);
+      const shade = svgEl("path", { fill: "none", stroke: "#000", "stroke-width": 7, "stroke-opacity": .18, "stroke-linecap": "round", "stroke-dasharray": "20 13", transform: "translate(3,5)", opacity: 0 }, overlay);
       overlay.insertBefore(shade, line);
-      const dot = svgEl("circle", { r: 10, fill: "#fff", stroke: C.accent, "stroke-width": 4, opacity: 0 }, overlay);
+      const dot = svgEl("circle", { r: 10, fill: RED, stroke: "#fff", "stroke-width": 4, opacity: 0 }, overlay);
       let lab = null;
-      if (r.label) { lab = el("div", `background:${C.bg};color:${C.accent};border:3px solid ${C.accent};font-size:40px;opacity:0`, esc(r.label), layer); lab.className = "pill"; fit(lab, 40, 26, 460, 120); }
+      if (r.label) { lab = el("div", `background:#ffe066;color:${INK};font-size:40px;opacity:0;border-radius:2px`, esc(r.label), layer); lab.className = "pill"; fit(lab, 40, 26, 460, 120); }
       return { r, pts: pts2, line, shade, dot, lab };
     }).filter(Boolean);
     UPDATES.push(t => {
@@ -560,7 +527,7 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       if (!c) return;
       for (const m of marks) {
         const u = clamp((t - m.p.at) / .4), sc = toScreen(m.p.w, c);
-        m.g.setAttribute("transform", `translate(${sc[0]},${sc[1]}) scale(${pop(u)})`);
+        m.g.setAttribute("transform", `translate(${sc[0]},${sc[1] - 60 * (1 - ease(u))}) scale(${1 + .3 * (1 - ease(u))})`);   // pushed in from above
         m.g.setAttribute("opacity", u > 0 ? s : 0);
         const pulse = (Math.max(0, t - m.p.at) % 1.6) / 1.6;
         m.ring.setAttribute("r", 14 + 26 * pulse); m.ring.setAttribute("stroke-opacity", u >= 1 ? 1 - pulse : 0);
@@ -651,6 +618,8 @@ DATA.beats.forEach((b, i) => {
     UPDATES.push(tt => { const s = shown(b, i, tt); layer.style.opacity = s; layer.style.visibility = s > 0 ? "visible" : "hidden"; });
   }
 });
+// the same vignette the boards and scenes have, over everything
+el("div", `position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center, transparent 50%, ${DATA.vignette || "rgba(0,0,0,.5)"} 100%)`);
 const clock = { t: 0 };
 const update = t => { for (const f of UPDATES) f(t); };
 const tl = gsap.timeline({ paused: true });

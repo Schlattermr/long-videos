@@ -60,6 +60,9 @@ const world = document.getElementById("world");
 const SURF = DATA.surface || "cork", SURF_INK = DATA.surface_ink || "#1d1b19";
 world.style.backgroundImage = `url(assets/${SURF}.jpg)`;
 document.getElementById("root").style.backgroundImage = `url(assets/${SURF}.jpg)`;
+// the episode's colour grade and vignette, the same as on the 3D scenes and the diagrams
+if (DATA.grade) document.getElementById("stage").style.filter = DATA.grade;
+if (DATA.vignette) document.querySelector(".vig").style.background = `radial-gradient(ellipse at center, transparent 50%, ${DATA.vignette} 100%)`;
 const tl = gsap.timeline({ paused: true });
 let seed = 99; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const RED = "#c1272d", BLUE = "#1f4fa8", INK = "#1d1b19";

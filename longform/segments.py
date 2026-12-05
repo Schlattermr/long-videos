@@ -341,7 +341,8 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
             "print_style": print_style(seg),
             # the whole board at the end, as a recap: asked for ("recap": true), the outro, or a long run of evidence
             "recap": any((b.get("shot") or {}).get("recap") for _, b, _ in seg["beats"]) or len(shown) >= 5,
-            "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]]}
+            "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]],
+            "grade": look.get("grade", ""), "vignette": look.get("vignette", "")}
     if print_png:
         data["print"] = "assets/print.png"
         files["print.png"] = print_png
@@ -400,11 +401,9 @@ def render_board(ep: Episode, seg: dict, out: Path, print_png: Path | None) -> P
 
 # Diagram colours per look: a dark background (or paper, for the light looks), money in the
 # channel's yellow
-DIAGRAM_DARK = {"bg": "#111722", "panel": "#1d2635", "ink": "#f4f1ea", "muted": "#9aa5b5", "accent": "#f5c518",
-                "line": "#33415a", "land": "#2a3549", "border": "#43526d", "ocean": "#0d131d", "grid": "#1a2333"}
-DIAGRAM_LIGHT = {"bg": "#f1ebdf", "panel": "#fffaf0", "ink": "#1d1b19", "muted": "#6b6457", "accent": "#d99a00",
-                 "line": "#d8cdb8", "land": "#e2d8c4", "border": "#b9ab90", "ocean": "#c9d6dc", "grid": "#b9c8cf"}
-LIGHT_LOOKS = ("clean", "sunset", "retro")
+# The printed map's colours (a paper atlas on the episode's board, whatever the look)
+DIAGRAM_COLORS = {"bg": "#f3ead6", "panel": "#fbf6ea", "ink": "#1d1b19", "muted": "#6b6457", "accent": "#f2c230",
+                  "line": "#cdbf9f", "land": "#efe3c8", "border": "#9c8a68", "ocean": "#a9c3c9", "grid": "#7f9aa1"}
 WORLD = ROOT / "node_modules" / "world-atlas" / "countries-50m.json"
 
 
@@ -495,7 +494,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
         beats.append(b)
         prev = b
     data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats,
-            "colors": DIAGRAM_LIGHT if look["name"] in LIGHT_LOOKS else DIAGRAM_DARK,
+            "colors": DIAGRAM_COLORS, "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]],
+            "grade": look.get("grade", ""), "vignette": look.get("vignette", ""),
             "rotate": map_centre(lons)}
     return data
 
@@ -550,6 +550,8 @@ def render_diagram(ep: Episode, seg: dict, out: Path) -> Path:
     shutil.rmtree(proj, ignore_errors=True)
     (proj / "assets").mkdir(parents=True)
     shutil.copytree(SCENES / "assets" / "fonts", proj / "assets" / "fonts")
+    for f in ("paper.jpg", f"{data['surface']}.jpg"):
+        shutil.copy(SCENES / "assets" / f, proj / "assets" / f)
     nm = ROOT / "node_modules"
     for src, name in ((nm / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"), (nm / "d3-array" / "dist" / "d3-array.min.js", "d3-array.min.js"),
                       (nm / "d3-geo" / "dist" / "d3-geo.min.js", "d3-geo.min.js"),
