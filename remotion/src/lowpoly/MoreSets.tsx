@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {glass} from './Finish';
 import * as D from './Detail';
 import {chartTex, boardTex} from './Surfaces';
-import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, flat, glow, Bg, Fog} from './Sets';
+import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, flat, glow, Bg, Fog, SKY} from './Sets';
 import type {SetDef, V3} from './Sets';
 
 // More places for the stories: the garage a company starts in, the TV studio that breaks the
@@ -357,7 +357,7 @@ const Lab: SetDef['C'] = ({o, t}) => {
 
 const Mansion: SetDef['C'] = ({o, t}) => (
 	<group>
-		<Bg c={'#8fc3ea'} />
+		<Bg c={o.time && o.time !== 'day' ? SKY[o.time] : '#8fc3ea'} />
 		<Light warm k={1.0} time={o.time ?? 'day'} />
 		<Floor c="#e9e4da" kind="marble" />
 		<Wall s={[.2, 5.2, 8]} p={[-6, 2.6, 0]} c={o.wall ?? '#efe6d4'} kind="panel" />
