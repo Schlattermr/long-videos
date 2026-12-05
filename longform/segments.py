@@ -632,6 +632,8 @@ def sound_events(ep: Episode) -> list:
                     ev.append((t0 + n["at"], "click"))
                 for x in b.get("links", []):
                     ev.append((t0 + x["at"], "cash" if "$" in x["label"] else "whoosh"))
+                if b.get("highlight"):
+                    ev.append((t0 + b["highlight"]["at"], "flash"))
                 for p in b.get("places", []):
                     ev.append((t0 + p["at"], "pin"))
                 for c in b.get("countries", []):
