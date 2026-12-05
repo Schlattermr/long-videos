@@ -207,7 +207,8 @@ def wikipedia(query: str, n: int = 3, allow_sa: bool = False) -> list:
             "prop": "pageimages", "piprop": "name", "pilicense": "free", "redirects": 1}, {"User-Agent": UA})
         r.raise_for_status()
         arts = sorted(r.json().get("query", {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
-        names = {f"File:{a['pageimage']}": a.get("title", "") for a in arts if a.get("pageimage")}
+        # (pageimage names have underscores; Commons answers with spaces)
+        names = {f"File:{a['pageimage'].replace('_', ' ')}": a.get("title", "") for a in arts if a.get("pageimage")}
         if not names:
             return []
         r = _get(COMMONS, {"action": "query", "format": "json", "titles": "|".join(names), "prop": "imageinfo",
@@ -222,7 +223,8 @@ def wikipedia(query: str, n: int = 3, allow_sa: bool = False) -> list:
         p["index"] = order.index(p["title"]) if p.get("title") in order else 99
     out = []
     for p in pages:
-        out += [dict(c, source="wikipedia") for c in _commons_files([p], 1, allow_sa, prefix=f"{names.get(p.get('title'), '')}: ")]
+        art = names.get(p.get("title"), "")
+        out += [dict(c, source="wikipedia") for c in _commons_files([p], 1, allow_sa, prefix=f"{art}: " if art else "")]
     return out
 
 
@@ -255,6 +257,8 @@ LOC_FREE = {"fsa", "fsac", "highsm", "hec", "npcc", "ggbain", "det"}
 def loc(query: str, n: int = 8) -> list:
     """Library of Congress photos marked "no known restrictions" (no key needed): strong on
     American history, companies, places and people before the 1980s."""
+    if _cool.get("www.loc.gov", 0) > time.time():   # timed out earlier in this run: not asked again
+        return []
     try:
         # slow to answer, and often asks us to slow down: one try, and when it refuses it is left
         # alone for a while (the other sources carry on) instead of waiting minutes on it
@@ -363,6 +367,14 @@ def search(query: str, n: int = 6, free_only: bool = False, generic: bool = Fals
     with _search_lock:
         _searched[key] = list(out)
     return out
+
+
+def forget_empty():
+    """Searches that found nothing are asked again (a site may have been down when the script
+    was scouted, long before the photo stage)."""
+    with _search_lock:
+        for k in [k for k, v in _searched.items() if not v]:
+            _searched.pop(k)
 
 
 def _smaller(url: str) -> list:

@@ -47,6 +47,11 @@
   </div>
 </div>
 <script>
+// The layout measures text (a note's height, how long a cross-out is): the fonts must be loaded
+// first, or it measures the fallback font (about a fifth wider). The timeline is registered at
+// the end of this async build, which the renderer waits for.
+(async () => {
+await Promise.all(["58px Caveat", "100px Anton", "400 20px Inter", "700 20px Inter"].map(f => document.fonts.load(f))).catch(() => {});
 const DATA = __DATA__;
 const D = DATA.duration;
 const world = document.getElementById("world");
@@ -211,6 +216,7 @@ const R = {
     });
   },
   list(it, b) {
+    b.h = b.h || listHeight(it);
     const el = paperBox(`${it.title ? `<div class="hand" style="font-size:60px;padding:30px 0 0 60px;color:#5a4a2a">${esc(it.title)}</div>` : ""}`, b.x, b.y, b.w, b.h, 2, it.at,
       "background:#fbf8ef;background-image:linear-gradient(#e4b9b9 2px,transparent 2px);background-size:100% 96px;background-position:0 70px");
     (it.items ?? []).forEach((row, i) => {
@@ -286,6 +292,7 @@ const R = {
 
 const MARK_DELAY = 1.1;   // seconds after an article lands that its marker starts
 // ---- layout: each beat is a cluster on the board; items are boxed within it
+const listHeight = it => (it.title ? 120 : 60) + (it.items ?? []).length * 100 + 40;
 const SIZES = { photo: [900, 600], number: [880, 420], dots: [1200, 760], chart: [1250, 820], timeline: [1500, 620], list: [820, 0],
                 compare: [1400, 520], article: [1150, 0], chapter: [1300, 0], title: [1500, 0], sticky: [560, 0], quote: [600, 0], note: [620, 0], stamp: [500, 0], strike: [0, 0] };
 const CAM = [];
@@ -313,7 +320,8 @@ for (const beat of DATA.beats) {
   let colX = X, colY = 180, sideX = 0, sideY = 220, maxW = 0;
   const big = items.filter(i => !["note", "sticky", "quote", "stamp", "strike"].includes(i.type));
   for (const it of items) {
-    const [w, h] = it.w ? [it.w, it.h ?? 0] : SIZES[it.type] ?? [800, 0];
+    let [w, h] = it.w ? [it.w, it.h ?? 0] : SIZES[it.type] ?? [800, 0];
+    if (it.type === "list" && !h) h = listHeight(it);   // its rows are written on the paper: it is as tall as they need
     let box;
     if (it.type === "stamp") { const ref = boxes.filter(Boolean).slice(-1)[0] ?? { x: X, y: 300, w: 600, h: 300 }; box = { x: ref.x + ref.w * .35, y: ref.y + (ref.h || 200) * .35, w, h }; }
     else if (it.type === "strike") box = { x: 0, y: 0, w: 0, h: 0 };
@@ -429,6 +437,7 @@ applyCam(0);
 window.__timelines = window.__timelines || {};
 window.__timelines.main = tl;
 tl.seek(0);
+})();
 </script>
 </body>
 </html>

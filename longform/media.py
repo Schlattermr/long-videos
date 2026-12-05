@@ -157,7 +157,8 @@ def scout(ep: Episode, queries: list) -> list:
     out = []
     for q, cands in zip(qs, found):
         names = named(q)
-        good = [c for c in cands if (not names or any(n in words(c["title"]) for n in names)) and relevance(q, c["title"]) >= .3]
+        good = [c for c in cands if (not names or (names[0] in words(c["title"]) and not named_after(names[0], c["title"], q)))
+                and relevance(q, c["title"]) >= .3]
         if good:
             out.append((q, len(good)))
     ep.save("media/scout.json", [{"query": q, "photos": n} for q, n in out])
@@ -182,6 +183,7 @@ def gather(ep: Episode) -> dict:
     # every query searched first, all at once (each site still one request at a time); the
     # choosing below then runs in order, so no photo is used twice
     from concurrent.futures import ThreadPoolExecutor
+    photos.forget_empty()
     todo = []
     for ci, bi, beat in ep.beats():
         shot = beat.get("shot") or {}

@@ -488,7 +488,7 @@ def _check(ep: Episode, group: list | None) -> dict:
             report["checked"] = len(frs)
             report["problems"] = _look(frs)
         else:
-            report["checked"] = len(_in_group(ep, group) or ep.load("timeline.json"))
+            report["checked"] = len(ep.load("timeline.json")) if group is None else len(_in_group(ep, group))
         flagged = {p["id"] for p in report["problems"] if p["severity"] == "serious"}
         report["problems"] += [p for p in found if p["id"] not in flagged]
         report["first"] = copy.deepcopy(report["problems"])
