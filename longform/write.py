@@ -348,7 +348,7 @@ def research(ep: Episode) -> dict:
             '"source":"outlet or document","url":"...","date":"of the source"}],'
             '"series":[{"name":"...","unit":"...","points":[["label",number]],"source":"...","url":"..."}],'
             '"quotes":[{"text":"word for word","who":"...","year":"...","source":"...","url":"..."}],'
-            '"timeline":[["year","event"]],"photo_ideas":["things that exist on Wikimedia Commons"],'
+            '"timeline":[["year","event"]],"photo_ideas":["one subject each, a few words: a person\'s name, a building, a place, a product (no posters, logos, cover art or film stills, which are copyrighted; no \'X or Y\')"],'
             '"open_questions":["what you could not confirm"]}  Aim for 40-70 facts.\n'
             + competition.brief(ep, for_research=True))
     sheet = llm.ask_json(system, user, max_tokens=32000, web=True)

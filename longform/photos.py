@@ -262,6 +262,10 @@ def loc(query: str, n: int = 8) -> list:
         r.raise_for_status()
         results = r.json().get("results", [])
     except Exception as e:
+        if isinstance(e, (requests.Timeout, requests.ConnectionError)):
+            # one timeout means it is overloaded: the rest of the run doesn't wait on it (searches
+            # queued behind this one see the cool-off and skip it at once)
+            _cool["www.loc.gov"] = time.time() + 3 * 3600
         print(f"Library of Congress search failed for {query!r}: {str(e)[:120]}", flush=True)
         return []
     out = []

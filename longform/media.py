@@ -6,7 +6,39 @@ from . import llm, photos
 from .episode import Episode, beat_id
 
 
-STOP = {"the", "a", "an", "of", "in", "and", "store", "photo", "image"}
+STOP = {"the", "a", "an", "of", "in", "and", "store", "photo", "image", "portrait", "picture", "at", "or"}
+
+# A word after a person's name that makes the picture something named after them (the Icahn Center
+# for Science, the Perelman Performing Arts Center), not them.
+NAMED_AFTER = {"center", "centre", "hall", "building", "school", "foundation", "institute", "library", "museum",
+               "stadium", "arena", "university", "college", "hospital", "street", "avenue", "plaza", "award", "prize",
+               "pavilion", "theater", "theatre", "wing", "auditorium", "park", "bridge", "tower", "house", "performing"}
+
+
+def split_query(q: str) -> list:
+    """A photo idea as searches: 'X or Y' and 'X / Y' become two, parenthetical asides go, and
+    posters, logos and cover art (copyrighted) are dropped."""
+    import re
+    out = []
+    for part in re.split(r"\s+or\s+|\s+/\s+|;", re.sub(r"\([^)]*\)", " ", str(q or ""))):
+        part = " ".join(part.split()).strip(" ,.-")
+        if part and len(part.split()) <= 2 and not any(w[:1].isupper() for w in part.split()) and out:
+            part = " ".join(out[0].split()[:2] + [part])   # 'Merrill Lynch headquarters or sign': the sign is Merrill Lynch's
+        if part and not re.search(r"\b(poster|logo|cover art|film still|movie still)s?\b", part, re.I):
+            out.append(part)
+    return out
+
+
+def named_after(name: str, title: str, query: str) -> bool:
+    """The title names something called after this person or thing (a building, a prize), and
+    the query didn't ask for that."""
+    import re
+    toks = re.findall(r"[a-z0-9]+", str(title).lower())
+    asked = words(query)
+    for i, t in enumerate(toks):
+        if t == name and any(x in NAMED_AFTER and x not in asked for x in toks[i + 1:i + 4]):
+            return True
+    return False
 
 
 def relevance(query: str, title: str) -> float:
@@ -38,14 +70,17 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
     junk = ("illustration", "drawing", "diagram", "logo", "map of", "postcard", "t-shirt", "screenshot")
     cands = [c for c in cands if not any(j in c["title"].lower() for j in junk) and photos.same_file(c) not in used]
     q = beat["visual"].get("query", "")
+    q = (split_query(q) or [q])[0]
     # A named subject (Michael Eisner, the Palais Brongniart): when some candidates name it, the
     # ones that don't are dropped (a SXSW panel is not a photo of Eisner just because he was there).
     names = named(q)
     if names:
+        cands = [c for c in cands if not named_after(names[0], c["title"], q)]   # the Icahn Center is not Icahn
         hits = [c for c in cands if names[0] in words(c["title"])]
         if hits:
             cands = hits
-    cands = sorted(cands, key=lambda c: -relevance(q, c["title"]))   # stable: search order breaks ties
+    # most relevant first; among equals the subject's own Wikipedia photo, then search order
+    cands = sorted(cands, key=lambda c: (-relevance(q, c["title"]), c.get("source") != "wikipedia"))
     if not llm.available() and cands and relevance(q, cands[0]["title"]) < 0.5:
         return None, None   # nothing that is clearly the right thing: a text card is better than a wrong photo
     files = []
@@ -116,7 +151,7 @@ def scout(ep: Episode, queries: list) -> list:
     so the script asks only for photos that exist and doesn't ask for one subject more often than
     there are pictures of it."""
     from concurrent.futures import ThreadPoolExecutor
-    qs = list(dict.fromkeys(str(q).strip() for q in queries if str(q or "").strip()))[:40]
+    qs = list(dict.fromkeys(x for q in queries for x in split_query(q)))[:40]
     with ThreadPoolExecutor(max_workers=6) as pool:
         found = list(pool.map(lambda q: photos.search(q, n=6, generic=_generic(q)), qs))
     out = []
@@ -154,7 +189,7 @@ def gather(ep: Episode) -> dict:
             continue
         for i, item in enumerate(shot.get("items", [])):
             if isinstance(item, dict) and item.get("type") == "photo" and f"{beat_id(ci, bi, beat)}:{i}" not in index:
-                todo += [q for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) and q]
+                todo += [x for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) for x in split_query(q)]
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(lambda q: photos.search(q, n=6, generic=_generic(q)), dict.fromkeys(todo)))
     for ci, bi, beat in ep.beats():
@@ -167,7 +202,7 @@ def gather(ep: Episode) -> dict:
             if not isinstance(item, dict) or item.get("type") != "photo" or key in index:
                 continue
             cands = []
-            for q in [item.get("query")] + list(item.get("alt_queries") or []):
+            for q in [x for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) for x in split_query(q)]:
                 if q:
                     have = {photos.same_file(x) for x in cands}
                     cands += [c for c in photos.search(q, n=6, generic=_generic(q)) if photos.same_file(c) not in have]
