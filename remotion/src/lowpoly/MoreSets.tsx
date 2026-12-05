@@ -103,11 +103,11 @@ const backdropTex = (text: string, bg: string) => {
 	const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 };
 // an oval aircraft window with sky and clouds going past
-const JetWindow: React.FC<{p: V3; side: 1 | -1; t: number; i: number}> = ({p, side, t, i}) => (
+const JetWindow: React.FC<{p: V3; side: 1 | -1; t: number; i: number; sky?: string}> = ({p, side, t, i, sky = '#9fcff2'}) => (
 	<group position={p} rotation={[0, -side * Math.PI / 2, 0]}>
 		<mesh scale={[.75, 1, 1]} material={flat('#e9e4da')}><circleGeometry args={[.25, 24]} /></mesh>
-		<mesh position={[0, 0, .005]} scale={[.62, .85, 1]} material={glow('#9fcff2')}><circleGeometry args={[.25, 24]} /></mesh>
-		<mesh position={[(((t * .6 + i * .37) % 1.4) - .7) * .3 * side, -.05, .008]} scale={[1.6, .5, 1]} material={glow('#ffffff')}><circleGeometry args={[.05, 10]} /></mesh>
+		<mesh position={[0, 0, .005]} scale={[.62, .85, 1]} material={glow(sky)}><circleGeometry args={[.25, 24]} /></mesh>
+		{sky === '#9fcff2' ? <mesh position={[(((t * .6 + i * .37) % 1.4) - .7) * .3 * side, -.05, .008]} scale={[1.6, .5, 1]} material={glow('#ffffff')}><circleGeometry args={[.05, 10]} /></mesh> : null}
 	</group>
 );
 // a beaker or flask with coloured liquid
@@ -390,14 +390,14 @@ const Mansion: SetDef['C'] = ({o, t}) => (
 
 const Jet: SetDef['C'] = ({o, t}) => (
 	<group>
-		<Bg c={'#9fcff2'} />
+		<Bg c={o.time && o.time !== 'day' ? SKY[o.time] : '#9fcff2'} />
 		<hemisphereLight args={['#fff6e6', '#5a4a3a', 1.0]} />
 		<directionalLight position={[2, 3, 2]} intensity={.6} color="#fff4e0" />
 		{/* the cabin: a carpeted aisle, curved walls with oval windows, a curved ceiling with a light strip */}
 		<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -2]} material={flat('#5a4a3e')}><planeGeometry args={[2.6, 14]} /></mesh>
 		<mesh position={[0, .9, -2]} rotation={[Math.PI / 2, 0, 0]} material={cabinWall('#efe9de')}><cylinderGeometry args={[1.35, 1.35, 14, 36, 1, true]} /></mesh>
 		<mesh position={[0, 2.23, -2]} rotation={[Math.PI / 2, 0, 0]} material={flat('#f1e7d2', '#6b5f48')}><planeGeometry args={[.14, 14]} /></mesh>
-		{Array.from({length: 7}, (_, i) => [-1, 1].map((s) => <JetWindow key={`${i}${s}`} p={[s * 1.3, 1.2, 2.5 - i * 1.15]} side={s as 1 | -1} t={t} i={i * 2 + (s > 0 ? 1 : 0)} />))}
+		{Array.from({length: 7}, (_, i) => [-1, 1].map((s) => <JetWindow key={`${i}${s}`} p={[s * 1.3, 1.2, 2.5 - i * 1.15]} side={s as 1 | -1} t={t} i={i * 2 + (s > 0 ? 1 : 0)} sky={o.time && o.time !== 'day' ? SKY[o.time] : '#9fcff2'} />))}
 		{[-1, 1].map((s) => <D.B key={s} s={[.06, .05, 14]} p={[s * 1.31, .82, -2]} c="#6b4a30" rough={.3} />)}
 		{/* club seats facing each other over tables, a sofa further back, the cockpit door */}
 		{[[.3, 0], [-1.6, Math.PI], [-3.3, 0]].map(([z, r], i) => [-1, 1].map((s) => <JetSeat key={`${i}${s}`} p={[s * .68, 0, z]} r={r} />))}
