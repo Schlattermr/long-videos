@@ -976,9 +976,10 @@ def sound_events(ep: Episode) -> list:
 
 FADE_IN, FADE_OUT = 1.0, 2.5   # seconds: the episode fades up from black and, after the outro, down to it
 
-# Render cost per second of video, in scene-seconds (measured on the runners: about 28 s per second of
-# 3D scene, 3 s per second of board), and each segment's start-up (a browser, a bundle) on top.
-SCENE_COST, BOARD_COST, SEGMENT_COST = 1.0, .11, .5   # (diagrams cost about what boards do)
+# Render cost per second of video, in scene-seconds (about 60 s per second of 3D scene with shallow
+# focus on most shots, 28 without; 3 s per second of board), and each segment's start-up (a browser,
+# a bundle) on top.
+SCENE_COST, BOARD_COST, SEGMENT_COST = 1.0, .05, .25   # (diagrams cost about what boards do)
 
 
 def shards(ep: Episode, n: int) -> list:
