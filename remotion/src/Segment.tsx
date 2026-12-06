@@ -275,11 +275,18 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			if (along <= 0 || along >= len) return true;   // the other is not between them
 			return Math.abs(ox * vz - oz * vx) / len >= .5;   // a shoulder's width and the subject's head
 		};
-		const side = Math.sign((pos[0] - other[0]) * (S[2] - other[1]) - (pos[2] - other[1]) * (S[0] - other[0])) || 1;
-		for (let k = 0; k < 24 && !clear(pos); k++) {
-			const a = side * .05, dx = pos[0] - S[0], dz = pos[2] - S[2];
-			pos = [S[0] + dx * Math.cos(a) - dz * Math.sin(a), pos[1], S[2] + dx * Math.sin(a) + dz * Math.cos(a)];
-			if (bnd) pos = [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, pos[0])), pos[1], Math.min(bnd[3], Math.max(bnd[2] + .3, pos[2]))];
+		// (a narrow room: the walls must not push the camera onto the subject either)
+		const fit = (q: V3): V3 => bnd ? [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, q[0])), q[1], Math.min(bnd[3], Math.max(bnd[2] + .3, q[2]))] : q;
+		const want = Math.hypot(moved.pos[0] + hx - S[0], moved.pos[2] - S[2]);
+		const ok = (q: V3) => clear(q) && Math.hypot(q[0] - S[0], q[2] - S[2]) >= want * .85;
+		if (!ok(pos)) {
+			const side = Math.sign((pos[0] - other[0]) * (S[2] - other[1]) - (pos[2] - other[1]) * (S[0] - other[0])) || 1;
+			const p0: V3 = [moved.pos[0] + hx, pos[1], moved.pos[2]];
+			const turn = (a: number): V3 => { const dx = p0[0] - S[0], dz = p0[2] - S[2]; return fit([S[0] + dx * Math.cos(a) - dz * Math.sin(a), p0[1], S[2] + dx * Math.sin(a) + dz * Math.cos(a)]); };
+			// swing round the subject away from the line first, then (a wall that way) the other way
+			let found: V3 | null = null;
+			for (const sg of [side, -side]) for (let k = 1; k <= 32 && !found; k++) { const q = turn(sg * k * .05); if (ok(q)) found = q; }
+			pos = found ?? pos;
 		}
 	}
 	return {...moved, pos, look: [moved.look[0] + hx * .6, moved.look[1] + hy * .6, moved.look[2]]};
