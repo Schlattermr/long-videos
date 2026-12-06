@@ -386,9 +386,26 @@ def remotion_bundle(build: Path) -> Path:
     out = build / "remotion-bundle"
     if not (REMOTION / "node_modules").exists():
         subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=REMOTION, check=True)
-    subprocess.run(["npx", "remotion", "bundle", "src/index.ts", "--out-dir", str(out), "--log=error"], cwd=REMOTION, check=True)
+    bundle = lambda: subprocess.run(["npx", "remotion", "bundle", "src/index.ts", "--out-dir", str(out), "--log=error"], cwd=REMOTION, check=True)
+    bundle()
+    plan = REMOTION / "src" / "lowpoly" / "floorplan.json"
+    if not plan.exists() or json.loads(plan.read_text()).get("hash") != floorplan_hash():
+        # the sets changed since their floor plans were taken (walks go round the furniture by them): take
+        # them again from this bundle, then bundle again with the new ones
+        env = dict(os.environ, REMOTION_BROWSER=headless_shell() or "")
+        subprocess.run(["node", "floorplan.mjs", str(out), ",".join(shots.catalogue()["sets"])], cwd=REMOTION, check=True, env=env)
+        bundle()
     _bundle = out
     return out
+
+
+def floorplan_hash() -> str:
+    """The hash floorplan.mjs keeps with the floor plans: of every source file the sets are made from."""
+    h = hashlib.sha256()
+    for f in sorted((REMOTION / "src" / "lowpoly").glob("*.ts*")):
+        if f.suffix in (".ts", ".tsx"):
+            h.update((f.name + "\n" + f.read_text(encoding="utf-8") + "\n").encode())
+    return h.hexdigest()
 
 
 def render_scene(ep: Episode, seg: dict, out: Path) -> Path:

@@ -8,6 +8,8 @@ import {Cam, Chair, SETS, SetDef, SetOpts, V3, groundAt} from './lowpoly/Sets';
 import {Extras} from './lowpoly/Extras';
 import {Prop, PropSpec, PROP_FRAME} from './lowpoly/Variety';
 import {Dof} from './lowpoly/Dof';
+import {Plan, V2, along, clearAt, heading, length as pathLength, route, surfaceAt} from './lowpoly/Floor';
+import FLOOR from './lowpoly/floorplan.json';
 import {Checklist, Hand, PaperCard, Stamp, Sticky} from './Paper';
 
 // One scene segment of an episode: consecutive low-poly shots, written by longform/segments.py.
@@ -39,6 +41,8 @@ export type LookSpec = {grade?: string; tint?: string; tintK?: number; vignette?
 export type SegmentProps = {cast: Record<string, Look>; shots: ShotSpec[]; paper?: PaperSpec[]; duration: number; enter?: boolean; exit?: boolean; look?: LookSpec; shadows?: boolean; dof?: boolean};
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+// every set's floor plan: where its furniture stands (made by floorplan.mjs from the sets themselves)
+const PLANS = (FLOOR as unknown as {sets: Record<string, Plan>}).sets;
 const ease = (x: number) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
 const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
 const lerp3 = (a: V3, b: V3, u: number): V3 => [lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u)];
@@ -203,30 +207,46 @@ const spotOf = (set: SetDef, name: string | undefined, a: ActorSpec, t: number):
 	if (stand === null || SEATED(poseAt(a, t))) return {m, seat: true, only: stand === null};
 	return {m: [stand[0], stand[1], m[2]], seat: false};
 };
+// where someone at their mark is at time t: a seat's sitter on it, beside it when they get up (a short
+// step over the pose's blend, not a jump)
+const markAt = (set: SetDef, a: ActorSpec, name: string | undefined, t: number) => {
+	const now = spotOf(set, name, a, t);
+	const ps = a.poses ?? [];
+	let k = 0; while (k + 1 < ps.length && t >= ps[k + 1][0]) k++;
+	if (!k || t - ps[k][0] >= .6) return now;
+	const was = spotOf(set, name, a, ps[k][0] - .01);
+	if (was.m[0] === now.m[0] && was.m[1] === now.m[1]) return now;
+	const u = smooth01((t - ps[k][0]) / .6);
+	return {...now, m: [lerp(was.m[0], now.m[0], u), lerp(was.m[1], now.m[1], u), now.m[2]] as [number, number, number]};
+};
+// the people standing still in a shot, where they are when someone sets off and when they arrive
+// (walkers go round them)
+const stillOnes = (shot: ShotSpec, set: SetDef, self: ActorSpec, w: {start: number; end: number}): V2[] =>
+	(shot.actors ?? []).filter((b) => b.id !== self.id && !b.walk).flatMap((b) => b.pos ? [[b.pos[0], b.pos[1]] as V2]
+		: [w.start, w.end].map((tt) => { const q = spotOf(set, b.mark, b, tt).m; return [q[0], q[1]] as V2; }));
 const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Record<string, [number, number]>) => {
 	const set = SETS[shot.set] ?? SETS.office;
-	const here = a.pos ? {m: [a.pos[0], a.pos[1], 0] as [number, number, number], seat: false} : spotOf(set, a.mark, a, a.walk ? Math.min(t, a.walk.start - .01) : t);
+	const here = a.pos ? {m: [a.pos[0], a.pos[1], 0] as [number, number, number], seat: false} : markAt(set, a, a.mark, a.walk ? Math.min(t, a.walk.start - .01) : t);
 	const m = here.m;
 	let x = m[0], z = m[1];
 	if (a.walk) {
 		const dest = spotOf(set, a.walk.to, a, Math.max(t, a.walk.end + .01)), to = dest.m;
-		// To or from a mark behind furniture: go around it, through the set's clear lane.
-		const lane = set.walkway;
-		const pts: [number, number][] = [[m[0], m[1]]];
-		if (lane !== undefined && (m[1] < -1.2 || to[1] < -1.2)) pts.push([lane, m[1]], [lane, to[1]]);
-		pts.push([to[0], to[1]]);
-		const lens = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
-		const total = lens.reduce((q, w) => q + w, 0) || 1;
+		// round the furniture and anyone standing still (the set's floor plan), not through them
+		const from = a.pos ? m : spotOf(set, a.mark, a, a.walk.start - .01).m;
+		const full = route(PLANS[shot.set], [from[0], from[1]], [to[0], to[1]], stillOnes(shot, set, a, a.walk));
+		// into a seat: the walk ends in front of it, and they sit back onto it as they sit down (no walking
+		// legs inside a sofa). (Out of one, they get up as they set off.)
+		const plan = PLANS[shot.set];
+		const intoSeat = dest.seat && full.length > 2 && !!plan && !clearAt(plan, to[0], to[1]);
+		const pts = intoSeat ? full.slice(0, -1) : full;
+		const total = pathLength(pts);
 		const u = clamp((t - a.walk.start) / Math.max(.1, a.walk.end - a.walk.start));
-		let d = ease(u) * total, k = 0;
-		while (k < lens.length - 1 && d > lens[k]) { d -= lens[k]; k++; }
-		const f = lens[k] ? d / lens[k] : 1;
-		x = lerp(pts[k][0], pts[k + 1][0], f); z = lerp(pts[k][1], pts[k + 1][1], f);
 		const walking = u > 0 && u < 1;
-		// turning into the walk, and on arrival round to face where they should: a turn, not a snap
-		const dir = (i: number) => Math.atan2(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-		const rot = walking ? lerpAngle(faceRot(a, m[0], m[1], m[2], cam, all), dir(k), smooth01((t - a.walk.start) / .4))
-			: u >= 1 ? (dest.seat ? to[2] : lerpAngle(dir(lens.length - 1), faceRot(a, x, z, to[2], cam, all), smooth01((t - a.walk.end) / .5)))
+		if (u > 0) [x, z] = along(pts, ease(u) * total);
+		if (u >= 1 && intoSeat) { const k = smooth01((t - a.walk.end) / .6), e = pts[pts.length - 1]; x = lerp(e[0], to[0], k); z = lerp(e[1], to[1], k); }
+		// turning into the walk, round its corners, and on arrival round to face where they should: turns, not snaps
+		const rot = walking ? lerpAngle(faceRot(a, m[0], m[1], m[2], cam, all), heading(pts, ease(u) * total), smooth01((t - a.walk.start) / .4))
+			: u >= 1 ? lerpAngle(heading(pts, total), dest.seat ? to[2] : faceRot(a, x, z, to[2], cam, all), smooth01((t - a.walk.end) / .5))
 			: here.seat ? m[2] : faceRot(a, x, z, m[2], cam, all);
 		const at = walking ? null : u >= 1 ? dest : here;
 		return {x, z, rot, walking, seat: !!at?.seat, only: !!at?.only};
@@ -235,10 +255,27 @@ const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Rec
 	return {x, z, rot: here.seat ? m[2] : faceRot(a, x, z, m[2], cam, all), walking: false, seat: here.seat, only: !!here.only};
 };
 
+const fitAll = (base: Cam, pts: V2[]): Cam => {
+	if (!pts.length) return base;
+	const dx = base.look[0] - base.pos[0], dz = base.look[2] - base.pos[2], yaw = Math.atan2(dx, dz);
+	const half = Math.atan(Math.tan(base.fov * Math.PI / 360) * 16 / 9), edge = half - .14;   // ~8 degrees spare for a move
+	const ang = pts.map((p) => { let a = Math.atan2(p[0] - base.pos[0], p[1] - base.pos[2]) - yaw; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; });
+	// (someone behind the camera can't be helped by turning it)
+	const seen = ang.filter((a) => Math.abs(a) < Math.PI / 2);
+	if (!seen.length) return base;
+	const lo = Math.min(...seen), hi = Math.max(...seen);
+	if (lo >= -edge && hi <= edge) return base;
+	const turn = lo < -edge && hi > edge ? (lo + hi) / 2 : lo < -edge ? lo + edge : hi - edge;
+	const need = Math.max(Math.abs(lo - turn), Math.abs(hi - turn)) + .14;
+	const fov = need > half ? Math.min(base.fov + 25, Math.atan(Math.tan(need) * 9 / 16) * 360 / Math.PI) : base.fov;
+	const n = Math.hypot(dx, dz), ny = yaw + turn;
+	return {...base, look: [base.pos[0] + Math.sin(ny) * n, base.look[1], base.pos[2] + Math.cos(ny) * n], fov};
+};
+
 // Cameras are placed in front of the subject (the way they face), so a close-up never
 // shows the back of someone's head; a two-shot looks across the line between two people
 // from the side the set's wide camera is on.
-const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number}[] = []): Cam => {
+const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number}[] = [], everyone: V2[] = []): Cam => {
 	const set = SETS[shot.set] ?? SETS.office;
 	const c = shot.camera ?? {};
 	const subj = c.subject && spots[c.subject] ? spots[c.subject] : null;
@@ -278,6 +315,9 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 		case 'establish': base = set.establish ?? {pos: add(set.wide.pos, [0, 1.6, 1.4]), look: set.wide.look, fov: set.wide.fov + 6}; break;
 		default: break;
 	}
+	// a wide shot shows everyone in it, all shot long: if the set's camera has someone at or past the edge
+	// of the frame (a mark by the side wall, a walk across the room), it turns toward them, then widens
+	if (!c.preset || c.preset === 'wide' || c.preset === 'high' || c.preset === 'establish') base = fitAll(base, everyone);
 	const u = ease((t - shot.start) / Math.max(.1, shot.end - shot.start));
 	const P = base.pos, L = base.look;
 	const moved = move(c.move, P, L, u, base);
@@ -426,12 +466,17 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	const props = (shot.props ?? []).map((p) => {
 		const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
 		const pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
-		return {...p, pos, y: p.y ?? groundAt(set, pos[0], pos[1])};
+		// on whatever is under it (a desk, a table, the floor), not where the script guessed: never in the
+		// air, never sunk into the furniture. Up high (a shelf) as told.
+		const y = p.y !== undefined && p.y > 1.25 + groundAt(set, pos[0], pos[1]) ? p.y : surfaceAt(PLANS[shot.set], pos[0], pos[1]) ?? groundAt(set, pos[0], pos[1]);
+		return {...p, pos, y};
 	});
 	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k, base: p.y ?? 0}; });
-	const cam = cameraFor(shot, t, spots, rots, things);
+	// everywhere the cast are over the whole shot (the extras keep clear of all of it, the same all shot)
+	const castAll: V2[] = actors.flatMap((a) => Array.from({length: 25}, (_, i) => { const q = place(shot, a, shot.start + (shot.end - shot.start) * i / 24, null, {}); return [q.x, q.z] as V2; }));
+	const cam = cameraFor(shot, t, spots, rots, things, castAll);
 	// where the camera goes over the whole shot (what to hide is decided once for all of it)
-	const camSamples = [cam, ...[0, .25, .5, .75, .999].map((f) => cameraFor(shot, shot.start + f * (shot.end - shot.start), spots, rots, things))];
+	const camSamples = [cam, ...[0, .25, .5, .75, .999].map((f) => cameraFor(shot, shot.start + f * (shot.end - shot.start), spots, rots, things, castAll))];
 	// shallow focus on the shots that look at someone (or something): sharp on them, the room behind soft
 	const BLUR: Record<string, number> = {medium: .8, close: 1, low: .8, over_shoulder: 1, two_shot: .55, detail: .6};
 	const blur = dof ? BLUR[shot.camera?.preset ?? 'wide'] ?? 0 : 0;
@@ -467,7 +512,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, since / .6))} since={since}
 						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} />{chair ? <Chair p={[p.x, groundAt(set, p.x, p.z), p.z]} r={p.rot} /> : null}</group>;
 				})}
-				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={Object.values(spots)} /></group>
+				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={castAll} plan={PLANS[shot.set]} /></group>
 				<Occlude cams={camSamples} {...occlusion(shot, spots, things)} />
 				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>

@@ -1,7 +1,7 @@
 import React from 'react';
 import {Composition} from 'remotion';
 import {Segment, SegmentProps} from './Segment';
-import {MarkAudit} from './MarkAudit';
+import {FloorPlan} from './FloorPlan';
 
 const demo: SegmentProps = {
 	duration: 4,
@@ -12,6 +12,6 @@ const demo: SegmentProps = {
 export const Root: React.FC = () => (<>
 	<Composition id="Segment" component={Segment} fps={30} width={1920} height={1080} durationInFrames={120} defaultProps={demo}
 		calculateMetadata={({props}) => ({durationInFrames: Math.max(1, Math.round(props.duration * 30))})} />
-	{/* a check of the sets' marks, not a video: npx remotion still <bundle> MarkAudit out.png --props='{"set":"office"}' */}
-	<Composition id="MarkAudit" component={MarkAudit} fps={30} width={1920} height={1080} durationInFrames={1} defaultProps={{set: 'office'}} />
+	{/* a set's floor plan (for floorplan.json) and a check of its marks and walks, not a video: node floorplan.mjs */}
+	<Composition id="FloorPlan" component={FloorPlan} fps={30} width={1920} height={1080} durationInFrames={1} defaultProps={{set: 'office'}} />
 </>);

@@ -3,6 +3,7 @@ import {finish} from './Finish';
 import * as D from './Detail';
 import {LowPerson, Look, Pose} from './Person';
 import {Box} from './Sets';
+import {Plan, clearLine} from './Floor';
 
 // Background life: people and things that keep moving behind the story, so no shot is a
 // still picture. Everything is a function of time; extras keep clear of the cast.
@@ -16,22 +17,23 @@ const LOOKS: Look[] = [
 ];
 type V2 = [number, number];
 const far = (p: V2, cast: V2[], d = .9) => cast.every((c) => Math.hypot(c[0] - p[0], c[1] - p[1]) > d);
-// A path for an extra that keeps clear of the cast all the way along: the given one, else the same
-// one moved back or forward a little, else none (the extra isn't in this shot at all). Chosen once
-// for the shot, so nobody vanishes or pops up mid-shot when they'd cross someone.
-const clearPath = (a: V2, b: V2, cast: V2[], d = 1): [V2, V2] | null => {
+// A path for an extra that keeps clear of the cast and of the furniture all the way along: the given
+// one, else the same one moved back or forward a little, else none (the extra isn't in this shot at
+// all). The cast is everywhere they are over the whole shot, so the choice holds for all of it and
+// nobody vanishes or pops up mid-shot when they'd cross someone.
+const clearPath = (a: V2, b: V2, cast: V2[], plan: Plan | undefined, d = 1): [V2, V2] | null => {
 	for (const dz of [0, -.8, .8, -1.6, 1.6]) {
 		const a2: V2 = [a[0], a[1] + dz], b2: V2 = [b[0], b[1] + dz];
-		let ok = true;
-		for (let k = 0; k <= 20 && ok; k++) ok = far([a2[0] + (b2[0] - a2[0]) * k / 20, a2[1] + (b2[1] - a2[1]) * k / 20], cast, d);
+		let ok = !plan || clearLine({...plan, bounds: [-99, 99, -99, 99]}, a2, b2, [], .3);
+		for (let k = 0; k <= 40 && ok; k++) ok = far([a2[0] + (b2[0] - a2[0]) * k / 40, a2[1] + (b2[1] - a2[1]) * k / 40], cast, d);
 		if (ok) return [a2, b2];
 	}
 	return null;
 };
 
 // a person pacing back and forth between two points
-const Pacer: React.FC<{a: V2; b: V2; speed: number; t: number; look: Look; phase: number; cast: V2[]; pause?: Pose}> = ({a: a0, b: b0, speed, t, look, phase, cast, pause = 'think'}) => {
-	const path = clearPath(a0, b0, cast);
+const Pacer: React.FC<{a: V2; b: V2; speed: number; t: number; look: Look; phase: number; cast: V2[]; plan?: Plan; pause?: Pose}> = ({a: a0, b: b0, speed, t, look, phase, cast, plan, pause = 'think'}) => {
+	const path = clearPath(a0, b0, cast, plan);
 	if (!path) return null;
 	const [a, b] = path;
 	// walk a -> b, pause, walk back, pause: starting and stopping gently, turning (not snapping) at each end
@@ -48,14 +50,28 @@ const Pacer: React.FC<{a: V2; b: V2; speed: number; t: number; look: Look; phase
 	return <LowPerson look={look} pose={pose} from={from} since={since} t={t + phase} pos={[pos[0], 0, pos[1]]} rotY={rot} gesture={.4} phase={phase} />;
 };
 // someone crossing the frame in one direction, again and again
-const Passer: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]}> = ({z, speed, t, look, phase, dir = 1, span = 18, cast}) => {
-	if (!cast.every((c) => Math.abs(c[1] - z) > .7)) return null;   // their line would pass through someone: not in this shot
+// the line someone crosses on: the one given, else the nearest clear one (nobody in the cast on it, no
+// tree, bench or planter in the way), else none (they aren't in this shot)
+// (within room of the given line, so two crossings never drift onto one line)
+const crossing = (z: number, cast: V2[], plan: Plan | undefined, room: number): number | null => {
+	for (let k = 0; k <= Math.round(room / .1) * 2; k++) {
+		const z2 = z + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * .1;
+		if (cast.every((c) => Math.abs(c[1] - z2) > .7) && (!plan || clearLine({...plan, bounds: [-99, 99, -99, 99]}, [plan.bounds[0], z2], [plan.bounds[1], z2], [], .3))) return z2;
+	}
+	return null;
+};
+const Passer: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]; plan?: Plan; room?: number}> = ({z: z0, speed, t, look, phase, dir = 1, span = 18, cast, plan, room = .2}) => {
+	const zz = crossing(z0, cast, plan, room);
+	if (zz === null) return null;
+	const z = zz;
 	const x = (((t * speed + phase * span) % span) - span / 2) * dir;
 	return <LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} />;
 };
 // a traveller pulling a wheeled case across the frame
-const Traveller: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]; c: string}> = ({z, speed, t, look, phase, dir = 1, span = 18, cast, c}) => {
-	if (!cast.every((p) => Math.abs(p[1] - z) > .7)) return null;
+const Traveller: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]; plan?: Plan; room?: number; c: string}> = ({z: z0, speed, t, look, phase, dir = 1, span = 18, cast, plan, room = .2, c}) => {
+	const zz = crossing(z0, cast, plan, room);
+	if (zz === null) return null;
+	const z = zz;
 	const x = (((t * speed + phase * span) % span) - span / 2) * dir;
 	return (<group>
 		<LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} />
@@ -74,31 +90,31 @@ const Car: React.FC<{z: number; speed: number; t: number; color: string; phase: 
 	);
 };
 
-export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, cast}) => {
+export const Extras: React.FC<{set: string; t: number; cast: V2[]; plan?: Plan}> = ({set, t, cast, plan}) => {
 	switch (set) {
 		case 'street':   // the cast on the near pavement; people pass behind them, cars on the road beyond
 			return (<>
-				<Passer z={-2.0} speed={1.1} t={t} look={LOOKS[0]} phase={.1} cast={cast} />
-				<Passer z={-2.35} speed={.9} t={t} look={LOOKS[2]} phase={.6} dir={-1} cast={cast} />
+				<Passer z={-1.65} room={.05} speed={1.1} t={t} look={LOOKS[0]} phase={.1} cast={cast} plan={plan} />
+				<Passer z={-.95} room={.1} speed={.9} t={t} look={LOOKS[2]} phase={.6} dir={-1} cast={cast} plan={plan} />
 				<Car z={-3.35} speed={5} t={t} color="#c1272d" phase={.2} />
 				<Car z={-4.45} speed={4.2} t={t} color="#e9c46a" phase={.7} dir={-1} />
 			</>);
 		case 'storefront':   // the pavement in front of the store: passers-by, no road
 			return (<>
-				<Passer z={-1.75} speed={1.1} t={t} look={LOOKS[0]} phase={.1} cast={cast} />
+				<Passer z={-1.05} speed={1.1} t={t} look={LOOKS[0]} phase={.1} cast={cast} plan={plan} />
 			</>);
 		case 'store':
 			return (<>
-				<Pacer a={[-2.4, -2.4]} b={[-2.4, -.4]} speed={.7} t={t} look={LOOKS[2]} phase={.2} cast={cast} />
-				<Pacer a={[2.6, -2.6]} b={[2.6, -.6]} speed={.6} t={t} look={LOOKS[4]} phase={.7} cast={cast} />
+				<Pacer a={[-2.4, -2.4]} b={[-2.4, -.4]} speed={.7} t={t} look={LOOKS[2]} phase={.2} cast={cast} plan={plan} />
+				<Pacer a={[2.6, -2.6]} b={[2.6, -.6]} speed={.6} t={t} look={LOOKS[4]} phase={.7} cast={cast} plan={plan} />
 			</>);
 		case 'aisle':
-			return <Pacer a={[.3, -7]} b={[.3, -4.2]} speed={.5} t={t} look={LOOKS[3]} phase={.4} cast={cast} pause="think" />;
+			return <Pacer a={[.3, -7]} b={[.3, -4.2]} speed={.5} t={t} look={LOOKS[3]} phase={.4} cast={cast} plan={plan} pause="think" />;
 		case 'boardroom':
 			return (<>{([[1.5, -1.9], [-1.5, -1.9], [.5, -1.9]] as V2[]).filter((p) => far(p, cast, 1)).slice(0, 2).map((p, i) => (
 				<LowPerson key={i} look={LOOKS[i + 2]} pose="sit" t={t + i} pos={[p[0], 0, p[1]]} rotY={0} gesture={.5} phase={i * 2.1} />))}</>);
 		case 'trading_floor':
-			return (<>{([[-4, -3.5], [-2, -1], [2, -3.5], [4, -1], [0, 1.2]] as V2[]).filter((p) => far(p, cast, 1.2)).map((p, i) => (
+			return (<>{([[-4, -3.1], [-2, -.5], [2, -3.1], [4, -.5], [0, 2.1]] as V2[]).filter((p) => far(p, cast, 1.2)).map((p, i) => (
 				<LowPerson key={i} look={LOOKS[i % 5]} pose={i % 2 ? 'type' : 'phone'} t={t + i} pos={[p[0], 0, p[1]]} rotY={Math.PI} gesture={.6} phase={i * 1.3} />))}</>);
 		case 'warehouse': {
 			const x = Math.sin(t * .35) * 4;
@@ -107,11 +123,11 @@ export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, 
 					<D.Forklift lift={(Math.sin(t * .9) + 1) * .4} />
 <Box s={[.5, .4, .5]} p={[0, .45 + (Math.sin(t * .9) + 1) * .4, 1.3]} c="#c49a64" />
 				</group>
-				<Pacer a={[-5, -1]} b={[-1.5, -1]} speed={.8} t={t} look={LOOKS[3]} phase={.5} cast={cast} pause="point" />
+				<Pacer a={[-5, -1]} b={[-1.5, -1]} speed={.8} t={t} look={LOOKS[3]} phase={.5} cast={cast} plan={plan} pause="point" />
 			</>);
 		}
 		case 'factory':
-			return <Pacer a={[-3.5, -.6]} b={[2.5, -.6]} speed={.6} t={t} look={LOOKS[4]} phase={.3} cast={cast} pause="type" />;
+			return <Pacer a={[-3.5, -.6]} b={[2.5, -.6]} speed={.6} t={t} look={LOOKS[4]} phase={.3} cast={cast} plan={plan} pause="type" />;
 		case 'courtroom':
 			return (<>{([[-2.4, 2.0], [.8, 2.0], [2.4, 2.0]] as V2[]).map((p, i) => (
 				<LowPerson key={i} look={LOOKS[i]} pose="sit" t={t + i} pos={[p[0], 0, p[1]]} rotY={Math.PI} gesture={.4} phase={i * 1.7} />))}</>);
@@ -122,35 +138,35 @@ export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, 
 			})}</>);
 		case 'office':   // a colleague reading by the whiteboard and pacing; someone on the phone by the water cooler
 			return (<>
-				<Pacer a={[-4.8, -2.3]} b={[-2.6, -2.3]} speed={.5} t={t} look={LOOKS[2]} phase={.3} cast={cast} pause="read" />
+				<Pacer a={[-3.9, -2.0]} b={[-2.4, -2.0]} speed={.5} t={t} look={LOOKS[2]} phase={.3} cast={cast} plan={plan} pause="read" />
 				{far([-4.9, 1.1], cast, 1.1) ? <LowPerson look={LOOKS[3]} pose="phone" t={t} pos={[-4.9, 0, 1.1]} rotY={.9} gesture={.5} phase={1.3} /> : null}
 			</>);
 		case 'restaurant':   // diners at the back tables, a waiter going between them
 			return (<>
-				{([[-3.3, -1.2, Math.PI / 2], [3.3, -1.2, -Math.PI / 2], [-.7, -1.6, Math.PI / 2], [.7, -1.6, -Math.PI / 2], [-1.9, -1.2, -Math.PI / 2]] as [number, number, number][])
+				{([[-3.3, -1.2, Math.PI / 2], [3.3, -1.2, -Math.PI / 2], [-.7, -1.2, Math.PI / 2], [.7, -1.2, -Math.PI / 2], [-1.9, -1.2, -Math.PI / 2]] as [number, number, number][])
 					.filter(([x, z]) => far([x, z], cast, 1)).slice(0, 4).map(([x, z, r], i) => (
 						<LowPerson key={i} look={LOOKS[i % 5]} pose={i % 3 === 1 ? 'laugh' : 'sit'} t={t + i} pos={[x, 0, z]} rotY={r} gesture={.5} phase={i * 1.9} />))}
-				<Pacer a={[-4.6, -.3]} b={[4.4, -.3]} speed={.8} t={t} look={LOOKS[4]} phase={.6} cast={cast} pause="clasp" />
+				<Pacer a={[-4.6, -.3]} b={[4.4, -.3]} speed={.8} t={t} look={LOOKS[4]} phase={.6} cast={cast} plan={plan} pause="clasp" />
 			</>);
 		case 'bank':   // tellers behind the glass, a queue between the ropes
 			return (<>
-				{([[-2, -2.35], [2, -2.35]] as V2[]).filter((p) => far(p, cast, 1)).map((p, i) => (
+				{([[-2, -2.47], [2, -2.47]] as V2[]).filter((p) => far(p, cast, 1)).map((p, i) => (
 					<LowPerson key={`t${i}`} look={LOOKS[i + 2]} pose={i ? 'type' : 'nod'} t={t + i} pos={[p[0], 0, p[1]]} rotY={0} gesture={.4} phase={i * 2.3} />))}
 				{([[-2.6, .9], [-2.6, 1.8], [-2.6, 2.7]] as V2[]).filter((p) => far(p, cast, 1)).map((p, i) => (
 					<LowPerson key={`q${i}`} look={LOOKS[(i + 1) % 5]} pose={(['clasp', 'phone', 'pockets'] as Pose[])[i]} t={t + i} pos={[p[0], 0, p[1]]} rotY={Math.PI} gesture={.4} phase={i * 1.4} />))}
 			</>);
 		case 'airport':   // travellers crossing with their cases
 			return (<>
-				<Traveller z={-1.7} speed={1.2} t={t} look={LOOKS[0]} phase={.15} cast={cast} c="#c1272d" />
-				<Traveller z={-1.2} speed={1.0} t={t} look={LOOKS[3]} phase={.55} dir={-1} cast={cast} c="#2a3a5a" />
-				<Passer z={2.9} speed={1.3} t={t} look={LOOKS[2]} phase={.8} cast={cast} />
+				<Traveller z={-1.45} room={.05} speed={1.2} t={t} look={LOOKS[0]} phase={.15} cast={cast} plan={plan} c="#c1272d" />
+				<Traveller z={3.7} speed={1.0} t={t} look={LOOKS[3]} phase={.55} dir={-1} cast={cast} plan={plan} c="#2a3a5a" />
+				<Passer z={2.9} room={.1} speed={1.3} t={t} look={LOOKS[2]} phase={.8} cast={cast} plan={plan} />
 			</>);
 		case 'vault':
 			return far([-4.6, .9], cast, 1) ? <LowPerson look={LOOKS[1]} pose="behind_back" t={t} pos={[-4.6, 0, .9]} rotY={.6} gesture={.3} phase={.7} /> : null;
 		case 'data_center':
-			return <Pacer a={[0, -5.5]} b={[0, -3]} speed={.5} t={t} look={LOOKS[3]} phase={.2} cast={cast} pause="type" />;
+			return <Pacer a={[0, -5.5]} b={[0, -3]} speed={.5} t={t} look={LOOKS[3]} phase={.2} cast={cast} plan={plan} pause="type" />;
 		case 'car_lot':
-			return <Pacer a={[-3.5, -2.2]} b={[3.5, -2.2]} speed={.6} t={t} look={LOOKS[4]} phase={.4} cast={cast} pause="present" />;
+			return <Pacer a={[-3.5, -1.1]} b={[3.5, -1.1]} speed={.6} t={t} look={LOOKS[4]} phase={.4} cast={cast} plan={plan} pause="present" />;
 		case 'garage':   // a co-founder heads-down at the folding table
 			return far([3, -1.6], cast, 1) ? <LowPerson look={LOOKS[3]} pose="type" t={t} pos={[3, 0, -1.6]} rotY={Math.PI} gesture={.4} phase={.4} /> : null;
 		case 'newsroom': {   // camera operators behind the cameras, a floor manager pacing with a count
@@ -158,7 +174,7 @@ export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, 
 			return (<>
 				{ops.map(([x, z, r], i) => { const p: V2 = [x - Math.sin(r) * .75, z - Math.cos(r) * .75]; return far(p, cast, .9) ?
 					<LowPerson key={i} look={LOOKS[i + 1]} pose="pitch" t={t + i} pos={[p[0], 0, p[1]]} rotY={r} gesture={0} phase={i} /> : null; })}
-				<Pacer a={[4.4, -.4]} b={[4.4, 1.2]} speed={.4} t={t} look={LOOKS[0]} phase={.5} cast={cast} pause="count" />
+				<Pacer a={[4.0, -.4]} b={[4.0, 1.2]} speed={.4} t={t} look={LOOKS[0]} phase={.5} cast={cast} plan={plan} pause="count" />
 			</>);
 		}
 		case 'press_conference': {   // reporters in the rows, photographers behind their cameras
@@ -178,7 +194,7 @@ export const Extras: React.FC<{set: string; t: number; cast: V2[]}> = ({set, t, 
 				{far([2.3, -2.35], cast, 1) ? <LowPerson look={LOOKS[0]} pose="type" t={t} pos={[2.3, 0, -2.35]} rotY={Math.PI} gesture={.4} phase={2.1} /> : null}
 			</>);
 		case 'jet':   // a flight attendant up and down the aisle
-			return <Pacer a={[0, -4.8]} b={[0, -1.6]} speed={.45} t={t} look={LOOKS[1]} phase={.3} cast={cast} pause="clasp" />;
+			return <Pacer a={[0, -4.8]} b={[0, -1.6]} speed={.45} t={t} look={LOOKS[1]} phase={.3} cast={cast} plan={plan} pause="clasp" />;
 		default:
 			return null;
 	}

@@ -11,6 +11,7 @@ lint(ep) fixes script.json and writes shots.json (what was changed). fix_shot() 
 (also used on the visual check's repairs); fallback() is the plain shot that always renders.
 """
 import difflib
+import json
 import math
 import re
 from functools import lru_cache
@@ -84,7 +85,11 @@ def catalogue() -> dict:
     props = re.findall(r"'(\w+)'", re.search(r"export const PROP_TYPES\s*=\s*\[(.*?)\];",
                                               (REMOTION / "Variety.tsx").read_text(), re.S).group(1))
     board = set(re.findall(r"^  (\w+)\(it, b", (SCENES / "board.html").read_text(), re.M)) or BOARD_TYPES
-    return {"sets": sets, "spots": spots, "seats": seats, "poses": poses, "props": props, "board": board}
+    # which marks can be walked between (the sets' floor plans, made by remotion/floorplan.mjs)
+    fp = REMOTION / "floorplan.json"
+    plans = json.loads(fp.read_text()).get("sets", {}) if fp.exists() else {}
+    islands = {k: v.get("island", {}) for k, v in plans.items()}
+    return {"sets": sets, "spots": spots, "seats": seats, "poses": poses, "props": props, "board": board, "islands": islands}
 
 
 def _closest(word, choices, default):
@@ -253,6 +258,9 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
         if shot["set"] != s:
             notes.append(f"set {s!r} -> {shot['set']!r}")
         marks = cat["sets"][shot["set"]]
+        if shot["set"] == "city" and _dicts(shot.get("cast")):   # an aerial view: nobody is that big
+            notes.append("dropped the cast (the city is seen from the air)")
+            shot["cast"] = []
         names = {str(v.get("name", "")).lower(): k for k, v in cast.items() if isinstance(v, dict)}
         actors, taken = [], set()
         for a in _dicts(shot.get("cast")):
@@ -293,6 +301,24 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
                                  seconds=min(max(num(a["walk"].get("seconds"), 2.2), 0.5), 6.0))
             elif "walk" in a:
                 a.pop("walk")
+            if isinstance(a.get("walk"), dict):
+                isl, to = cat.get("islands", {}).get(shot["set"], {}), a["walk"]["to"]
+                if isl and isl.get(m) != isl.get(to):   # no way there round the furniture (behind a counter, a closed-in seat)
+                    notes.append(f"{a['id']} can't walk from {m!r} to {to!r} (no way round the furniture): stays")
+                    a.pop("walk")
+                elif to == m:
+                    a.pop("walk")
+                elif near(to):   # where they'd end up is someone else's spot: the nearest free one they can reach
+                    free = [x for x in marks if not near(x) and x != m and (not isl or isl.get(x) == isl.get(m))]
+                    if free and to in xy:
+                        new = min(free, key=lambda x: math.dist(xy.get(x, xy[to]), xy[to]))
+                        notes.append(f"{a['id']} walks to {new!r} ({to!r} is taken)")
+                        a["walk"]["to"] = new
+                    else:
+                        notes.append(f"{a['id']} can't walk to {to!r} (taken): stays")
+                        a.pop("walk")
+                if isinstance(a.get("walk"), dict):
+                    taken.add(a["walk"]["to"])
             if not isinstance(a.get("laugh"), (dict, bool, type(None))):
                 a["laugh"] = True
             if a.get("holds") and a["holds"] not in HOLDS:
