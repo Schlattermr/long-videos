@@ -59,11 +59,14 @@ export const clearLine = (plan: Plan, a: V2, b: V2, others: V2[] = [], body = BO
 	return true;
 };
 // the nearest point someone can stand clear of everything (a seat's own spot is inside its chair)
+// (from a spot clear of furniture, only by a step clear of furniture too: someone standing close by
+// moves the start aside, never through the table next to it)
 export const nearestClear = (plan: Plan, p: V2, others: V2[] = []): V2 | null => {
 	if (clearAt(plan, p[0], p[1], others)) return p;
+	const free = clearAt(plan, p[0], p[1], [], .2);
 	for (let d = .05; d <= 3; d += .05) for (let a = 0; a < 48; a++) {
 		const q: V2 = [p[0] + Math.cos(a / 48 * Math.PI * 2) * d, p[1] + Math.sin(a / 48 * Math.PI * 2) * d];
-		if (clearAt(plan, q[0], q[1], others)) return q;
+		if (clearAt(plan, q[0], q[1], others) && (!free || clearLine(plan, p, q, [], .2))) return q;
 	}
 	return null;
 };
@@ -72,7 +75,13 @@ const cache = new Map<string, V2[] | null>();
 // The way from a to b round the furniture and anyone standing still: the shortest path on a 10 cm grid,
 // pulled straight wherever the straight line is clear. Out of a seat and into one by the nearest clear
 // step. If there is no way (or no plan), straight there (the script check keeps such walks out: islands).
-export const route = (plan: Plan | undefined, a: V2, b: V2, others: V2[] = []): V2[] => (plan && find(plan, a, b, others)) || [a, b];
+// (no way round the people: round the ones along the way, not those by either end (only the timing
+// can keep clear of them); else round the furniture alone, close by them, never through a table)
+export const route = (plan: Plan | undefined, a: V2, b: V2, others: V2[] = []): V2[] => {
+	if (!plan) return [a, b];
+	const mid = others.filter((o) => Math.hypot(o[0] - a[0], o[1] - a[1]) > .75 && Math.hypot(o[0] - b[0], o[1] - b[1]) > .75);
+	return find(plan, a, b, others) ?? (mid.length < others.length ? find(plan, a, b, mid) : null) ?? (others.length ? find(plan, a, b, []) : null) ?? [a, b];
+};
 // whether there is a way at all
 export const reachable = (plan: Plan, a: V2, b: V2, others: V2[] = []) => !!find(plan, a, b, others);
 const find = (plan: Plan, a: V2, b: V2, others: V2[]): V2[] | null => {
@@ -80,7 +89,13 @@ const find = (plan: Plan, a: V2, b: V2, others: V2[]): V2[] | null => {
 	const hit = cache.get(key);
 	if (hit !== undefined) return hit;
 	const done = (p: V2[] | null) => { cache.set(key, p); return p; };
-	const a1 = nearestClear(plan, a, others), b1 = nearestClear(plan, b, others);
+	// (out of a seat and into one by the nearest step clear of the furniture, even if close by someone:
+	// a step clear of them, farther off, would go through the table)
+	const step = (p: V2) => {
+		const q = nearestClear(plan, p, others), r = clearAt(plan, p[0], p[1], [], .2) ? null : nearestClear(plan, p, []);
+		return q && r && Math.hypot(q[0] - p[0], q[1] - p[1]) > Math.hypot(r[0] - p[0], r[1] - p[1]) + .3 ? r : q;
+	};
+	const a1 = step(a), b1 = step(b);
 	if (!a1 || !b1) return done(null);
 	const [x0, , z0] = plan.bounds;
 	const W = Math.ceil((plan.bounds[1] - x0) / CELL) + 1, H = Math.ceil((plan.bounds[3] - z0) / CELL) + 1;

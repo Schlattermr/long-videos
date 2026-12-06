@@ -18,7 +18,7 @@ import {Checklist, Hand, PaperCard, Stamp, Sticky} from './Paper';
 
 export type ActorSpec = {
 	id: string; mark?: string; pos?: [number, number]; face?: string | number;
-	poses?: [number, Pose][]; walk?: {to: string; start: number; end: number}; laugh?: [number, number]; holds?: string;
+	poses?: [number, Pose][]; walk?: {to: string; start: number; end: number; path?: V2[]; halt?: boolean}; laugh?: [number, number]; holds?: string;
 };
 export type PaperSpec = {
 	type: 'label' | 'tag' | 'stamp' | 'sticky' | 'checklist' | 'counter' | 'title'; at: number; until?: number; kicker?: string;
@@ -224,16 +224,139 @@ const markAt = (set: SetDef, a: ActorSpec, name: string | undefined, t: number) 
 const stillOnes = (shot: ShotSpec, set: SetDef, self: ActorSpec, w: {start: number; end: number}): V2[] =>
 	(shot.actors ?? []).filter((b) => b.id !== self.id && !b.walk).flatMap((b) => b.pos ? [[b.pos[0], b.pos[1]] as V2]
 		: [w.start, w.end].map((tt) => { const q = spotOf(set, b.mark, b, tt).m; return [q[0], q[1]] as V2; }));
+// How far along their way a walker is at time t: speeding up and slowing down over the first and last
+// moments, a steady walking pace between (not a sprint in the middle).
+const PACE = 1.25, RAMP = .45;
+const walked = (w: {start: number; end: number}, t: number, L: number) => {
+	const T = w.end - w.start, s = t - w.start;
+	if (s <= 0) return 0;
+	if (s >= T) return L;
+	const r = Math.min(RAMP, T / 2), v = L / (T - r);
+	if (s < r) return v * s * s / (2 * r);
+	if (s > T - r) { const q = T - s; return L - v * q * q / (2 * r); }
+	return v * (r / 2 + s - r);
+};
+// A shot's walks worked out once: each walker's way round the furniture, the people standing still and
+// where the other walkers set off from and arrive; how long it takes at a walking pace (from when the
+// script says, earlier if it would run past the end of the shot); and, if two would meet on the way,
+// the later one goes round the other's way, or waits for them to pass, or hurries.
+// the first stretch of a way, k long
+const cutAt = (p: V2[], k: number): V2[] => {
+	const out: V2[] = [p[0]]; let s = 0;
+	for (let j = 1; j < p.length; j++) { const l = Math.hypot(p[j][0] - p[j - 1][0], p[j][1] - p[j - 1][1]); if (s + l >= k) break; out.push(p[j]); s += l; }
+	out.push(along(p, k)); return out;
+};
+const prepared = new WeakMap<ShotSpec, ShotSpec>();
+const prepare = (shot: ShotSpec): ShotSpec => {
+	const hit = prepared.get(shot);
+	if (hit) return hit;
+	const set = SETS[shot.set] ?? SETS.office, plan = PLANS[shot.set];
+	const actors = shot.actors ?? [];
+	const ends = (b: ActorSpec): V2[] => {
+		if (!b.walk) return [];
+		const f = b.pos ? [b.pos[0], b.pos[1]] : spotOf(set, b.mark, b, b.walk.start - .01).m, e = spotOf(set, b.walk.to, b, b.walk.end + .01).m;
+		return [[f[0], f[1]], [e[0], e[1]]];
+	};
+	const last = shot.end - .15;
+	// the walks settled one after another, in a given order
+	const settle = (order: number[]) => {
+	const out: ActorSpec[] = [...actors], done = new Set<number>();
+	// how close someone comes to anyone else while they walk (and as they sit down after)
+	const nearest = (trial: ShotSpec, i: number, from: number, to: number) => {
+		let gap = Infinity;
+		for (let tt = from; tt <= to; tt += .1) {
+			const p = place(trial, trial.actors![i], tt, null, {});
+			trial.actors!.forEach((o, j) => { if (j !== i) {   // (the walks not yet settled are checked against this one when they are; till then they wait where they start)
+				 const q = !done.has(j) && o.walk ? place(trial, o, Math.min(tt, o.walk.start - .01), null, {}) : place(trial, o, tt, null, {}); gap = Math.min(gap, Math.hypot(p.x - q.x, p.z - q.z)); } });
+		}
+		return gap;
+	};
+	for (const i of order) {
+		const a = actors[i];
+		if (!a.walk) continue;
+		const w = a.walk;
+		const f = a.pos ? [a.pos[0], a.pos[1]] : spotOf(set, a.mark, a, w.start - .01).m, e = spotOf(set, w.to, a, w.end + .01).m;
+		const others = [...stillOnes(shot, set, a, w), ...actors.flatMap((b, j) => j === i ? [] : done.has(j) && out[j].walk?.path ? [ends(b)[0], out[j].walk!.path![out[j].walk!.path!.length - 1]] : ends(b))]
+			.filter((o) => Math.hypot(o[0] - f[0], o[1] - f[1]) > .3 && Math.hypot(o[0] - e[0], o[1] - e[1]) > .3);   // (someone taking this one's place, or leaving the one it takes: a matter of timing)
+		const direct = route(plan, [f[0], f[1]], [e[0], e[1]], others);
+		// the way round the walks already settled (if they would meet on the direct one)
+		const settled = out.filter((b, j) => done.has(j) && b.walk?.path).flatMap((b) => { const p = b.walk!.path!, L = pathLength(p); return Array.from({length: Math.ceil(L / .3) + 1}, (_, k) => along(p, k * .3)); })
+			.filter((o) => Math.hypot(o[0] - f[0], o[1] - f[1]) > .62 && Math.hypot(o[0] - e[0], o[1] - e[1]) > .62);   // (a swap: round the middle of their way)
+		const round = settled.length ? route(plan, [f[0], f[1]], [e[0], e[1]], [...others, ...settled]) : null;
+		// (round the others' start and end spots if that's not far; never the long way round the room)
+		const bare = route(plan, [f[0], f[1]], [e[0], e[1]], stillOnes(shot, set, a, w)), short = pathLength(bare) * 1.6 + 1;
+		const ways: {path: V2[]; halt?: boolean}[] = [...[direct, round].filter((p): p is V2[] => !!p && pathLength(p) < short), bare].map((path) => ({path}));
+		// someone standing in the only way (a narrow aisle): as a last resort, the walk stops short of them
+		const blocked = (() => {
+			const L = pathLength(direct), who = [...stillOnes(shot, set, a, w), ...out.filter((b, j) => done.has(j) && b.walk?.path).map((b) => b.walk!.path![b.walk!.path!.length - 1]),
+				...actors.filter((b, j) => j !== i && !done.has(j) && b.walk).flatMap((b) => ends(b).slice(0, 1))];
+			for (let d = .3; d < L; d += .05) { const p = along(direct, d); if (who.some((o) => Math.hypot(o[0] - p[0], o[1] - p[1]) < .8)) {
+				const k = d - .1;
+				return k < .4 ? [direct[0], along(direct, .02)] : cutAt(direct, k);   // (in the way from the first step: they stay)
+			} }
+			return null;
+		})();
+		const t0 = Math.max(shot.start, w.start);
+		let best: ActorSpec | null = null, bestGap = -1;
+		const tryWays = (ways: {path: V2[]; halt?: boolean}[]) => { search: for (let d = 0; d <= Math.max(0, last - t0 - .8) + .001; d += .25) for (const {path, halt} of ways) {
+			const L = pathLength(path);
+			let start = t0 + d, dur = Math.max(.8, L / PACE + RAMP);
+			if (!d && start + dur > last) start = Math.max(shot.start, last - dur);
+			if (start + dur > last) dur = last - start;   // a long way in a short shot: a brisker walk, up to a hurry
+			if (dur < .5 || L / Math.max(.1, dur - RAMP) > PACE * 1.4) continue;
+			const c: ActorSpec = halt ? {...a, poses: (a.poses ?? []).map(([pt, ps]) => [pt, pt > start && SEATED(ps) ? 'stand' : ps] as [number, Pose]), walk: {...w, start, end: start + dur, path, halt}} : {...a, walk: {...w, start, end: start + dur, path}};
+			const trial = {...shot, actors: out.map((o, j) => j === i ? c : o)};
+			const gap = nearest(trial, i, shot.start, shot.end);   // (waiting to set off, and where they end up, as the others go by)
+			if (gap > bestGap + .05) { best = c; bestGap = gap; }
+			if (gap >= .7) break search;
+		} };
+		tryWays(ways);
+		// (or someone coming the other way the whole time: they stop part way, out of their way)
+		if (bestGap < .5) {
+			const L = pathLength(direct), halts = [...(blocked ? [blocked] : []), ...[.75, .5, .25].filter((f) => f * L >= .5).map((f) => cutAt(direct, f * L)), [direct[0], along(direct, .02)] as V2[]];
+			const was = bestGap; bestGap += .1; tryWays(halts.map((path) => ({path, halt: true}))); if (bestGap === was + .1) bestGap = was;
+		}
+		if (!best) {   // no time for the whole walk: as far as they get at a brisk walk by the end of the shot
+			const start = Math.max(shot.start, Math.min(w.start, last - .8)), k = Math.max(.02, (last - start - RAMP) * PACE * 1.3);
+			const path = k < pathLength(direct) ? cutAt(direct, k) : direct;
+			best = {...a, poses: (a.poses ?? []).map(([pt, ps]) => [pt, pt > start && SEATED(ps) ? 'stand' : ps] as [number, Pose]), walk: {...w, start, end: last, path, halt: true}};
+		}
+		out[i] = best; done.add(i);
+	}
+	// how close any two come, all shot long
+	const trial = {...shot, actors: out};
+	let gap = Infinity;
+	for (let tt = shot.start; tt <= shot.end; tt += .1) {
+		const ps = out.map((o) => place(trial, o, tt, null, {}));
+		for (let x = 0; x < ps.length; x++) for (let y = x + 1; y < ps.length; y++) if (out[x].walk || out[y].walk) gap = Math.min(gap, Math.hypot(ps[x].x - ps[y].x, ps[x].z - ps[y].z));
+	}
+	return {out, gap};
+	};
+	// whoever goes first: in the script's order, or the other way round if that keeps them further apart
+	const walkers = actors.map((_, i) => i).filter((i) => actors[i].walk);
+	const orders = (xs: number[]): number[][] => xs.length < 2 ? [xs] : xs.flatMap((x) => orders(xs.filter((y) => y !== x)).map((r) => [x, ...r]));
+	let pick = settle(walkers);
+	for (const o of (walkers.length <= 3 ? orders(walkers) : [[...walkers].reverse()]).slice(1)) {
+		if (pick.gap >= .7) break;
+		const other = settle(o);
+		if (other.gap > pick.gap + .05) pick = other;
+	}
+	const res = {...shot, actors: pick.out};
+	prepared.set(shot, res);
+	return res;
+};
 const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Record<string, [number, number]>) => {
 	const set = SETS[shot.set] ?? SETS.office;
 	const here = a.pos ? {m: [a.pos[0], a.pos[1], 0] as [number, number, number], seat: false} : markAt(set, a, a.mark, a.walk ? Math.min(t, a.walk.start - .01) : t);
 	const m = here.m;
 	let x = m[0], z = m[1];
 	if (a.walk) {
-		const dest = spotOf(set, a.walk.to, a, Math.max(t, a.walk.end + .01)), to = dest.m;
+		// (a walk cut short by someone in the way ends where it stops, standing)
+		const stop = a.walk.halt && a.walk.path ? a.walk.path[a.walk.path.length - 1] : null;
+		const dest = stop ? {m: [stop[0], stop[1], spotOf(set, a.walk.to, a, a.walk.end + .01).m[2]] as [number, number, number], seat: false, only: false} : spotOf(set, a.walk.to, a, Math.max(t, a.walk.end + .01)), to = dest.m;
 		// round the furniture and anyone standing still (the set's floor plan), not through them
 		const from = a.pos ? m : spotOf(set, a.mark, a, a.walk.start - .01).m;
-		const full = route(PLANS[shot.set], [from[0], from[1]], [to[0], to[1]], stillOnes(shot, set, a, a.walk));
+		const full = a.walk.path ?? route(PLANS[shot.set], [from[0], from[1]], [to[0], to[1]], stillOnes(shot, set, a, a.walk));
 		// into a seat: the walk ends in front of it, and they sit back onto it as they sit down (no walking
 		// legs inside a sofa). (Out of one, they get up as they set off.)
 		const plan = PLANS[shot.set];
@@ -242,10 +365,10 @@ const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Rec
 		const total = pathLength(pts);
 		const u = clamp((t - a.walk.start) / Math.max(.1, a.walk.end - a.walk.start));
 		const walking = u > 0 && u < 1;
-		if (u > 0) [x, z] = along(pts, ease(u) * total);
+		if (u > 0) [x, z] = along(pts, walked(a.walk, t, total));
 		if (u >= 1 && intoSeat) { const k = smooth01((t - a.walk.end) / .6), e = pts[pts.length - 1]; x = lerp(e[0], to[0], k); z = lerp(e[1], to[1], k); }
 		// turning into the walk, round its corners, and on arrival round to face where they should: turns, not snaps
-		const rot = walking ? lerpAngle(faceRot(a, m[0], m[1], m[2], cam, all), heading(pts, ease(u) * total), smooth01((t - a.walk.start) / .4))
+		const rot = walking ? lerpAngle(faceRot(a, m[0], m[1], m[2], cam, all), heading(pts, walked(a.walk, t, total)), smooth01((t - a.walk.start) / .4))
 			: u >= 1 ? lerpAngle(heading(pts, total), dest.seat ? to[2] : faceRot(a, x, z, to[2], cam, all), smooth01((t - a.walk.end) / .5))
 			: here.seat ? m[2] : faceRot(a, x, z, m[2], cam, all);
 		const at = walking ? null : u >= 1 ? dest : here;
@@ -447,8 +570,9 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	useFont('Inter', 'fonts/Inter-Variable.ttf');
 	useFont('Caveat', 'fonts/Caveat-Bold.woff2');
 	const t = frame / fps;
-	const shot = shots.find((s) => t >= s.start && t < s.end) ?? shots[shots.length - 1];
-	if (!shot) return null;
+	const found = shots.find((s) => t >= s.start && t < s.end) ?? shots[shots.length - 1];
+	if (!found) return null;
+	const shot = prepare(found);
 	const set = SETS[shot.set] ?? SETS.office;
 	const Scene = set.C;
 	// In a two-shot or over the shoulder the pair talk to each other: unless the script turns them
