@@ -868,14 +868,14 @@ function buildDocument(b, i) {
   const rule = (b.heading || (b.meta ?? []).length) ? `<div style="border-top:${rcpt ? "3px dashed" : "3px solid"} ${INK};margin:20px 0 22px"></div>` : "";
   const rows = (b.lines ?? []).map((ln, k) => `<div class="ln" data-k="${k}" style="display:flex;gap:24px;font-family:${FONT};font-size:${mail ? 44 : 42}px;line-height:1.4;margin-bottom:${rcpt ? 6 : 14}px">
       <div style="flex:1"><span class="tx">${esc(ln.text)}</span></div>${ln.amount ? `<div class="am" style="white-space:nowrap;font-weight:700">${esc(ln.amount)}</div>` : ""}</div>`).join("");
-  const page = el("div", `position:absolute;left:${PX}px;top:${PY}px;width:${PW}px;box-sizing:border-box;padding:${rcpt ? "46px 44px" : "64px 80px"} ${b.stamp ? 190 : 70}px;color:${INK};
+  const page = el("div", `position:absolute;left:${PX}px;top:${PY}px;width:${PW}px;box-sizing:border-box;padding:${rcpt ? "46px 44px" : "64px 80px"} ${b.stamp ? (rcpt ? 230 : 280) : 70}px;color:${INK};
     filter:drop-shadow(0 16px 18px rgba(0,0,0,.45))`,
     `<div style="position:absolute;inset:0;background:${rcpt ? "#fdfdfb" : "url(assets/paper.jpg) 0 0/400px"};clip-path:${rcpt ? torn(i * 3 + 1, 1.6, 30) : torn(i * 3 + 1, .5)}"></div>
      <div style="position:relative">${head}${meta}${rule}${rows}${b.total ? `<div class="tot" style="margin-top:${rcpt ? 18 : 26}px;opacity:0">
          <div class="tr" style="border-top:4px ${rcpt ? "dashed" : "double"} ${INK};border-top-width:${rcpt ? 4 : 9}px;width:0"></div>
          <div style="display:flex;align-items:baseline;gap:30px;margin-top:16px;font-family:${FONT}">
            <div style="flex:1;font-weight:700;font-size:${rcpt ? 50 : 56}px;letter-spacing:.08em">${esc(b.total.label)}</div>
-           <div class="ta" style="font-family:Anton;font-size:${rcpt ? 110 : 132}px;line-height:1;white-space:nowrap;padding:0 14px;
+           <div class="ta" style="font-family:Anton;font-size:${Math.min(rcpt ? 110 : 132, Math.floor((rcpt ? 470 : 900) / (b.total.amount.length * .5)))}px;line-height:1;white-space:nowrap;padding:0 14px;
              background:linear-gradient(transparent 58%, ${HL} 58%, ${HL} 94%, transparent 94%) no-repeat;background-size:0% 100%">${esc(b.total.amount)}</div></div></div>` : ""}
        <div style="font:500 22px Inter;color:#7a7266;margin-top:30px">Reconstruction for illustration: not the original document</div></div>`, view);
   slapIn(page, b.cut ? b.start - 5 : b.start + .05, (rnd(i + 2) - .5) * 1.4);
@@ -934,7 +934,7 @@ function buildDocument(b, i) {
     const sp = el("div", `position:absolute;font-family:Anton;font-size:${rcpt ? 84 : 110}px;color:#c1272d;border:10px solid #c1272d;padding:0 34px;letter-spacing:.06em;
       white-space:nowrap;mix-blend-mode:multiply;opacity:0`, esc(b.stamp.text), view);
     const sw = sp.offsetWidth, sh = sp.offsetHeight;
-    sp.style.left = (b.total ? PX + (rcpt ? 10 : 60) : PX + PW - sw - (rcpt ? 10 : 60)) + "px"; sp.style.top = (PY + PH - sh - 34) + "px";   // in the space left for it under the text (with a total: at the left, off its amount)
+    sp.style.left = (PX + PW - sw - (rcpt ? 10 : 60)) + "px"; sp.style.top = (PY + PH - sh - 34) + "px";   // in the space left for it under the text: tilted, it still clears the lines, the total and the disclaimer
     UPDATES.push(t => { const u = clamp((t - b.stamp.at) / .22); sp.style.opacity = u > 0 ? .86 : 0; sp.style.transform = `rotate(-12deg) scale(${1 + 1.3 * (1 - ease(u))})`; });
   }
   // the camera reads down the page with the typing, closer on what's marked

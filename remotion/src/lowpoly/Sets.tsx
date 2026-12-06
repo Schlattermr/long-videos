@@ -28,7 +28,10 @@ export type Cam = {pos: V3; look: V3; fov: number};
 // walkway: x of a clear lane from front to back, so people walking to or from a mark behind
 // furniture go around it instead of through it.
 export type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam; establish?: Cam;
-	bounds?: [number, number, number, number, number]; walkway?: number};
+	bounds?: [number, number, number, number, number]; walkway?: number;
+	// the height of the floor people and props stand on, where it is not 0 (a stage)
+	ground?: (x: number, z: number) => number};
+export const groundAt = (set: SetDef, x: number, z: number) => set.ground?.(x, z) ?? 0;
 
 export const kf = (v: number | [number, number][] | undefined, t: number, dflt = 1): number => {
 	if (v === undefined) return dflt;
@@ -455,7 +458,7 @@ const Home: SetDef['C'] = ({o, t}) => (
 	<group>
 		<Bg c={'#1d1a24'} />
 		<Light warm time={o.time ?? 'night'} k={1.15} />
-		<pointLight position={[-.4, 1.8, .2]} intensity={5} distance={6} color="#ffe2b8" />
+		<pointLight position={[-.4, 2.9, .9]} intensity={6} distance={7} color="#ffe2b8" />   {/* (up by the ceiling: at head height it burnt out the face of whoever stood at the centre mark) */}
 		<Room wall={o.wall ?? '#b89f87'} floor="#7a5c44" o={o} decor={[1.6, -.4, -1.2, .4, -4.5]} fk="wood" />
 		<group position={[-.4, 0, -1.4]}><D.Sofa c="#5a6b8c" w={2.5} /></group>
 		<D.B s={[3.2, .01, 2.2]} p={[-.4, .006, -.2]} c="#8a5a4a" rough={1} />
@@ -532,7 +535,7 @@ const MapRoom: SetDef['C'] = ({o, t}) => {
 			<Bg c={'#0c0f1c'} />
 			<hemisphereLight args={['#8a9bdc', '#120f1c', .7]} />
 			<directionalLight position={[2, 7, 3]} intensity={.9} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} />
-			<pointLight position={[0, 1.2, 0]} intensity={2 + 10 * lit} distance={9} color={o.accent ?? '#ffc94a'} />
+			<pointLight position={[0, 2.6, -1.2]} intensity={(2 + 10 * lit) * 2.5} distance={12} color={o.accent ?? '#ffc94a'} />   {/* (above the map: at 1.2 m it sat inside whoever stood on the centre mark) */}
 			<Floor c="#151a2c" />
 			<instancedMesh ref={ref} args={[undefined, undefined, N]} castShadow><primitive object={rounded([.18, .14, .18])} attach="geometry" /><meshStandardMaterial roughness={.72} /></instancedMesh>
 		</group>
@@ -783,7 +786,7 @@ export const SETS: Record<string, SetDef> = {
 	car_lot: {C: CarLot, marks: M({cars: [0, -1.2, 0], office: [0, -7.6, 0]}), wide: {pos: [-2, 2.2, 7], look: [0, 1, -3], fov: 42}},
 	data_center: {bounds: [-1.9, 1.9, -8, 5, 2.85], C: DataCenter, marks: M({aisle: [0, -1.5, 0], far: [0, -4.5, 0]}), wide: {pos: [0, 1.7, 4], look: [0, 1.2, -4], fov: 44}, high: {pos: [.3, 2.5, 3.8], look: [0, .8, -2.5], fov: 46}},
 	port: {C: Port, marks: M({dock: [0, -1, 0]}), wide: {pos: [-3, 3, 8], look: [0, 2, -4], fov: 44}},
-	keynote: {C: Keynote, marks: M({stage: [0, -.2, 0], stage_l: [-1.6, -.2, .3], stage_r: [1.6, -.2, -.3]}), wide: {pos: [0, 1.6, 7], look: [0, 1.8, -1], fov: 40}},
+	keynote: {C: Keynote, ground: (x, z) => Math.abs(x) < 4 && z > -2.35 && z < 1.15 ? .3 : 0, marks: M({stage: [0, -.2, 0], stage_l: [-1.6, -.2, .3], stage_r: [1.6, -.2, -.3]}), wide: {pos: [0, 1.6, 7], look: [0, 1.8, -1], fov: 40}},
 	...MORE_SETS,
 };
 export const SET_NAMES = Object.keys(SETS);

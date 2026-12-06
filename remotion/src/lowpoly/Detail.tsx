@@ -156,10 +156,12 @@ export const ShelfUnit: React.FC<{len: number; rows?: number; colors: string[]; 
 	let s = seed * 97 + 13; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
 	const items: React.ReactNode[] = [];
 	for (const side of double ? [-1, 1] : [1]) for (let row = 0; row < rows; row++) {
+		// every item fits inside the end panels (z + its width never past the end)
 		let z = -len / 2 + .08;
+		const end = len / 2 - .06;
 		while (z < len / 2 - .15) {
 			const kind = r(), col = colors[Math.floor(r() * colors.length)], y = .12 + row * .42;
-			if (kind < .45) { const w = .14 + r() * .12, h = .2 + r() * .14; items.push(<B key={items.length} s={[.22, h, w]} p={[side * .2, y + h / 2, z + w / 2]} c={col} />); z += w + .03; }
+			if (kind < .45) { const w = .14 + r() * .12, h = .2 + r() * .14; if (z + w > end) break; items.push(<B key={items.length} s={[.22, h, w]} p={[side * .2, y + h / 2, z + w / 2]} c={col} />); z += w + .03; }
 			else if (kind < .75) { const h = .2 + r() * .08; items.push(<group key={items.length}><Cy r={.04} h={h} p={[side * .2, y + h / 2, z + .05]} c={col} n={12} /><Cy r={.015} h={.06} p={[side * .2, y + h + .03, z + .05]} c="#e9e4da" n={8} /></group>); z += .11; }
 			else { items.push(<Cy key={items.length} r={.045} h={.12} p={[side * .2, y + .06, z + .05]} c={col} n={14} />); z += .11; }
 		}
@@ -363,11 +365,12 @@ export const Bookshelf: React.FC<{p: V3; r?: number; w?: number; h?: number; c?:
 		const y = .045 + s * (h - .05) / shelves; let x = -w / 2 + .06;
 		while (x < w / 2 - .1) {
 			const t = rnd();
-			if (t < .08) { items.push(<Cy key={items.length} r={.05} h={.14} p={[x + .06, y + .07, 0]} c={BOOKS[Math.floor(rnd() * 4)]} n={14} />); x += .15; continue; }
+			if (t < .08) { if (x + .12 > w / 2 - .05) break; items.push(<Cy key={items.length} r={.05} h={.14} p={[x + .06, y + .07, 0]} c={BOOKS[Math.floor(rnd() * 4)]} n={14} />); x += .15; continue; }
 			if (t < .14) { x += .12 + rnd() * .15; continue; }
 			const n = 3 + Math.floor(rnd() * 6);
 			for (let k = 0; k < n && x < w / 2 - .08; k++) {
 				const bw = .03 + rnd() * .03, bh = .2 + rnd() * .1, lean = k === n - 1 && rnd() < .3 ? .18 : 0;
+				if (x + bw + lean * .3 + bh * Math.sin(lean) > w / 2 - .045) break;   // inside the side panel, leaning books too
 				items.push(<B key={items.length} s={[bw, bh, .2 + rnd() * .04]} p={[x + bw / 2 + lean * .3, y + bh / 2, .01]} rz={-lean} c={BOOKS[Math.floor(rnd() * BOOKS.length)]} rough={.8} />);
 				x += bw + .004;
 			}

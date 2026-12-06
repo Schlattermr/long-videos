@@ -23,7 +23,8 @@ export const Dof: React.FC<{focus: number; blur?: number}> = ({focus, blur = 1})
 		composer.addPass(new OutputPass());
 		return {composer, bokeh};
 	}, [gl, scene, camera]);  // eslint-disable-line react-hooks/exhaustive-deps
-	React.useEffect(() => () => fx.composer.dispose(), [fx]);
+	// everything it made goes with it (the bokeh pass holds a full-size depth target of its own)
+	React.useEffect(() => () => { fx.composer.passes.forEach((p) => p.dispose()); fx.composer.dispose(); }, [fx]);
 	React.useLayoutEffect(() => { fx.composer.setSize(size.width, size.height); }, [fx, size.width, size.height]);
 	useFrame(() => {
 		const u = fx.bokeh.uniforms as Record<string, THREE.IUniform>;

@@ -4,7 +4,7 @@ import {AbsoluteFill, continueRender, delayRender, staticFile, useCurrentFrame, 
 import {ThreeCanvas} from '@remotion/three';
 import {useThree} from '@react-three/fiber';
 import {LowPerson, Look, Pose} from './lowpoly/Person';
-import {Cam, SETS, SetOpts, V3} from './lowpoly/Sets';
+import {Cam, SETS, SetOpts, V3, groundAt} from './lowpoly/Sets';
 import {Extras} from './lowpoly/Extras';
 import {Prop, PropSpec, PROP_FRAME} from './lowpoly/Variety';
 import {Dof} from './lowpoly/Dof';
@@ -36,7 +36,7 @@ export type ShotSpec = {
 // enter / exit: a whip-pan into the segment's first frame / out of its last (cuts between places).
 // look: the episode's colour grade (a CSS filter on the picture) and a light tint in the 3D.
 export type LookSpec = {grade?: string; tint?: string; tintK?: number; vignette?: string};
-export type SegmentProps = {cast: Record<string, Look>; shots: ShotSpec[]; paper?: PaperSpec[]; duration: number; enter?: boolean; exit?: boolean; look?: LookSpec; shadows?: boolean};
+export type SegmentProps = {cast: Record<string, Look>; shots: ShotSpec[]; paper?: PaperSpec[]; duration: number; enter?: boolean; exit?: boolean; look?: LookSpec; shadows?: boolean; dof?: boolean};
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const ease = (x: number) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
@@ -69,16 +69,60 @@ const unitOf = (m: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => {
 	m.userData.unit = u;
 	return u;
 };
-const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _cam = new THREE.Vector3(), _to = new THREE.Vector3();
-const Occlude: React.FC<{cam: Cam; targets: V3[]; keep: string[]; margin?: number}> = ({cam, targets, keep, margin = .45}) => {
+const isProp = (o: THREE.Object3D): boolean => {
+	if (o.userData.isProp !== undefined) return o.userData.isProp;
+	let p: THREE.Object3D | null = o, v = false;
+	while (p) { if (p.userData.prop) { v = true; break; } p = p.parent; }
+	o.userData.isProp = v;
+	return v;
+};
+// how deep into the picture the far side of a box goes: the most any corner lies along the view
+const _corner = new THREE.Vector3();
+const depthOf = (b: THREE.Box3, c: THREE.Vector3, f: THREE.Vector3) => {
+	let d = -Infinity;
+	for (let i = 0; i < 8; i++) {
+		_corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c);
+		d = Math.max(d, _corner.dot(f));
+	}
+	return d;
+};
+const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _to = new THREE.Vector3();
+const _view = new THREE.PerspectiveCamera(), _pv = new THREE.Matrix4(), _bsize = new THREE.Vector3();
+const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: number; lens?: number}> = ({cams, targets, keep, margin = .45, lens}) => {
 	const {scene} = useThree();
 	React.useLayoutEffect(() => {
 		const meshes: THREE.Mesh[] = [];
 		scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) { meshes.push(o as THREE.Mesh); if (o.userData.occluded) { o.visible = true; o.userData.occluded = false; } } });
-		if (!targets.length) return;
 		scene.updateMatrixWorld(true);
-		_cam.set(...cam.pos);
+		// The test is made from several points along the shot's move and what fails at any of them
+		// goes for the whole shot: nothing vanishes halfway through a pan.
+		const views = cams.map((cam) => {
+			const at = new THREE.Vector3(...cam.pos);
+			// Anything right at the lens and in view is hidden too (a TV a pan swings past, a shelf
+			// beside the camera, the corner of a desk): it would fill the frame as a blur. "Right at the
+			// lens" is nearer than the subject by a clear margin, so what stands in front of them stays.
+			const fwd = new THREE.Vector3(cam.look[0] - cam.pos[0], cam.look[1] - cam.pos[1], cam.look[2] - cam.pos[2]).normalize();
+			// how deep the subject is in the picture (the nearest one)
+			const dSub = targets.length ? Math.min(...targets.map((tg) => _to.set(...tg).sub(at).dot(fwd))) : 3;
+			// two reaches: a whole thing (a TV, a coffee table, a counter) lying entirely in front of the
+			// subject (all of it at least half a metre less deep in the picture) goes; anything touching
+			// the lens goes (a long shelf's end). A table the subject sits at reaches back to them, so it
+			// stays. The story's props only go when at the lens. (A wide shot passes lens: it keeps its foreground.)
+			const touch = lens ?? .55, whole = lens ?? (targets.length ? clamp(dSub - .5, touch, 3.5) : touch);
+			_view.fov = cam.fov; _view.aspect = 16 / 9; _view.near = .05; _view.far = whole + .01;
+			_view.position.copy(at); _view.lookAt(...cam.look); _view.updateMatrixWorld(true); _view.updateProjectionMatrix();
+			const frustum = new THREE.Frustum().setFromProjectionMatrix(_pv.multiplyMatrices(_view.projectionMatrix, _view.matrixWorldInverse));
+			return {at, fwd, dSub, touch, whole, frustum};
+		});
 		const units = new Set<THREE.Object3D>(), people = new Set<string>();
+		// measured afresh each frame (a box on a conveyor, a car, a turning motif move), once per unit
+		const boxes = new Map<THREE.Object3D, THREE.Box3>();
+		const unitBox = (m: THREE.Object3D) => {
+			const u = unitOf(m, scene);
+			let ub = boxes.get(u);
+			if (!ub) { ub = new THREE.Box3().setFromObject(u); boxes.set(u, ub); }
+			return ub;
+		};
 		for (const m of meshes) {
 			const owner = ownerOf(m);
 			if (owner && keep.includes(owner)) continue;
@@ -86,13 +130,24 @@ const Occlude: React.FC<{cam: Cam; targets: V3[]; keep: string[]; margin?: numbe
 			if (!g) continue;
 			if (!g.boundingBox) g.computeBoundingBox();
 			_box.copy(g.boundingBox!).applyMatrix4(m.matrixWorld);
-			let blocks = _box.distanceToPoint(_cam) < .12;   // the camera is inside it, or nearly
-			for (const tg of targets) {
+			// (walls, floors and ceilings are big: never "at the lens", the camera stays inside the room)
+			const small = _box.getSize(_bsize).length() < 5;
+			let blocks = false;
+			for (const v of views) {
 				if (blocks) break;
-				_to.set(...tg);
-				const d = _cam.distanceTo(_to);
-				_ray.set(_cam, _to.clone().sub(_cam).normalize());
-				blocks = !!_ray.intersectBox(_box, _hit) && _cam.distanceTo(_hit) < d - margin;
+				blocks = _box.distanceToPoint(v.at) < .12;   // the camera is inside it, or nearly
+				if (!blocks && small && v.frustum.intersectsBox(_box)) {
+					if (_box.distanceToPoint(v.at) < v.touch) blocks = true;
+					else if (owner) blocks = depthOf(_box, v.at, v.fwd) < (lens ?? v.dSub - .25);   // someone else in front of the subject (people go whole)
+					else if (!isProp(m)) blocks = depthOf(unitBox(m), v.at, v.fwd) < v.whole;
+				}
+				for (const tg of targets) {
+					if (blocks) break;
+					_to.set(...tg);
+					const d = v.at.distanceTo(_to);
+					_ray.set(v.at, _to.clone().sub(v.at).normalize());
+					blocks = !!_ray.intersectBox(_box, _hit) && v.at.distanceTo(_hit) < d - margin;
+				}
 			}
 			if (!blocks) continue;
 			if (owner) people.add(owner); else units.add(unitOf(m, scene));
@@ -166,7 +221,7 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 	const subj = c.subject && spots[c.subject] ? spots[c.subject] : null;
 	const other = c.other && spots[c.other] ? spots[c.other] : null;
 	let base: Cam = set.wide;
-	const S: V3 | null = subj ? [subj[0], 0, subj[1]] : null;
+	const S: V3 | null = subj ? [subj[0], groundAt(set, subj[0], subj[1]), subj[1]] : null;
 	const r = c.subject && rots[c.subject] !== undefined ? rots[c.subject] : 0;
 	const front = (d: number, side: number, y: number): V3 => [Math.sin(r) * d + Math.cos(r) * side, y, Math.cos(r) * d - Math.sin(r) * side];
 	switch (c.preset) {
@@ -174,11 +229,11 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 		case 'close': if (S) base = {pos: add(S, front(2.1, .45, 1.55)), look: add(S, [0, 1.38, 0]), fov: 34}; break;
 		case 'low': if (S) base = {pos: add(S, front(2.7, .8, .95)), look: add(S, [0, 1.4, 0]), fov: 38}; break;
 		case 'two_shot': if (S && other) {
-			const mid: V3 = [(S[0] + other[0]) / 2, 0, (S[2] + other[1]) / 2]; const d = Math.hypot(S[0] - other[0], S[2] - other[1]) || 1;
+			const mid: V3 = [(S[0] + other[0]) / 2, S[1], (S[2] + other[1]) / 2]; const d = Math.hypot(S[0] - other[0], S[2] - other[1]) || 1;
 			let nx = -(other[1] - S[2]) / d, nz = (other[0] - S[0]) / d;   // perpendicular to the line between them
 			if (nx * (set.wide.pos[0] - mid[0]) + nz * (set.wide.pos[2] - mid[2]) < 0) { nx = -nx; nz = -nz; }
 			const dist = 2.8 + d * 1.25;   // both in frame, with room to spare after the push-in
-			base = {pos: [mid[0] + nx * dist, 1.55, mid[2] + nz * dist], look: add(mid, [0, 1.15, 0]), fov: 36};
+			base = {pos: [mid[0] + nx * dist, 1.55 + S[1], mid[2] + nz * dist], look: add(mid, [0, 1.15, 0]), fov: 36};
 		} break;
 		case 'over_shoulder': if (S && other) {
 			// behind the other's shoulder, on the side the set's wide camera is on: looking into the room,
@@ -186,7 +241,7 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			const dx = S[0] - other[0], dz = S[2] - other[1], n = Math.hypot(dx, dz) || 1;
 			let px = dz / n, pz = -dx / n;
 			if (px * (set.wide.pos[0] - other[0]) + pz * (set.wide.pos[2] - other[1]) < 0) { px = -px; pz = -pz; }
-			base = {pos: [other[0] - dx / n * 1.7 + px * 1.2, 1.7, other[1] - dz / n * 1.7 + pz * 1.2], look: add(S, [0, 1.3, 0]), fov: 36};
+			base = {pos: [other[0] - dx / n * 1.7 + px * 1.2, 1.7 + S[1], other[1] - dz / n * 1.7 + pz * 1.2], look: add(S, [0, 1.3, 0]), fov: 36};
 		} break;
 		case 'high': base = set.high ?? {pos: add(set.wide.pos, [0, 4, 1]), look: set.wide.look, fov: set.wide.fov}; break;
 		case 'detail': {
@@ -194,7 +249,7 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			const th = things[c.prop ?? 0] ?? things[0];
 			if (!th) break;
 			let dx = set.wide.pos[0] - th.at[0], dz = set.wide.pos[2] - th.at[2]; const n = Math.hypot(dx, dz) || 1; dx /= n; dz /= n;
-			const d = Math.max(.7, th.size * 1.9);
+			const d = Math.max(.8, th.size * 2.2);   // with room left round it after a push-in
 			base = {pos: add(th.at, [dx * d * .85 + dz * d * .25, d * .5, dz * d * .85 - dx * d * .25]), look: th.at, fov: 34};
 		} break;
 		case 'establish': base = set.establish ?? {pos: add(set.wide.pos, [0, 1.6, 1.4]), look: set.wide.look, fov: set.wide.fov + 6}; break;
@@ -209,23 +264,49 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 	const bnd = set.bounds;
 	if (bnd) pos = [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, pos[0])), Math.min(bnd[4] - .25, Math.max(.35, pos[1])), Math.min(bnd[3], Math.max(bnd[2] + .3, pos[2]))];
 	else pos[1] = Math.max(.35, pos[1]);
+	// Over the shoulder the subject must stay in view past the other's shoulder: a move (an orbit or a
+	// pan toward the line between them) or the room's walls can put the camera right behind the other,
+	// whose back then fills the frame. Swing round the subject, away from the line, until the other
+	// stands well to the side of the camera's view of the subject.
+	if (c.preset === 'over_shoulder' && S && other) {
+		const clear = (q: V3) => {
+			const vx = S[0] - q[0], vz = S[2] - q[2], len = Math.hypot(vx, vz) || 1;
+			const ox = other[0] - q[0], oz = other[1] - q[2], along = (ox * vx + oz * vz) / len;
+			if (along <= 0 || along >= len) return true;   // the other is not between them
+			return Math.abs(ox * vz - oz * vx) / len >= .5;   // a shoulder's width and the subject's head
+		};
+		const side = Math.sign((pos[0] - other[0]) * (S[2] - other[1]) - (pos[2] - other[1]) * (S[0] - other[0])) || 1;
+		for (let k = 0; k < 24 && !clear(pos); k++) {
+			const a = side * .05, dx = pos[0] - S[0], dz = pos[2] - S[2];
+			pos = [S[0] + dx * Math.cos(a) - dz * Math.sin(a), pos[1], S[2] + dx * Math.sin(a) + dz * Math.cos(a)];
+			if (bnd) pos = [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, pos[0])), pos[1], Math.min(bnd[3], Math.max(bnd[2] + .3, pos[2]))];
+		}
+	}
 	return {...moved, pos, look: [moved.look[0] + hx * .6, moved.look[1] + hy * .6, moved.look[2]]};
 };
 
 // What a shot must show (head and chest of its subjects) and who may stand in front of them.
-const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number}[] = []): {targets: V3[]; keep: string[]; margin?: number} => {
+const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number}[] = []): {targets: V3[]; keep: string[]; margin?: number; lens?: number} => {
 	const c = shot.camera ?? {}, preset = c.preset ?? 'wide';
-	if (preset === 'wide' || preset === 'high' || preset === 'establish') return {targets: [], keep: []};
+	const set = SETS[shot.set] ?? SETS.office, g = (id: string) => groundAt(set, spots[id][0], spots[id][1]);
+	const body = (id: string): V3[] => [[spots[id][0], 1.45 + g(id), spots[id][1]], [spots[id][0], 1.1 + g(id), spots[id][1]]];
+	// a wide shot keeps its foreground (only what is at the lens goes) and all its people, but no
+	// piece of furniture may stand right across someone in it (a TV an orbit swings behind)
+	if (preset === 'wide' || preset === 'high' || preset === 'establish') {
+		const all = (shot.actors ?? []).map((a) => a.id).filter((id) => spots[id]);
+		return {targets: all.flatMap(body), keep: all, lens: .55};
+	}
 	if (preset === 'detail') {
 		// the prop's middle and its four sides, so nothing at the edge of the insert stands in front of it either
 		const th = things[c.prop ?? 0] ?? things[0];
 		if (!th) return {targets: [], keep: []};
 		const h = th.size * .6;
-		return {targets: [th.at, add(th.at, [h, 0, 0]), add(th.at, [-h, 0, 0]), add(th.at, [0, 0, h]), add(th.at, [0, 0, -h])], keep: [], margin: Math.max(.12, th.size * .5)};
+		const up = th.size * .4;
+		return {targets: [th.at, add(th.at, [h, 0, 0]), add(th.at, [-h, 0, 0]), add(th.at, [0, 0, h]), add(th.at, [0, 0, -h]), add(th.at, [0, up, 0]), add(th.at, [h * .7, up, 0]), add(th.at, [-h * .7, up, 0])], keep: [], margin: Math.max(.12, th.size * .5), lens: .15};   // (the table it is on stays)
 	}
 	const who = [c.subject, preset === 'two_shot' ? c.other : undefined].filter((x): x is string => !!x && !!spots[x]);
 	const keep = [...who, ...(preset === 'over_shoulder' && c.other ? [c.other] : [])];
-	return {targets: who.flatMap((id) => [[spots[id][0], 1.45, spots[id][1]], [spots[id][0], 1.1, spots[id][1]]] as V3[]), keep};
+	return {targets: who.flatMap(body), keep};
 };
 
 const move = (m: string | undefined, P: V3, L: V3, u: number, base: Cam): Cam => {
@@ -289,7 +370,7 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> 
 	return <div style={box}>{inner}</div>;
 };
 
-export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter = false, exit = false, look = {}, shadows = true}) => {
+export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter = false, exit = false, look = {}, shadows = true, dof = true}) => {
 	const frame = useCurrentFrame();
 	const {fps} = useVideoConfig();
 	useFont('Anton', 'fonts/Anton-Regular.ttf');
@@ -315,13 +396,15 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	const props = (shot.props ?? []).map((p) => {
 		const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
 		const pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
-		return {...p, pos};
+		return {...p, pos, y: p.y ?? groundAt(set, pos[0], pos[1])};
 	});
 	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k}; });
 	const cam = cameraFor(shot, t, spots, rots, things);
+	// where the camera goes over the whole shot (what to hide is decided once for all of it)
+	const camSamples = [cam, ...[0, .25, .5, .75, .999].map((f) => cameraFor(shot, shot.start + f * (shot.end - shot.start), spots, rots, things))];
 	// shallow focus on the shots that look at someone (or something): sharp on them, the room behind soft
 	const BLUR: Record<string, number> = {medium: .8, close: 1, low: .8, over_shoulder: 1, two_shot: .55, detail: .6};
-	const blur = BLUR[shot.camera?.preset ?? 'wide'] ?? 0;
+	const blur = dof ? BLUR[shot.camera?.preset ?? 'wide'] ?? 0 : 0;
 	const focus = Math.hypot(cam.pos[0] - cam.look[0], cam.pos[1] - cam.look[1], cam.pos[2] - cam.look[2]);
 	// Whip pans where the place changes (between shots in different sets, and into or out of
 	// the segment): the picture streaks sideways and blurs for ~0.2 s either side of the cut.
@@ -349,10 +432,10 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					const laughing = !!a.laugh && t >= a.laugh[0] && t < a.laugh[1];
 					const subject = shot.camera?.subject === a.id || actors.length === 1;
 					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, since / .6))} since={since}
-						t={t + i * 1.3} pos={[p.x, 0, p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} /></group>;
+						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} /></group>;
 				})}
 				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={Object.values(spots)} /></group>
-				<Occlude cam={cam} {...occlusion(shot, spots, things)} />
+				<Occlude cams={camSamples} {...occlusion(shot, spots, things)} />
 				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>
 			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />

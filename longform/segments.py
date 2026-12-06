@@ -205,7 +205,7 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
             cur = c
     ins = None
     if insert:
-        a, b = max(.6, insert[0] - .08), 0.0
+        a = max(1.0, insert[0] - .08)   # (no sliver of a shot before it either)
         b = min(seconds - .6, a + 1.6)
         if b - a >= 1.1:
             ins = (a, b, insert[1])
@@ -311,7 +311,9 @@ def scene_props(ep: Episode, seg: dict) -> dict:
         shot = {"start": clk.start, "end": clk.end, "set": sh.get("set", "office"),
                 "opts": looks.dress(sh.get("opts", {}), sh.get("set", "office"), ep.slug, look),
                 # the city is an aerial view of towers with nobody in it: anyone cast there would stand inside a tower
-                "camera": sh.get("camera", {}), "actors": [] if sh.get("set") == "city" else actors, "props": sh.get("props", []),
+                # (and so it is filmed from above: a medium or close shot there would look into a tower)
+                "camera": (dict(sh.get("camera") or {}, preset="wide") if sh.get("set") == "city" and (sh.get("camera") or {}).get("preset") not in (None, "wide", "high") else sh.get("camera", {})),
+                "actors": [] if sh.get("set") == "city" else actors, "props": sh.get("props", []),
                 "whip_in": (beat.get("edit") or {}).get("transition") == "whip" and k > 0}
         # Cut the beat up: a new angle every clause or sentence (2-3.5 s), an insert on a prop when the
         # line names it, and an establishing look at the place when the scene has just moved there.
@@ -369,7 +371,8 @@ def scene_props(ep: Episode, seg: dict) -> dict:
     return {"cast": cast, "shots": shots, "paper": paper, "duration": round(seg["frames"] / FPS, 4),
             "enter": bool(seg.get("after_board")), "exit": False,
             "look": {k: look[k] for k in ("grade", "tint", "tintK", "vignette") if look.get(k)},
-            "shadows": os.getenv("SHADOWS", "1") != "0"}   # SHADOWS=0: ~15% faster 3D, flatter look
+            "shadows": os.getenv("SHADOWS", "1") != "0",   # SHADOWS=0: ~15% faster 3D, flatter look
+            "dof": os.getenv("DOF", "1") != "0"}   # DOF=0: no shallow focus on the close shots (faster)
 
 
 _bundle = None
