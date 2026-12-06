@@ -90,7 +90,7 @@ const depthOf = (b: THREE.Box3, c: THREE.Vector3, f: THREE.Vector3) => {
 };
 const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _to = new THREE.Vector3();
 const _view = new THREE.PerspectiveCamera(), _pv = new THREE.Matrix4(), _bsize = new THREE.Vector3();
-const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number}> = ({cams, targets, keep, margin = .45, lens, keepProp}) => {
+const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number; front?: number; base?: number}> = ({cams, targets, keep, margin = .45, lens, keepProp, front, base = -Infinity}) => {
 	const {scene} = useThree();
 	React.useLayoutEffect(() => {
 		const meshes: THREE.Mesh[] = [];
@@ -110,7 +110,7 @@ const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: nu
 			// subject (all of it at least half a metre less deep in the picture) goes; anything touching
 			// the lens goes (a long shelf's end). A table the subject sits at reaches back to them, so it
 			// stays. The story's props only go when at the lens. (A wide shot passes lens: it keeps its foreground.)
-			const touch = lens ?? .55, whole = lens ?? (targets.length ? clamp(dSub - .5, touch, 3.5) : touch);
+			const touch = lens ?? .55, whole = front !== undefined && targets.length ? clamp(dSub - front, touch, 3.5) : lens ?? (targets.length ? clamp(dSub - .5, touch, 3.5) : touch);
 			_view.fov = cam.fov; _view.aspect = 16 / 9; _view.near = .05; _view.far = whole + .01;
 			_view.position.copy(at); _view.lookAt(...cam.look); _view.updateMatrixWorld(true); _view.updateProjectionMatrix();
 			const frustum = new THREE.Frustum().setFromProjectionMatrix(_pv.multiplyMatrices(_view.projectionMatrix, _view.matrixWorldInverse));
@@ -142,7 +142,8 @@ const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: nu
 				if (!blocks && small && v.frustum.intersectsBox(_box)) {
 					if (_box.distanceToPoint(v.at) < v.touch) blocks = true;
 					else if (owner) blocks = depthOf(_box, v.at, v.fwd) < (lens ?? v.dSub - .25);   // someone else in front of the subject (people go whole)
-					else if (!isProp(m)) blocks = depthOf(unitBox(m), v.at, v.fwd) < v.whole;
+					// (in an insert any part wholly in front of the prop goes: a rail post, a chair leg)
+					else if (!isProp(m)) blocks = depthOf(front !== undefined ? _box : unitBox(m), v.at, v.fwd) < v.whole && _box.max.y > base;   // (the legs of the table it is on stay)
 				}
 				for (const tg of targets) {
 					if (blocks) break;
@@ -218,7 +219,7 @@ const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Rec
 // Cameras are placed in front of the subject (the way they face), so a close-up never
 // shows the back of someone's head; a two-shot looks across the line between two people
 // from the side the set's wide camera is on.
-const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number}[] = []): Cam => {
+const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number}[] = []): Cam => {
 	const set = SETS[shot.set] ?? SETS.office;
 	const c = shot.camera ?? {};
 	const subj = c.subject && spots[c.subject] ? spots[c.subject] : null;
@@ -296,7 +297,7 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 };
 
 // What a shot must show (head and chest of its subjects) and who may stand in front of them.
-const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number}[] = []): {targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number} => {
+const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number; base?: number}[] = []): {targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number; front?: number; base?: number} => {
 	const c = shot.camera ?? {}, preset = c.preset ?? 'wide';
 	const set = SETS[shot.set] ?? SETS.office, g = (id: string) => groundAt(set, spots[id][0], spots[id][1]);
 	const body = (id: string): V3[] => [[spots[id][0], 1.45 + g(id), spots[id][1]], [spots[id][0], 1.1 + g(id), spots[id][1]]];
@@ -312,7 +313,7 @@ const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, thin
 		if (!th) return {targets: [], keep: []};
 		const h = th.size * .6;
 		const up = th.size * .4;
-		return {targets: [th.at, add(th.at, [h, 0, 0]), add(th.at, [-h, 0, 0]), add(th.at, [0, 0, h]), add(th.at, [0, 0, -h]), add(th.at, [0, up, 0]), add(th.at, [h * .7, up, 0]), add(th.at, [-h * .7, up, 0])], keep: [], keepProp: things[c.prop ?? 0] ? c.prop ?? 0 : 0, margin: Math.max(.06, th.size * .15), lens: .15};   // (the table it is on stays: the camera looks down at it)
+		return {targets: [th.at, add(th.at, [h, 0, 0]), add(th.at, [-h, 0, 0]), add(th.at, [0, 0, h]), add(th.at, [0, 0, -h]), add(th.at, [0, up, 0]), add(th.at, [h * .7, up, 0]), add(th.at, [-h * .7, up, 0])], keep: [], keepProp: things[c.prop ?? 0] ? c.prop ?? 0 : 0, margin: Math.max(.06, th.size * .15), lens: .15, front: .05, base: (th.base ?? 0) + .02};   // (the table it is on stays: the camera looks down at it)
 	}
 	const who = [c.subject, preset === 'two_shot' ? c.other : undefined].filter((x): x is string => !!x && !!spots[x]);
 	const keep = [...who, ...(preset === 'over_shoulder' && c.other ? [c.other] : [])];
@@ -408,7 +409,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 		const pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
 		return {...p, pos, y: p.y ?? groundAt(set, pos[0], pos[1])};
 	});
-	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k}; });
+	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k, base: p.y ?? 0}; });
 	const cam = cameraFor(shot, t, spots, rots, things);
 	// where the camera goes over the whole shot (what to hide is decided once for all of it)
 	const camSamples = [cam, ...[0, .25, .5, .75, .999].map((f) => cameraFor(shot, shot.start + f * (shot.end - shot.start), spots, rots, things))];
