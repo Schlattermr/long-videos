@@ -58,19 +58,22 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
   SET and its MARKs (every set also has left, center, right, back_left, back_right):
     office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), store (counter, aisle),
     aisle (far), street, storefront (door), warehouse (forklift), factory (line), trading_floor (desk),
-    home (sofa, tv), city (aerial skyline, no people), map_room (corner; a floor of tiny stores, opts.lit),
+    home (sofa, sofa_l, sofa_r, tv), city (aerial skyline, no people), map_room (corner; a floor of tiny stores, opts.lit),
     courtroom (judge, stand, table_l, table_r), vault (table; cash stacks, opts.stacks), keynote (stage, stage_l, stage_r),
     restaurant (table, counter, booth), airport (gate, window; planes take off), bank (teller, vault), car_lot (cars, office),
     data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane),
     garage (bench, table, door; where a startup begins), newsroom (anchor, anchor_2, wall; a TV studio, opts.screen
     is the headline on the video wall, opts.ticker the crawl), press_conference (podium, podium_l, podium_r; reporters,
     flashing cameras, opts.sign on the backdrop), interrogation (suspect, detective, door, mirror; a police room),
-    lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, piano, window, fireplace; the founder's
+    lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, sofa_2, piano, window, fireplace; the founder's
     wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit),
     concept (idea, left, right; a dark void over a glowing grid with one glowing idea in it, opts.motif: lock
     (encryption, security, a breach), chip (hardware, AI, computing), network (the internet, a platform, users),
     money (money moving, profit, a fortune), data (data, metrics, growth); opts.accent its colour. For an idea
     with no place of its own: people can stand in it and point at it, or leave it empty)
+  Seats: someone at office desk, boardroom seat_l/seat_r, home sofa/sofa_l/sofa_r, restaurant table/booth,
+    courtroom judge, interrogation suspect/detective, mansion sofa/sofa_2 or any jet mark with POSE sit or sit_slump sits on the seat
+    (on the seat-only marks they always sit); anyone told to sit elsewhere gets a chair.
   Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
   opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
     wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),

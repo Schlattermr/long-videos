@@ -91,7 +91,7 @@ const Network: React.FC<{c: string; t: number}> = ({c, t}) => {
 	}, []);
 	const up = new THREE.Vector3(0, 1, 0);
 	return (
-		<group position={[0, 0, -2.8]} rotation={[0, t * .12, 0]}>
+		<group position={[0, 0, -2.8]} rotation={[0, Math.sin(t * .25) * .35, 0]}>   {/* a slow sway, not a spin: the nodes stay behind whoever stands at the idea */}
 			{nodes.map((p, i) => <mesh key={i} position={p} material={i % 5 ? neon(c, .9) : glow('#ffffff')}><icosahedronGeometry args={[i % 5 ? .09 : .14, 1]} /></mesh>)}
 			{links.map(([i, j], k) => {
 				const a = new THREE.Vector3(...nodes[i]), b = new THREE.Vector3(...nodes[j]), d = b.clone().sub(a), mid = a.clone().add(b).multiplyScalar(.5);

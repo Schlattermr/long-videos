@@ -29,6 +29,9 @@ export type Cam = {pos: V3; look: V3; fov: number};
 // furniture go around it instead of through it.
 export type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam; establish?: Cam;
 	bounds?: [number, number, number, number, number]; walkway?: number;
+	// marks that are seats (a chair, a sofa): someone there sits on it. The value is where they stand
+	// instead when their pose isn't a sitting one (null: the seat is all there is, so they sit anyway)
+	seats?: Record<string, [number, number] | null>;
 	// the height of the floor people and props stand on, where it is not 0 (a stage)
 	ground?: (x: number, z: number) => number};
 export const groundAt = (set: SetDef, x: number, z: number) => set.ground?.(x, z) ?? 0;
@@ -548,7 +551,7 @@ const Courtroom: SetDef['C'] = ({o}) => (
 		<Light warm k={.9} />
 		<Room wall={o.wall ?? '#7a5a3e'} floor="#5a4330" o={o} decor={[0, -.6, .6]} fk="wood" wk="panel" />
 		<Box s={[3.4, 1.3, .9]} p={[0, .65, -2.4]} c="#4a2f1e" /><Box s={[3.6, .12, 1]} p={[0, 1.36, -2.4]} c="#3a2416" />
-		<Chair p={[0, .45, -2.95]} c="#2a1a10" />
+		<Box s={[3.4, .45, .65]} p={[0, .225, -3.175]} c="#3a2416" /><Chair p={[0, .45, -2.95]} c="#2a1a10" />
 		<Box s={[1.1, 1.0, .8]} p={[2.6, .5, -1.6]} c="#4a2f1e" />
 		{[-2.4, -.8, .8, 2.4].map((x) => <group key={x} position={[x, 0, 2.0]} rotation={[0, Math.PI, 0]}><D.Pew w={1.4} c="#3a2416" /></group>)}
 		{Array.from({length: 13}, (_, i) => <D.Cy key={`r${i}`} r={.025} h={.7} p={[-3 + i * .5, .35, 1.2]} c="#5a3a22" n={10} />)}
@@ -766,24 +769,24 @@ const Port: SetDef['C'] = ({o, t}) => (
 // marks: name -> [x, z, rotY]; people face +z (the camera) at rotY 0.
 const M = (o: Record<string, [number, number, number]>) => ({left: [-1.3, .4, .4], center: [0, .3, 0], right: [1.3, .4, -.4], back_left: [-1.6, -1, .3], back_right: [1.6, -1, -.3], ...o}) as Record<string, [number, number, number]>;
 export const SETS: Record<string, SetDef> = {
-	office: {C: Office, marks: M({desk: [1.6, -2.4, 0], window: [-1.2, -2.8, 0]}), wide: {pos: [-1, 1.7, 5.4], look: [.3, 1.2, -.8], fov: 38}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], walkway: -.4},
-	boardroom: {walkway: 2.9, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Boardroom, marks: M({head: [0, -2.6, 0], screen: [1.9, -2.6, -.5], seat_l: [-1, -1.9, 0], seat_r: [1, -1.9, 0], near_l: [-1, .2, Math.PI], near_r: [1, .2, Math.PI]}), wide: {pos: [0, 2.3, 4.8], look: [0, 1.2, -1.2], fov: 40}},
-	store: {walkway: .4, bounds: [-6.7, 6.7, -4.2, 7, 4], C: Store, marks: M({counter: [1.6, .45, 0], aisle: [-2.4, -.5, .3]}), wide: {pos: [-.5, 2, 6], look: [0, 1.1, -1], fov: 40}},
+	office: {C: Office, marks: M({desk: [1.6, -2.72, 0], window: [-1.2, -2.8, 0], back_right: [1.8, -.5, -.3]}), seats: {desk: [2.15, -2.3]}, wide: {pos: [-1, 1.7, 5.4], look: [.3, 1.2, -.8], fov: 38}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], walkway: -.4},
+	boardroom: {walkway: 2.9, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Boardroom, marks: M({head: [0, -2.6, 0], screen: [1.9, -2.6, -.5], seat_l: [-.5, -1.9, 0], seat_r: [.5, -1.9, 0], near_l: [-1, .2, Math.PI], near_r: [1, .2, Math.PI], left: [-1.3, .75, .4], right: [1.3, .75, -.4], back_left: [-2.6, -1, .3], back_right: [2.6, -1, -.3]}), seats: {seat_l: null, seat_r: null}, wide: {pos: [0, 2.3, 4.8], look: [0, 1.2, -1.2], fov: 40}},
+	store: {walkway: .4, bounds: [-6.7, 6.7, -4.2, 7, 4], C: Store, marks: M({counter: [1.6, .45, 0], aisle: [-2.4, -.5, .3], left: [-1.2, .75, .4], back_left: [-1.9, -.8, .3]}), wide: {pos: [-.5, 2, 6], look: [0, 1.1, -1], fov: 40}},
 	aisle: {bounds: [-1.45, 1.45, -9, 4, 2.7], C: AisleSet, marks: M({left: [-.4, -1, .3], center: [0, -2, 0], right: [.4, -1, -.3], far: [0, -6, 0]}), wide: {pos: [0, 1.6, 3.6], look: [0, 1.2, -6], fov: 42}, high: {pos: [.3, 2.45, 3.4], look: [0, .8, -3], fov: 44}},  // high stays under the ceiling lights
 	street: {C: Street, marks: M({}), wide: {pos: [0, 1.6, 6.5], look: [0, 1.1, 0], fov: 36}},
 	storefront: {C: Storefront, marks: M({door: [0, -1.4, 0]}), wide: {pos: [0, 1.6, 7], look: [0, 1.6, -2], fov: 38}},
-	warehouse: {walkway: 0, bounds: [-7.7, 7.7, -4.7, 8, 5.8], C: Warehouse, marks: M({forklift: [1.8, 1.4, -.6]}), wide: {pos: [-1, 2.4, 7], look: [0, 1.4, -2], fov: 42}},
-	factory: {walkway: 0, bounds: [-7.7, 7.7, -4.7, 8, 5.8], C: Factory, marks: M({line: [0, -.6, 0]}), wide: {pos: [-1, 2.4, 6.5], look: [0, 1.2, -2], fov: 42}},
-	trading_floor: {walkway: -5, bounds: [-7.7, 7.7, -4.7, 8, 4.8], C: TradingFloor, marks: M({desk: [0, -1.6, 0]}), wide: {pos: [0, 2.6, 6.5], look: [0, 1.2, -2.5], fov: 42}},
-	home: {walkway: 2, bounds: [-5.7, 5.7, -3.2, 6, 4], C: Home, marks: M({sofa: [-.4, -1.12, 0], tv: [-.4, 1.4, Math.PI]}), wide: {pos: [3.2, 2.0, 3.6], look: [-.9, .9, -.7], fov: 42}},  // from the front corner: from the side, people on the usual marks stood behind one another
+	warehouse: {walkway: 0, bounds: [-7.7, 7.7, -4.7, 8, 5.8], C: Warehouse, marks: M({forklift: [1.35, .95, -.6]}), wide: {pos: [-1, 2.4, 7], look: [0, 1.4, -2], fov: 42}},
+	factory: {walkway: 0, bounds: [-7.7, 7.7, -4.7, 8, 5.8], C: Factory, marks: M({line: [0, -.6, 0], back_left: [-1.5, -.8, .3], back_right: [1.5, -.8, -.3]}), wide: {pos: [-1, 2.4, 6.5], look: [0, 1.2, -2], fov: 42}},
+	trading_floor: {walkway: -5, bounds: [-7.7, 7.7, -4.7, 8, 4.8], C: TradingFloor, marks: M({desk: [0, -2.0, 0], back_left: [-1.6, -.4, .3], back_right: [1.6, -.4, -.3]}), wide: {pos: [0, 2.6, 6.5], look: [0, 1.2, -2.5], fov: 42}},
+	home: {walkway: 2, bounds: [-5.7, 5.7, -3.2, 6, 4], C: Home, marks: M({sofa: [-.4, -1.24, 0], sofa_l: [-1.15, -1.24, 0], sofa_r: [.35, -1.24, 0], tv: [-.4, .45, Math.PI], back_left: [-1.5, -.6, .3]}), seats: {sofa: [-.35, -.6], sofa_l: [-1.2, -.55], sofa_r: [.4, -.55]}, wide: {pos: [3.2, 2.0, 3.6], look: [-.9, .9, -.7], fov: 42}},  // from the front corner: from the side, people on the usual marks stood behind one another
 	city: {C: City, marks: M({}), wide: {pos: [-14, 12, 18], look: [0, 2, 0], fov: 40}, high: {pos: [0, 30, 8], look: [0, 0, 0], fov: 40}},
 	map_room: {C: MapRoom, marks: M({corner: [-3.4, -3.2, .6]}), wide: {pos: [0, 9, 6], look: [0, 0, -1], fov: 40}},
-	courtroom: {walkway: -2.2, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Courtroom, marks: M({judge: [0, -2.95, 0], stand: [2.6, -1.6, -.5], table_l: [-1.4, .6, Math.PI], table_r: [1.4, .6, Math.PI]}), wide: {pos: [0, 2.2, 5.6], look: [0, 1.3, -1.6], fov: 40}},
-	vault: {walkway: 2.3, bounds: [-5.7, 5.7, -3.2, 6, 4], C: Vault, marks: M({table: [0, .2, Math.PI]}), wide: {pos: [0, 2.2, 4.4], look: [0, 1, -.9], fov: 38}},
-	restaurant: {walkway: 0, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Restaurant, marks: M({table: [-1.3, .4, 0], counter: [0, -2.4, 0], booth: [2.6, -.7, -.6]}), wide: {pos: [0, 2.1, 5.6], look: [0, 1, -1], fov: 40}},
-	airport: {C: Airport, marks: M({gate: [3.2, 1.7, -.3], window: [0, -2.4, Math.PI]}), wide: {pos: [0, 1.8, 7], look: [0, 1.4, -3], fov: 42}},
-	bank: {walkway: 3, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Bank, marks: M({teller: [0, -2.4, 0], vault: [4.4, -1.8, -.4]}), wide: {pos: [0, 2, 5.6], look: [0, 1.2, -1.5], fov: 40}},
-	car_lot: {C: CarLot, marks: M({cars: [0, -1.2, 0], office: [0, -7.6, 0]}), wide: {pos: [-2, 2.2, 7], look: [0, 1, -3], fov: 42}},
+	courtroom: {walkway: -2.2, ground: (x, z) => Math.abs(x) < 1.7 && z < -2.85 ? .45 : 0, seats: {judge: null}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Courtroom, marks: M({judge: [0, -2.95, 0], stand: [2.6, -2.25, -.5], table_l: [-1.4, .6, Math.PI], table_r: [1.4, .6, Math.PI], left: [-2.2, 1.0, .4], right: [2.2, 1.0, -.4]}), wide: {pos: [0, 2.2, 5.6], look: [0, 1.3, -1.6], fov: 40}},
+	vault: {walkway: 2.3, bounds: [-5.7, 5.7, -3.2, 6, 4], C: Vault, marks: M({table: [0, .2, Math.PI], back_left: [-2.2, -1, .3], back_right: [2.2, -1, -.3]}), wide: {pos: [0, 2.2, 4.4], look: [0, 1, -.9], fov: 38}},
+	restaurant: {walkway: 0, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Restaurant, marks: M({table: [-2.0, .9, Math.PI / 2], counter: [-.05, -2.35, 0], booth: [1.9, -1.2, Math.PI / 2], left: [-1.3, .1, .4], right: [1.3, .1, -.4], back_left: [-1.3, -.9, .3], back_right: [1.3, -.9, -.3]}), seats: {table: null, booth: null}, wide: {pos: [0, 2.1, 5.6], look: [0, 1, -1], fov: 40}},
+	airport: {C: Airport, marks: M({gate: [3.2, 1.7, -.3], window: [0, -2.4, Math.PI], left: [-1.6, 0, .4]}), wide: {pos: [0, 1.8, 7], look: [0, 1.4, -3], fov: 42}},
+	bank: {walkway: 3, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Bank, marks: M({teller: [-.2, -2.5, 0], vault: [4.4, -1.8, -.4]}), wide: {pos: [0, 2, 5.6], look: [0, 1.2, -1.5], fov: 40}},
+	car_lot: {C: CarLot, marks: M({cars: [0, -1.2, 0], office: [.45, -7.3, 0]}), wide: {pos: [-2, 2.2, 7], look: [0, 1, -3], fov: 42}},
 	data_center: {bounds: [-1.9, 1.9, -8, 5, 2.85], C: DataCenter, marks: M({aisle: [0, -1.5, 0], far: [0, -4.5, 0]}), wide: {pos: [0, 1.7, 4], look: [0, 1.2, -4], fov: 44}, high: {pos: [.3, 2.5, 3.8], look: [0, .8, -2.5], fov: 46}},
 	port: {C: Port, marks: M({dock: [0, -1, 0]}), wide: {pos: [-3, 3, 8], look: [0, 2, -4], fov: 44}},
 	keynote: {C: Keynote, ground: (x, z) => Math.abs(x) < 4 && z > -2.35 && z < 1.15 ? .3 : 0, marks: M({stage: [0, -.2, 0], stage_l: [-1.6, -.2, .3], stage_r: [1.6, -.2, -.3]}), wide: {pos: [0, 1.6, 7], look: [0, 1.8, -1], fov: 40}},

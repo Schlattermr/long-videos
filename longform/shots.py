@@ -11,6 +11,7 @@ lint(ep) fixes script.json and writes shots.json (what was changed). fix_shot() 
 (also used on the visual check's repairs); fallback() is the plain shot that always renders.
 """
 import difflib
+import math
 import re
 from functools import lru_cache
 
@@ -68,15 +69,22 @@ def catalogue() -> dict:
     """{"sets": {set: [marks]}, "poses": [...], "props": [...]} from the renderer's source."""
     sets_src = (REMOTION / "Sets.tsx").read_text()
     body = sets_src[sets_src.index("export const SETS"):] + (REMOTION / "MoreSets.tsx").read_text().split("export const MORE_SETS", 1)[-1]
-    sets = {}
-    for m in re.finditer(r"^\s*(\w+): \{.*?marks: M\(\{(.*?)\}\)", body, re.M):
-        sets[m.group(1)] = list(dict.fromkeys(BASE_MARKS + re.findall(r"(\w+): \[", m.group(2))))
+    sets, spots, seats = {}, {}, {}
+    num = r"(-?[\d.]+)"
+    base = re.search(r"const M = \(o[^)]*\) => \(\{(.*?)\.\.\.o\}\)", sets_src).group(1)
+    base_xy = {k: (float(x), float(z)) for k, x, z in re.findall(rf"(\w+): \[{num}, {num}", base)}
+    for m in re.finditer(r"^\s*(\w+): \{(.*?)marks: M\(\{(.*?)\}\)(.*)$", body, re.M):
+        name, own = m.group(1), m.group(3)
+        sets[name] = list(dict.fromkeys(BASE_MARKS + re.findall(r"(\w+): \[", own)))
+        spots[name] = {**base_xy, **{k: (float(x), float(z)) for k, x, z in re.findall(rf"(\w+): \[{num}, {num}", own)}}
+        st = re.search(r"seats: \{(.*?)\}", m.group(2) + m.group(4))
+        seats[name] = re.findall(r"(\w+): ", st.group(1)) if st else []
     poses = re.findall(r"'(\w+)'", re.search(r"export const POSES[^=]*=\s*\[(.*?)\];",
                                               (REMOTION / "Person.tsx").read_text(), re.S).group(1))
     props = re.findall(r"'(\w+)'", re.search(r"export const PROP_TYPES\s*=\s*\[(.*?)\];",
                                               (REMOTION / "Variety.tsx").read_text(), re.S).group(1))
     board = set(re.findall(r"^  (\w+)\(it, b", (SCENES / "board.html").read_text(), re.M)) or BOARD_TYPES
-    return {"sets": sets, "poses": poses, "props": props, "board": board}
+    return {"sets": sets, "spots": spots, "seats": seats, "poses": poses, "props": props, "board": board}
 
 
 def _closest(word, choices, default):
@@ -259,8 +267,19 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             if any(x["id"] == a["id"] for x in actors):
                 continue
             m = _closest(a.get("mark"), marks, "center")
-            if m in taken:   # two people on one spot would stand inside each other
-                free = [x for x in marks if x not in taken]
+            xy = cat["spots"].get(shot["set"], {})
+            near = lambda k: any(k in xy and q in xy and math.dist(xy[k], xy[q]) < .5 for q in taken) or k in taken
+            seats = cat["seats"].get(shot["set"], [])
+            sits = any(_closest(p, cat["poses"], "stand") in ("sit", "sit_slump") for p in [a.get("pose")] + [c.get("pose") for c in _dicts(a.get("then"))])
+            if sits and m not in seats and not a.get("walk"):
+                # sitting where there is nothing to sit on: on a free seat of the place, if it has one
+                # (else the renderer brings a chair)
+                free = [x for x in seats if not near(x)]
+                if free:
+                    notes.append(f"{a['id']} moved to {free[0]!r} (sits on it)")
+                    m = free[0]
+            if near(m):   # two people on (or right by) one spot would stand inside each other
+                free = [x for x in (seats if m in seats else []) + marks if not near(x)]   # a seat's sitter to another seat first
                 m = free[0] if free else m
                 notes.append(f"{a['id']} moved to {m!r} (spot taken)")
             taken.add(m)

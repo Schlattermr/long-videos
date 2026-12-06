@@ -4,7 +4,7 @@ import {AbsoluteFill, continueRender, delayRender, staticFile, useCurrentFrame, 
 import {ThreeCanvas} from '@remotion/three';
 import {useThree} from '@react-three/fiber';
 import {LowPerson, Look, Pose} from './lowpoly/Person';
-import {Cam, SETS, SetOpts, V3, groundAt} from './lowpoly/Sets';
+import {Cam, Chair, SETS, SetDef, SetOpts, V3, groundAt} from './lowpoly/Sets';
 import {Extras} from './lowpoly/Extras';
 import {Prop, PropSpec, PROP_FRAME} from './lowpoly/Variety';
 import {Dof} from './lowpoly/Dof';
@@ -187,14 +187,31 @@ const faceRot = (a: ActorSpec, x: number, z: number, base: number, cam: V3 | nul
 	if (a.face && all[a.face]) return Math.atan2(all[a.face][0] - x, all[a.face][1] - z);
 	return base;
 };
+const SEATED = (p?: string) => p === 'sit' || p === 'sit_slump';
+const poseAt = (a: ActorSpec, t: number): Pose => {
+	const ps = a.poses ?? [];
+	let k = 0; while (k + 1 < ps.length && t >= ps[k + 1][0]) k++;
+	return ps[k]?.[1] ?? 'stand';
+};
+// Where a mark puts someone at time t. A seat mark (a chair, a sofa) seats them on it; if they aren't
+// sitting then, they stand where the set says instead (beside it, not inside it), unless the seat is
+// all there is (a jet seat, the interrogation chairs): then they sit anyway.
+const spotOf = (set: SetDef, name: string | undefined, a: ActorSpec, t: number): {m: [number, number, number]; seat: boolean; only?: boolean} => {
+	const m = set.marks[name ?? 'center'] ?? set.marks.center;
+	const stand = name ? set.seats?.[name] : undefined;
+	if (stand === undefined) return {m, seat: false};
+	if (stand === null || SEATED(poseAt(a, t))) return {m, seat: true, only: stand === null};
+	return {m: [stand[0], stand[1], m[2]], seat: false};
+};
 const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Record<string, [number, number]>) => {
-	const marks = SETS[shot.set]?.marks ?? SETS.office.marks;
-	const m = a.pos ? [a.pos[0], a.pos[1], 0] : marks[a.mark ?? 'center'] ?? marks.center;
+	const set = SETS[shot.set] ?? SETS.office;
+	const here = a.pos ? {m: [a.pos[0], a.pos[1], 0] as [number, number, number], seat: false} : spotOf(set, a.mark, a, a.walk ? Math.min(t, a.walk.start - .01) : t);
+	const m = here.m;
 	let x = m[0], z = m[1];
 	if (a.walk) {
-		const to = marks[a.walk.to] ?? marks.center;
+		const dest = spotOf(set, a.walk.to, a, Math.max(t, a.walk.end + .01)), to = dest.m;
 		// To or from a mark behind furniture: go around it, through the set's clear lane.
-		const lane = SETS[shot.set]?.walkway;
+		const lane = set.walkway;
 		const pts: [number, number][] = [[m[0], m[1]]];
 		if (lane !== undefined && (m[1] < -1.2 || to[1] < -1.2)) pts.push([lane, m[1]], [lane, to[1]]);
 		pts.push([to[0], to[1]]);
@@ -209,11 +226,13 @@ const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Rec
 		// turning into the walk, and on arrival round to face where they should: a turn, not a snap
 		const dir = (i: number) => Math.atan2(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
 		const rot = walking ? lerpAngle(faceRot(a, m[0], m[1], m[2], cam, all), dir(k), smooth01((t - a.walk.start) / .4))
-			: u >= 1 ? lerpAngle(dir(lens.length - 1), faceRot(a, x, z, to[2], cam, all), smooth01((t - a.walk.end) / .5))
-			: faceRot(a, x, z, m[2], cam, all);
-		return {x, z, rot, walking};
+			: u >= 1 ? (dest.seat ? to[2] : lerpAngle(dir(lens.length - 1), faceRot(a, x, z, to[2], cam, all), smooth01((t - a.walk.end) / .5)))
+			: here.seat ? m[2] : faceRot(a, x, z, m[2], cam, all);
+		const at = walking ? null : u >= 1 ? dest : here;
+		return {x, z, rot, walking, seat: !!at?.seat, only: !!at?.only};
 	}
-	return {x, z, rot: faceRot(a, x, z, m[2], cam, all), walking: false};
+	// someone in a seat faces the way it does (a chair doesn't turn to the camera)
+	return {x, z, rot: here.seat ? m[2] : faceRot(a, x, z, m[2], cam, all), walking: false, seat: here.seat, only: !!here.only};
 };
 
 // Cameras are placed in front of the subject (the way they face), so a close-up never
@@ -437,13 +456,16 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					let k = 0; while (k + 1 < poses.length && t >= poses[k + 1][0]) k++;
 					// a walk blends in from the pose before it and out into the pose after it
 					const wk = a.walk, arrived = !!wk && !p.walking && t >= wk.end && poses[k][0] <= wk.end;
-					const pose: Pose = p.walking ? 'walk' : poses[k][1];
-					const from: Pose = p.walking ? poses[k][1] : arrived ? 'walk' : k ? poses[k - 1][1] : pose;
+					// on a seat that is all there is, they sit whatever the script says
+					const told = poses[k][1], pose: Pose = p.walking ? 'walk' : p.only && !SEATED(told) ? 'sit' : told;
+					const from: Pose = p.walking ? poses[k][1] : arrived ? 'walk' : p.only ? pose : k ? poses[k - 1][1] : pose;
+					// sitting where the set has no seat: a chair is brought for them (nobody sits on air)
+					const chair = !p.walking && SEATED(pose) && !p.seat;
 					const since = p.walking ? t - wk!.start : arrived ? t - wk!.end : t - poses[k][0];
 					const laughing = !!a.laugh && t >= a.laugh[0] && t < a.laugh[1];
 					const subject = shot.camera?.subject === a.id || actors.length === 1;
 					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, since / .6))} since={since}
-						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} /></group>;
+						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} />{chair ? <Chair p={[p.x, groundAt(set, p.x, p.z), p.z]} r={p.rot} /> : null}</group>;
 				})}
 				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={Object.values(spots)} /></group>
 				<Occlude cams={camSamples} {...occlusion(shot, spots, things)} />

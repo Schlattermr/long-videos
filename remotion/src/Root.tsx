@@ -1,6 +1,7 @@
 import React from 'react';
 import {Composition} from 'remotion';
 import {Segment, SegmentProps} from './Segment';
+import {MarkAudit} from './MarkAudit';
 
 const demo: SegmentProps = {
 	duration: 4,
@@ -8,7 +9,9 @@ const demo: SegmentProps = {
 	shots: [{start: 0, end: 4, set: 'office', camera: {preset: 'medium', subject: 'a'}, actors: [{id: 'a', mark: 'center', poses: [[0, 'stand'], [1.5, 'arms_up']]}]}],
 };
 
-export const Root: React.FC = () => (
+export const Root: React.FC = () => (<>
 	<Composition id="Segment" component={Segment} fps={30} width={1920} height={1080} durationInFrames={120} defaultProps={demo}
 		calculateMetadata={({props}) => ({durationInFrames: Math.max(1, Math.round(props.duration * 30))})} />
-);
+	{/* a check of the sets' marks, not a video: npx remotion still <bundle> MarkAudit out.png --props='{"set":"office"}' */}
+	<Composition id="MarkAudit" component={MarkAudit} fps={30} width={1920} height={1080} durationInFrames={1} defaultProps={{set: 'office'}} />
+</>);
