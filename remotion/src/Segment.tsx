@@ -69,13 +69,15 @@ const unitOf = (m: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => {
 	m.userData.unit = u;
 	return u;
 };
-const isProp = (o: THREE.Object3D): boolean => {
-	if (o.userData.isProp !== undefined) return o.userData.isProp;
-	let p: THREE.Object3D | null = o, v = false;
-	while (p) { if (p.userData.prop) { v = true; break; } p = p.parent; }
-	o.userData.isProp = v;
+// which of the story's props a mesh is part of (-1: none)
+const propOf = (o: THREE.Object3D): number => {
+	if (o.userData.propOf !== undefined) return o.userData.propOf;
+	let p: THREE.Object3D | null = o, v = -1;
+	while (p) { if (p.userData.propIdx !== undefined) { v = p.userData.propIdx; break; } p = p.parent; }
+	o.userData.propOf = v;
 	return v;
 };
+const isProp = (o: THREE.Object3D) => propOf(o) >= 0;
 // how deep into the picture the far side of a box goes: the most any corner lies along the view
 const _corner = new THREE.Vector3();
 const depthOf = (b: THREE.Box3, c: THREE.Vector3, f: THREE.Vector3) => {
@@ -88,7 +90,7 @@ const depthOf = (b: THREE.Box3, c: THREE.Vector3, f: THREE.Vector3) => {
 };
 const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _to = new THREE.Vector3();
 const _view = new THREE.PerspectiveCamera(), _pv = new THREE.Matrix4(), _bsize = new THREE.Vector3();
-const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: number; lens?: number}> = ({cams, targets, keep, margin = .45, lens}) => {
+const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number}> = ({cams, targets, keep, margin = .45, lens, keepProp}) => {
 	const {scene} = useThree();
 	React.useLayoutEffect(() => {
 		const meshes: THREE.Mesh[] = [];
@@ -126,6 +128,7 @@ const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: nu
 		for (const m of meshes) {
 			const owner = ownerOf(m);
 			if (owner && keep.includes(owner)) continue;
+			if (keepProp !== undefined && propOf(m) === keepProp) continue;   // what a detail shot is of
 			const g = m.geometry;
 			if (!g) continue;
 			if (!g.boundingBox) g.computeBoundingBox();
@@ -293,7 +296,7 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 };
 
 // What a shot must show (head and chest of its subjects) and who may stand in front of them.
-const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number}[] = []): {targets: V3[]; keep: string[]; margin?: number; lens?: number} => {
+const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number}[] = []): {targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number} => {
 	const c = shot.camera ?? {}, preset = c.preset ?? 'wide';
 	const set = SETS[shot.set] ?? SETS.office, g = (id: string) => groundAt(set, spots[id][0], spots[id][1]);
 	const body = (id: string): V3[] => [[spots[id][0], 1.45 + g(id), spots[id][1]], [spots[id][0], 1.1 + g(id), spots[id][1]]];
@@ -309,7 +312,7 @@ const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, thin
 		if (!th) return {targets: [], keep: []};
 		const h = th.size * .6;
 		const up = th.size * .4;
-		return {targets: [th.at, add(th.at, [h, 0, 0]), add(th.at, [-h, 0, 0]), add(th.at, [0, 0, h]), add(th.at, [0, 0, -h]), add(th.at, [0, up, 0]), add(th.at, [h * .7, up, 0]), add(th.at, [-h * .7, up, 0])], keep: [], margin: Math.max(.12, th.size * .5), lens: .15};   // (the table it is on stays)
+		return {targets: [th.at, add(th.at, [h, 0, 0]), add(th.at, [-h, 0, 0]), add(th.at, [0, 0, h]), add(th.at, [0, 0, -h]), add(th.at, [0, up, 0]), add(th.at, [h * .7, up, 0]), add(th.at, [-h * .7, up, 0])], keep: [], keepProp: things[c.prop ?? 0] ? c.prop ?? 0 : 0, margin: Math.max(.06, th.size * .15), lens: .15};   // (the table it is on stays: the camera looks down at it)
 	}
 	const who = [c.subject, preset === 'two_shot' ? c.other : undefined].filter((x): x is string => !!x && !!spots[x]);
 	const keep = [...who, ...(preset === 'over_shoulder' && c.other ? [c.other] : [])];
@@ -426,7 +429,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 				<Rig cam={cam} />
 				<Scene o={shot.opts ?? {}} t={t - shot.start} />
 				{look.tint ? <hemisphereLight args={[look.tint, look.tint, look.tintK ?? .25]} /> : null}
-				{props.map((p, i) => <Prop key={`p${i}`} p={p} t={t} />)}
+				{props.map((p, i) => <group key={`p${i}`} userData={{propIdx: i}}><Prop p={p} t={t} /></group>)}
 				{actors.filter((a) => cast[a.id]).map((a, i) => {
 					const p = place(shot, a, t, cam.pos, spots);
 					const poses = a.poses?.length ? a.poses : [[shot.start, 'stand']] as [number, Pose][];

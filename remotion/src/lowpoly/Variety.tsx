@@ -58,7 +58,7 @@ export const Prop: React.FC<{p: PropSpec; t: number}> = ({p, t}) => {
 		case 'sign': body = (<group><Box s={[.06, 1.6, .06]} p={[0, .8, 0]} c="#555" /><mesh position={[0, 1.7, 0]}><planeGeometry args={[1.4, .5]} /><meshBasicMaterial map={textTex(p.label ?? 'SALE', c, '#ffffff', 700, 250)} /></mesh></group>); break;
 		default: body = <Box s={[.3, .3, .3]} p={[0, .15, 0]} c={c} />;
 	}
-	return <group userData={{prop: true}} position={[p.pos[0], p.y ?? 0, p.pos[1]]} rotation={[0, p.rot ?? 0, 0]} scale={p.scale ?? 1}>{body}</group>;
+	return <group position={[p.pos[0], p.y ?? 0, p.pos[1]]} rotation={[0, p.rot ?? 0, 0]} scale={p.scale ?? 1}>{body}</group>;
 };
 
 // Something held in the right hand (drawn inside the forearm, at the hand).
