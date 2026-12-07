@@ -345,6 +345,9 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             if not t:
                 notes.append(f"dropped prop {p.get('type')!r}")
                 continue
+            if t == "servers" and shot["set"] in ("data_center", "server_room"):   # the room is racks already
+                notes.append("dropped a server rack in a room of them")
+                continue
             props.append(dict(p, type=t, at=_closest(p.get("at"), marks, "center")))
         shot["props"] = props
         # the insert on a word: of a prop that is in the scene, else none

@@ -19,7 +19,7 @@ import {MORE_SETS} from './MoreSets';
 export type SetOpts = {
 	time?: 'day' | 'dusk' | 'night' | 'evening'; accent?: string; sign?: string; screen?: string; wall?: string; ticker?: string;
 	lit?: number | [number, number][]; stacks?: number | [number, number][]; products?: string[]; signColor?: string;
-	floor?: string; variant?: number; road?: boolean;
+	floor?: string; variant?: number; road?: boolean; skyline?: boolean; upper?: string;
 	motif?: string;  // the concept set's idea: lock | chip | network | money | data  // per-episode floor colour and dressing seed (set by longform/looks.py)
 };
 export type V3 = [number, number, number];
@@ -285,6 +285,27 @@ const Store: SetDef['C'] = ({o}) => {
 			<D.ExitSign p={[6.9, 3.2, 1]} r={-Math.PI / 2} />
 			<D.Plant p={[-.2, 0, -4.0]} s={1.4} />
 			{[-3, 0, 3].map((x) => <mesh key={x} position={[x, 4.1, -1]} material={glow('#fff6dc')}><primitive object={rounded([1.4, .05, .4])} attach="geometry" /></mesh>)}
+			{[-3, 0, 3].map((x) => <mesh key={`f${x}`} position={[x, 4.1, 2.2]} material={glow('#fff6dc')}><primitive object={rounded([1.4, .05, .4])} attach="geometry" /></mesh>)}
+			{/* a store that's been dressed (episode 7's was three shelves and a counter): endcaps of
+			    stacked deals on the outer aisles, department signs over the fridges, posters on the side
+			    walls, a display table by the door, carts waiting in a corral, a mat at the till */}
+			{[-3.6, 3.6].map((x, k) => <group key={`e${x}`} position={[x, 0, .5]}>
+				<D.B s={[1.0, .12, .5]} p={[0, .06, 0]} c="#3a3d45" />
+				{[0, 1, 2].map((r) => [-.3, 0, .3].map((dx, n) => <D.B key={`${r}${n}`} s={[.27, .28, .4]} p={[dx, .27 + r * .29, 0]} c={pal[(r * 3 + n + k * 2) % pal.length]} rough={.5} />))}
+				<D.B s={[.04, .9, .04]} p={[0, 1.3, -.15]} c="#8a8f99" />
+				<Sign text={k ? 'DEALS' : 'SAVE'} p={[0, 1.6, -.12]} w={.9} h={.32} bg="#e63946" ink="#ffffff" />
+			</group>)}
+			<Sign text="FRESH" p={[-5.3, 2.75, -4.38]} w={2} h={.4} bg="#2a9d8f" ink="#ffffff" />
+			<Sign text="DAIRY" p={[5.3, 2.75, -4.38]} w={2} h={.4} bg="#457b9d" ink="#ffffff" />
+			{[[-6.88, -1, Math.PI / 2, 3], [-6.88, 1.6, Math.PI / 2, 4], [6.88, -1.4, -Math.PI / 2, 5]].map(([x, z, r, sd]) => <D.Frame key={`p${z}`} p={[x, 2.1, z]} r={r} w={1.1} h={1.4} c="#1b1b22" art={o.accent ?? '#e9c46a'} seed={sd} />)}
+			<group position={[-5.3, 0, 1.8]}>
+				<D.Table w={1.3} d={.8} h={.8} c="#d8cfc0" leg="#8a8f99" />
+				{[[-.35, -.15], [0, .1], [.35, -.1], [-.15, .2], [.25, .22]].map(([x, z], n) => <D.B key={n} s={[.24, .18 + (n % 2) * .08, .18]} p={[x, .89 + (n % 2) * .04, z]} c={pal[(n + 3) % pal.length]} rough={.5} />)}
+				<Sign text="NEW" p={[0, 1.45, -.3]} w={.7} h={.28} bg={o.accent ?? '#1b3f99'} ink={o.signColor ?? '#ffd23f'} />
+				<D.B s={[.03, .4, .03]} p={[0, 1.15, -.3]} c="#8a8f99" />
+			</group>
+			{[0, 1, 2].map((k) => <group key={`k${k}`} position={[6.1, 0, 2.2 + k * .28]} rotation={[0, Math.PI / 2, 0]}><Prop p={{type: 'cart', pos: [0, 0]}} t={0} /></group>)}
+			<D.B s={[2, .012, 1]} p={[1.6, .006, 2.05]} c="#2a2c33" />
 		</group>
 	);
 };
@@ -335,7 +356,7 @@ const Street: SetDef['C'] = ({o}) => {
 				<Box s={[60, .02, 2.6]} p={[0, .01, -3.9]} c={night ? '#1d2235' : '#4a4f5a'} />
 				{[-6, -3.5, -1, 1.5, 4, 6.5].map((x) => <Box key={x} s={[.9, .021, .12]} p={[x, .02, -3.9]} c="#c9b46a" />)}
 			</> : null}
-			{[-5, 5].map((x) => (
+			{o.skyline === false ? null : [-5, 5].map((x) => (
 				<group key={x} position={[x, 0, -2.5]} rotation={[0, Math.PI, 0]}>
 					<D.StreetLamp on={night} />
 					{night ? <pointLight position={[0, 2.8, .66]} intensity={7} distance={7} color="#ffbf6b" /> : null}
@@ -351,8 +372,8 @@ const Street: SetDef['C'] = ({o}) => {
 				{[-.4, 1.4].map((x) => <D.ParkingMeter key={x} p={[x, .12, -5.45]} r={Math.PI} />)}
 				{[7.6, 8.4].map((x) => <D.Bollard key={x} p={[x, .12, -5.45]} />)}
 			</> : null}
-			<Tree p={[-3, 0, -2.55]} /><Tree p={[2.4, 0, -2.55]} s={1.2} /><Tree p={[6.5, 0, -2.55]} s={.9} />
-			<Skyline tower={o.sign === undefined && road} lit={(o.time ?? 'night') !== 'day'} />
+			{o.skyline === false ? null : <><Tree p={[-3, 0, -2.55]} /><Tree p={[2.4, 0, -2.55]} s={1.2} /><Tree p={[6.5, 0, -2.55]} s={.9} /></>}
+			{o.skyline === false ? null : <Skyline tower={o.sign === undefined && road} lit={(o.time ?? 'night') !== 'day'} />}
 		</group>
 	);
 };
@@ -361,8 +382,14 @@ const Storefront: SetDef['C'] = ({o, t}) => {
 	const on = kf(o.lit, t, 1);
 	return (
 		<group>
-			<Street o={{time: o.time ?? 'night', road: false}} t={t} />
+			{/* the store is one shop in a street of them (the neighbours either side, flats above it),
+			    not a box alone in front of a far skyline (episode 7) */}
+			<Street o={{time: o.time ?? 'night', road: false, skyline: false}} t={t} />
+			<D.ShopRow z={-2.45} night={(o.time ?? 'night') !== 'day'} seed={(o.variant ?? 0) + 7} gap={3.5} pavement={false} />
 			<Box s={[7, 2.8, 2.5]} p={[0, 1.4, -3.2]} c={o.wall ?? '#2b3350'} />
+			<Box s={[7, 3.6, 2.5]} p={[0, 4.6, -3.2]} c={o.upper ?? '#6b5a52'} />
+			<Box s={[7.1, .2, 2.6]} p={[0, 6.45, -3.2]} c="#2a2c33" />
+			{[3.7, 5.2].map((y) => [-2.4, -.8, .8, 2.4].map((x, k) => <mesh key={`${y}${x}`} position={[x, y, -1.94]} material={glow((o.time ?? 'night') !== 'day' && (k + y) % 3 < 2 ? '#ffd9a0' : '#1c2433')}><planeGeometry args={[.8, .95]} /></mesh>))}
 			<mesh position={[-.6, 1.1, -1.94]} material={flat('#000000', '#33467a')}><planeGeometry args={[4.2, 1.5]} /></mesh>
 			<D.WindowFrame w={4.2} h={1.5} p={[-.6, 1.1, -1.91]} c="#d8d2c4" panes={3} />
 			<D.B s={[1.0, 1.9, .06]} p={[2.3, .95, -1.94]} c="#1c2230" /><D.B s={[.06, .2, .04]} p={[1.95, 1.0, -1.89]} c="#c9ccd2" />
@@ -370,6 +397,10 @@ const Storefront: SetDef['C'] = ({o, t}) => {
 			<D.B s={[6.2, .05, .7]} p={[0, 1.98, -1.62]} c={o.accent ?? '#123a9c'} rx={.32} />
 			{[-.6, .6, -1.8, 1.8].map((x) => <D.Cy key={x} r={.06} h={.2} p={[x - .6, .45, -2.05]} c={['#e63946', '#e9c46a', '#2a9d8f', '#f4a261'][Math.abs(Math.round(x * 2)) % 4]} />)}
 			<D.Plant p={[-3.2, 0, -1.75]} s={1.2} /><D.Plant p={[3.2, 0, -1.75]} s={1.2} />
+			{[-6.9, 6.9].map((x) => <group key={x} position={[x, 0, -1.7]}>
+				<D.StreetLamp on={(o.time ?? 'night') === 'night'} />
+				{(o.time ?? 'night') === 'night' ? <pointLight position={[0, 2.8, .66]} intensity={7} distance={7} color="#ffbf6b" /> : null}
+			</group>)}
 			<Sign text={o.sign ?? 'STORE'} p={[0, 2.35, -1.93]} w={5} h={1} bg={o.accent ?? '#123a9c'} ink={o.signColor ?? '#ffd23f'} on={on} />
 		</group>
 	);
@@ -501,28 +532,115 @@ const Home: SetDef['C'] = ({o, t}) => (
 	</group>
 );
 
-const City: SetDef['C'] = ({o}) => {
-	const night = (o.time ?? 'dusk') === 'night';
-	const ref = React.useRef<THREE.InstancedMesh>(null);
-	const N = 30;
-	React.useLayoutEffect(() => {
-		seed = 31; const mesh = ref.current!; const m = new THREE.Matrix4(); let k = 0;
-		const cols = ['#3a4566', '#46507a', '#2f3858', '#55608a'];
+// A downtown from the air, model-sized: a grid of blocks on streets, each block built up with a few
+// buildings of their own kind (glass towers with crowns, brick mid-rises with water tanks, low shops,
+// a park), windows on every face that light up at night, street lights and traffic. (Episode 7's
+// city was a field of plain rounded blocks, and black at night.)
+const CITY_BAY = .3, CITY_FLOOR = .35, CITY_TILE: [number, number] = [8, 8];
+const cityTex = new Map<string, [THREE.CanvasTexture, THREE.CanvasTexture]>();
+// one wall's worth of windows (8 bays by 8 floors), painted in the building's own colour; and its
+// glow: the windows lit at night (a share of them, at random)
+const facade = (wall: string, glassC: string, kind: string, lit: number) => {
+	const k = [wall, glassC, kind, lit].join('|');
+	if (cityTex.has(k)) return cityTex.get(k)!;
+	const [nx, ny] = CITY_TILE, cw = 32, ch = 36, W = nx * cw, H = ny * ch;
+	const a = document.createElement('canvas'), b = document.createElement('canvas'); a.width = b.width = W; a.height = b.height = H;
+	const g = a.getContext('2d')!, e = b.getContext('2d')!;
+	g.fillStyle = wall; g.fillRect(0, 0, W, H); e.fillStyle = '#000'; e.fillRect(0, 0, W, H);
+	let r = 97 + kind.length * 13 + Math.round(lit * 100); const rn = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+	for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+		const [wx, wy, ww, wh] = kind === 'glass' ? [x * cw + 2, y * ch + 3, cw - 4, ch - 8] : kind === 'brick' ? [x * cw + 8, y * ch + 8, cw - 16, ch - 15] : [x * cw + 5, y * ch + 6, cw - 10, ch - 12];
+		g.fillStyle = glassC; g.fillRect(wx, wy, ww, wh);
+		g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(wx, wy, ww, wh * .35);
+		if (rn() < lit) { e.fillStyle = ['#ffd58a', '#ffe9b8', '#cfe6ff'][Math.floor(rn() * 3)]; e.fillRect(wx, wy, ww, wh); }
+	}
+	if (kind === 'glass') { g.fillStyle = 'rgba(0,0,0,.25)'; for (let y = 0; y < ny; y++) g.fillRect(0, y * ch + ch - 5, W, 3); }
+	const t1 = new THREE.CanvasTexture(a), t2 = new THREE.CanvasTexture(b);
+	for (const t of [t1, t2]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; }
+	cityTex.set(k, [t1, t2]); return [t1, t2];
+};
+// a box whose sides carry the facade at true scale (a window every 30 cm, a floor every 35), starting
+// at a different place in the pattern on each building
+const towerGeo = (w: number, h: number, d: number, off: number) => {
+	const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv as THREE.BufferAttribute;
+	const tw = CITY_TILE[0] * CITY_BAY, th = CITY_TILE[1] * CITY_FLOOR;
+	for (let f = 0; f < 6; f++) {
+		if (f === 2 || f === 3) continue;  // roof and underside: plain
+		const across = f < 2 ? d : w;
+		for (let v = 0; v < 4; v++) { const i = f * 4 + v; uv.setXY(i, uv.getX(i) * across / tw + off, uv.getY(i) * h / th + off * 2.3); }
+	}
+	uv.needsUpdate = true; return geo;
+};
+type Bld = {x: number; z: number; w: number; d: number; h: number; kind: 'glass' | 'brick' | 'stone' | 'shop'; c: number; crown: boolean; tank: boolean; mast: boolean; off: number};
+const CITY_WALLS: Record<string, string[]> = {glass: ['#3d5a80', '#2f4b6e', '#4a6f8f', '#355070'], brick: ['#8a4b3a', '#7a4a3a', '#9a5a44'], stone: ['#b8ad98', '#a89f8e', '#c9bfa8', '#9c9a94'], shop: ['#d8cfc0', '#c4b7a0', '#9fb0a0']};
+const CITY_GLASS: Record<string, string> = {glass: '#9fc3e0', brick: '#2c3442', stone: '#3a4656', shop: '#4a5a6a'};
+const City: SetDef['C'] = ({o, t}) => {
+	const time = o.time ?? 'dusk', night = time === 'night' || time === 'evening', lit = time === 'day' ? 0 : time === 'dusk' ? .25 : .55;
+	const N = 11, PITCH = 4.2, BLOCK = 3;
+	const {blds, parks} = useMemo(() => {
+		seed = 31; const blds: Bld[] = [], parks: [number, number][] = [];
 		for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
-			const x = (i - N / 2) * 1.6, z = (j - N / 2) * 1.6; const c = Math.exp(-(x * x + z * z) / 220);
-			const h = .4 + rnd() * 1.6 + c * 9 * rnd();
-			m.compose(new THREE.Vector3(x, h / 2, z), new THREE.Quaternion(), new THREE.Vector3(1, h, 1));
-			mesh.setMatrixAt(k, m); mesh.setColorAt(k, new THREE.Color(cols[k % 4])); k++;
+			const cx = (i - (N - 1) / 2) * PITCH, cz = (j - (N - 1) / 2) * PITCH, core = Math.exp(-(cx * cx + cz * cz) / 160);
+			if ((i === 3 && j === 6) || (i === 7 && j === 3) || (i === 8 && j === 8)) { parks.push([cx, cz]); continue; }
+			const mk = (x: number, z: number, w: number, d: number) => {
+				const tall = core * (4 + rnd() * 6) + rnd() * 1.2, h = Math.max(.5, tall + .4);
+				const kind: Bld['kind'] = h > 4.5 ? 'glass' : h > 2.2 ? (rnd() < .5 ? 'brick' : 'stone') : rnd() < .5 ? 'shop' : 'brick';
+				blds.push({x, z, w, d, h: Math.round(h / CITY_FLOOR) * CITY_FLOOR + .1, kind, c: Math.floor(rnd() * 4), crown: kind === 'glass' && rnd() < .7, tank: kind === 'brick' && h > 1.2 && rnd() < .6, mast: h > 7.5, off: rnd()});
+			};
+			const split = core > .45 && rnd() < .6 ? 1 : rnd() < .5 ? 2 : 4, q = BLOCK / 2 - .05;
+			if (split === 1) mk(cx, cz, BLOCK - .2, BLOCK - .2);
+			else if (split === 2) { mk(cx - BLOCK / 4, cz, q, BLOCK - .2); mk(cx + BLOCK / 4, cz, q, BLOCK - .2); }
+			else for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) mk(cx + dx * BLOCK / 4, cz + dz * BLOCK / 4, q - .05, q - .05);
 		}
-		mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+		return {blds, parks};
 	}, []);
+	const mats = useMemo(() => blds.map((b) => {
+		const wall = CITY_WALLS[b.kind][b.c % CITY_WALLS[b.kind].length], [map, em] = facade(wall, CITY_GLASS[b.kind], b.kind, lit);
+		const side = new THREE.MeshStandardMaterial({map, emissiveMap: em, emissive: new THREE.Color(night ? '#ffffff' : '#a0a0a0'), emissiveIntensity: night ? 1.3 : .6, roughness: b.kind === 'glass' ? .35 : .8, metalness: b.kind === 'glass' ? .25 : 0});
+		const roof = new THREE.MeshStandardMaterial({color: b.kind === 'glass' ? '#5c6470' : '#6e6a66', roughness: .9});
+		return [side, side, roof, roof, side, side];
+	}), [blds, lit, night]);
+	const geos = useMemo(() => blds.map((b) => towerGeo(b.w, b.h, b.d, b.off)), [blds]);
+	const span = N * PITCH, half = span / 2;
+	// traffic: cars running both ways along a few of the streets, wrapping round at the edge of town
+	const cars = Array.from({length: 18}, (_, k) => {
+		const along = k % 2 === 0, lane = ((k * 5) % (N - 1)) - (N - 2) / 2, dir = k % 4 < 2 ? 1 : -1;
+		const s = ((k * 7.3 + t * (1.6 + (k % 3) * .4) * dir) % span + span) % span - half;
+		const line = lane * PITCH, side = dir * .28;
+		return {p: (along ? [s, 0, line + side] : [line - side, 0, s]) as V3, r: along ? (dir > 0 ? 0 : Math.PI) : (dir > 0 ? -Math.PI / 2 : Math.PI / 2), c: ['#c1272d', '#e9e4da', '#1d4e89', '#2a2c33', '#e9c46a', '#8a8f99'][k % 6]};
+	});
 	return (
 		<group>
-			<Bg c={SKY[o.time ?? 'dusk']} />
-			<Fog c={SKY[o.time ?? 'dusk']} near={15} far={55} />
-			<Light time={o.time ?? 'dusk'} />
-			<Floor c={night ? '#1d2235' : '#6b7080'} s={120} />
-			<instancedMesh ref={ref} args={[undefined, undefined, N * N]} castShadow><primitive object={rounded([1, 1, 1])} attach="geometry" /><meshStandardMaterial roughness={.72} /></instancedMesh>
+			<Bg c={SKY[time]} />
+			<Fog c={SKY[time]} near={22} far={70} />
+			<Light time={time} />
+			{night ? <hemisphereLight args={['#8fa2e0', '#3a3050', .9]} /> : null}
+			<Floor c={night ? '#2a2f42' : '#55595f'} s={140} />
+			{/* the streets' centre lines */}
+			{Array.from({length: N - 1}, (_, k) => (k - (N - 2) / 2) * PITCH).map((l) => <React.Fragment key={l}>
+				<Box s={[span, .01, .05]} p={[0, .012, l]} c="#c9b46a" /><Box s={[.05, .01, span]} p={[l, .012, 0]} c="#c9b46a" />
+			</React.Fragment>)}
+			{/* pavements, a block each */}
+			{Array.from({length: N * N}, (_, k) => { const i = Math.floor(k / N), j = k % N; return <Box key={`p${k}`} s={[BLOCK + .5, .08, BLOCK + .5]} p={[(i - (N - 1) / 2) * PITCH, .04, (j - (N - 1) / 2) * PITCH]} c={night ? '#4a4f62' : '#a3a6ad'} />; })}
+			{blds.map((b, k) => <group key={k} position={[b.x, .08, b.z]}>
+				<mesh position={[0, b.h / 2, 0]} geometry={geos[k]} material={mats[k]} castShadow receiveShadow />
+				<Box s={[b.w + .06, .08, b.d + .06]} p={[0, b.h + .04, 0]} c="#3a3d45" />
+				{b.crown ? <Box s={[b.w * .6, .5, b.d * .6]} p={[0, b.h + .33, 0]} c={CITY_WALLS.glass[(b.c + 1) % 4]} /> : null}
+				{b.mast ? <Box s={[.05, 1.6, .05]} p={[0, b.h + 1.3, 0]} c="#c9ccd2" /> : null}
+				{b.mast && night ? <mesh position={[0, b.h + 2.15, 0]} material={glow('#ff4040')}><sphereGeometry args={[.06, 8, 6]} /></mesh> : null}
+				{b.tank ? <D.Cy r={.14} h={.3} p={[b.w * .2, b.h + .35, -b.d * .2]} c="#7a5230" /> : null}
+				{b.kind !== 'shop' && b.w > 1 ? <Box s={[.3, .18, .22]} p={[-b.w * .22, b.h + .17, b.d * .2]} c="#9aa0aa" /> : null}
+				{b.kind === 'shop' ? <Box s={[b.w + .02, .12, b.d + .02]} p={[0, .55, 0]} c={['#c1272d', '#1d4e89', '#2a6b4f', '#e9c46a'][b.c]} /> : null}
+			</group>)}
+			{parks.map(([x, z]) => <group key={`k${x}${z}`} position={[x, .09, z]}>
+				<Box s={[BLOCK, .02, BLOCK]} p={[0, 0, 0]} c="#4f8a4a" />
+				<Box s={[.18, .021, BLOCK]} p={[0, .002, 0]} c="#c9bfa8" /><Box s={[BLOCK, .021, .18]} p={[0, .002, 0]} c="#c9bfa8" />
+				{[[-.8, -.8], [.8, -.9], [-.9, .7], [.7, .8], [-.3, -1.2], [1.1, .1]].map(([a, c], n) => <Tree key={n} p={[a, 0, c]} s={.55} />)}
+			</group>)}
+			{/* street lights at the corners of every block, lit after dark */}
+			{night ? Array.from({length: N * N}, (_, k) => { const i = Math.floor(k / N), j = k % N, x = (i - (N - 1) / 2) * PITCH + BLOCK / 2 + .2, z = (j - (N - 1) / 2) * PITCH + BLOCK / 2 + .2;
+				return <mesh key={`l${k}`} position={[x, .45, z]} material={glow('#ffcf7a')}><sphereGeometry args={[.07, 6, 5]} /></mesh>; }) : null}
+			{cars.map((c, k) => <group key={`c${k}`} position={c.p} rotation={[0, c.r, 0]} scale={.38}><D.Car c={c.c} night={night} /></group>)}
 		</group>
 	);
 };
@@ -547,11 +665,42 @@ const MapRoom: SetDef['C'] = ({o, t}) => {
 			<hemisphereLight args={['#8a9bdc', '#120f1c', .7]} />
 			<directionalLight position={[2, 7, 3]} intensity={.9} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} />
 			<pointLight position={[0, 2.6, -1.2]} intensity={(2 + 10 * lit) * 2.5} distance={12} color={o.accent ?? '#ffc94a'} />   {/* (above the map: at 1.2 m it sat inside whoever stood on the centre mark) */}
-			<Floor c="#151a2c" />
+			<Floor c="#151a2c" kind="tile" />
+			{/* the stores stand on a map (land, a river, the roads between them) set into a lit table
+			    edge, in an operations room: screens on the back wall, consoles either side. (Episode 7's
+			    were dots in the dark.) */}
+			<mesh rotation={[-Math.PI / 2, 0, 0]} position={[-.1, .012, -1.9]} material={mapBaseMat()}><planeGeometry args={[9.8, 6.1]} /></mesh>
+			{[[0, -5.0, 10.2, .3], [0, 1.2, 10.2, .3]].map(([x, z, w, d]) => <D.B key={`r${z}`} s={[w, .16, d]} p={[x - .1, .08, z]} c="#2a3048" />)}
+			{[-5.1, 4.9].map((x) => <D.B key={`s${x}`} s={[.3, .16, 6.5]} p={[x, .08, -1.9]} c="#2a3048" />)}
+			<mesh position={[-.1, .165, 1.36]} material={glow(o.accent ?? '#ffc94a')}><boxGeometry args={[10.2, .015, .02]} /></mesh>
 			<instancedMesh ref={ref} args={[undefined, undefined, N]} castShadow><primitive object={rounded([.18, .14, .18])} attach="geometry" /><meshStandardMaterial roughness={.72} /></instancedMesh>
+			<D.B s={[16, 4, .2]} p={[0, 2, -6.4]} c="#1c2236" />
+			{[-4.2, 0, 4.2].map((x, k) => <D.Screen key={`w${x}`} p={[x, 2.3, -6.28]} w={3.4} h={1.9} map={chartTex(k + 11, k === 1, k === 1 ? '#ff5a5a' : '#ffc94a')} />)}
+			{[-6.6, 6.6].map((x) => <D.ControlPanel key={`c${x}`} p={[x, 0, -2]} r={x < 0 ? Math.PI / 2 : -Math.PI / 2} t={t} />)}
+			{[-1, 1].map((sx) => <D.Pendant key={`l${sx}`} p={[sx * 2.6, 5.5, -1.9]} drop={1.2} kind="bowl" c="#2a2c33" glow="#fff1d0" light={2} />)}
 		</group>
 	);
 };
+// the land under the map room's stores: green-grey land, a river, a lake, a grid of roads
+let _mapBase: THREE.CanvasTexture | null = null;
+const mapBaseTex = () => {
+	if (_mapBase) return _mapBase;
+	const W = 1024, H = 640, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d')!;
+	g.fillStyle = '#26324a'; g.fillRect(0, 0, W, H);
+	let r = 4711; const rn = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+	for (let k = 0; k < 40; k++) { g.fillStyle = ['#2c3a52', '#2a3650', '#30405a'][k % 3]; g.beginPath(); g.ellipse(rn() * W, rn() * H, 60 + rn() * 140, 40 + rn() * 90, rn() * 3, 0, Math.PI * 2); g.fill(); }
+	g.strokeStyle = '#163a66'; g.lineWidth = 26; g.lineCap = 'round'; g.beginPath(); g.moveTo(-20, H * .7);
+	g.bezierCurveTo(W * .25, H * .5, W * .45, H * .95, W * .7, H * .6); g.bezierCurveTo(W * .82, H * .45, W * .9, H * .2, W + 20, H * .15); g.stroke();
+	g.fillStyle = '#163a66'; g.beginPath(); g.ellipse(W * .18, H * .22, 80, 46, .3, 0, Math.PI * 2); g.fill();
+	g.strokeStyle = 'rgba(200,210,235,.18)'; g.lineWidth = 3;
+	for (let x = 0; x <= W; x += W / 10) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+	for (let y = 0; y <= H; y += H / 6) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+	g.strokeStyle = 'rgba(230,200,120,.35)'; g.lineWidth = 6; g.beginPath(); g.moveTo(0, H * .35); g.lineTo(W * .4, H * .42); g.lineTo(W, H * .8); g.stroke();
+	g.beginPath(); g.moveTo(W * .55, 0); g.lineTo(W * .5, H); g.stroke();
+	_mapBase = new THREE.CanvasTexture(cv); _mapBase.colorSpace = THREE.SRGBColorSpace; _mapBase.anisotropy = 8; return _mapBase;
+};
+let _mapMat: THREE.MeshStandardMaterial | null = null;
+const mapBaseMat = () => (_mapMat ??= new THREE.MeshStandardMaterial({map: mapBaseTex(), roughness: .9}));
 
 const Courtroom: SetDef['C'] = ({o}) => (
 	<group>
@@ -753,26 +902,92 @@ const DataCenter: SetDef['C'] = ({t}) => (
 	</group>
 );
 
-const Port: SetDef['C'] = ({o, t}) => (
-	<group>
-		<Bg c={SKY[o.time ?? 'dusk']} />
-		<Fog c={SKY[o.time ?? 'dusk']} near={20} far={60} />
-		<Light time={o.time ?? 'dusk'} />
-		<Floor c="#6a6e76" s={80} />
-		<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, .02, -9]} material={flat('#2a4a6a')}><planeGeometry args={[80, 10]} /></mesh>
-		{Array.from({length: 18}, (_, i) => <group key={i} position={[-9 + (i % 6) * 3.4, Math.floor(i / 6) * .8, -5.5 - (i % 3) * .3]}><D.Container c={['#c1272d', '#1d4e89', '#e9c46a', '#2a9d8f', '#f4a261', '#6a4c93'][(i * 7) % 6]} /></group>)}
-		<group position={[4, 0, -6]}><Box s={[.4, 7, .4]} p={[-1.5, 3.5, 0]} c="#e0b23a" /><Box s={[.4, 7, .4]} p={[1.5, 3.5, 0]} c="#e0b23a" /><Box s={[6, .4, .5]} p={[0, 7, 0]} c="#e0b23a" />
-			<group position={[Math.sin(t * .4) * 2, 6, 0]}><Box s={[.05, 2 + Math.sin(t * .7), .05]} p={[0, -1, 0]} c="#222" /><Box s={[2.4, 1, 1]} p={[0, -2.6 - Math.sin(t * .7), 0]} c="#2a9d8f" /></group></group>
-		<Box s={[18, 2.5, 4]} p={[-2, 1, -11]} c="#2b2f3a" />
-		<Box s={[18.1, .4, 4.1]} p={[-2, .2, -11]} c="#8c2f39" />
-		<Box s={[3, 3.2, 3]} p={[-8, 3.8, -11]} c="#e9e4da" />
-		{Array.from({length: 5}, (_, i) => <mesh key={i} position={[-9.2 + i * .6, 4.6, -9.49]} material={glow('#ffd9a0')}><planeGeometry args={[.4, .3]} /></mesh>)}
-		<D.Cy r={.5} h={1.6} p={[-5.6, 3.2, -11]} c="#c1272d" />
-		{Array.from({length: 4}, (_, i) => <group key={`s${i}`} position={[-3 + i * 3, 2.25, -11]}><D.Container c={['#1d4e89', '#e9c46a', '#2a9d8f', '#c1272d'][i]} /></group>)}
-		{[-7, -3, 1, 5].map((x) => <D.Bollard key={x} p={[x, 0, -3.8]} c="#e9c46a" />)}
-		<D.Pipe p={[0, .15, -3.95]} len={18} c="#3a3d45" r={.05} />
-	</group>
+// A container port: a ship at the quay, a ship-to-shore crane over the gap between them, the yard of
+// stacks behind. The crane unloads one box and loads it back, in turn: up past everything, across,
+// and down into the empty lane under the crane (episode 7's crane swung its box through the stacks).
+const K = 2.6;  // a Container (2 m) at 5.2 m long, 2.1 m tall: the size of a real twenty-foot box
+const CH = .8 * K, SHIP_DECK = 3, PICK_Z = -14.5, DROP_Z = -8, LIFT = 9.4, HOOK_TOP = 11.6;
+const ease = (a: number) => a * a * (3 - 2 * a);
+const seg = (u: number, a: number, b: number) => ease(Math.min(1, Math.max(0, (u - a) / (b - a))));
+// where the spreader is (z, height of its underside) and where the box is, a time u along one 12 s
+// unload; a load is the same played backwards
+const craneAt = (u: number) => {
+	const slot = SHIP_DECK + CH * 2;  // the box sits third on the ship's stack
+	if (u < 1.5) return {z: PICK_Z, y: HOOK_TOP + (slot + CH - HOOK_TOP) * seg(u, 0, 1.5), box: [PICK_Z, slot] as [number, number]};
+	if (u < 4) { const b = slot + (LIFT - slot) * seg(u, 1.5, 4); return {z: PICK_Z, y: b + CH, box: [PICK_Z, b] as [number, number]}; }
+	if (u < 8) { const z = PICK_Z + (DROP_Z - PICK_Z) * seg(u, 4, 8); return {z, y: LIFT + CH, box: [z, LIFT] as [number, number]}; }
+	if (u < 10.5) { const b = LIFT * (1 - seg(u, 8, 10.5)); return {z: DROP_Z, y: b + CH, box: [DROP_Z, b] as [number, number]}; }
+	return {z: DROP_Z, y: CH + (HOOK_TOP - CH) * seg(u, 10.5, 12), box: [DROP_Z, 0] as [number, number]};
+};
+const BOX_C = ['#c1272d', '#1d4e89', '#e9c46a', '#2a9d8f', '#f4a261', '#6a4c93', '#3a6b35', '#8c5a3a'];
+const Stack: React.FC<{p: V3; n: number; c: number}> = ({p, n, c}) => (
+	<group position={p}>{Array.from({length: n}, (_, k) => <group key={k} position={[0, k * CH, 0]} scale={K}><D.Container c={BOX_C[(c + k * 3) % BOX_C.length]} /></group>)}</group>
 );
+const Port: SetDef['C'] = ({o, t}) => {
+	const night = (o.time ?? 'dusk') === 'night', cyc = t % 24, cr = craneAt(cyc < 12 ? cyc : 24 - cyc);
+	const CX = 3;  // the crane's centre line
+	return (
+		<group>
+			<Bg c={SKY[o.time ?? 'dusk']} />
+			<Fog c={SKY[o.time ?? 'dusk']} near={25} far={75} />
+			<Light time={o.time ?? 'dusk'} />
+			<Floor c="#6a6e76" s={90} />
+			{/* the quay: concrete to its edge, then water */}
+			<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, .03, -32]} material={flat('#23415e')}><planeGeometry args={[120, 41]} /></mesh>
+			<Box s={[120, .12, .35]} p={[0, .06, -11.45]} c="#e9c46a" />
+			{[-12, -6, 0, 6, 12].map((x) => <D.Bollard key={`m${x}`} p={[x + 1.5, 0, -11.1]} c="#2a2c33" />)}
+			{/* painted lanes on the apron, the drop box marked under the crane */}
+			<Box s={[60, .012, .12]} p={[0, .015, -2.6]} c="#d9d9d9" />
+			<Box s={[60, .012, .12]} p={[0, .015, -10.4]} c="#d9d9d9" />
+			{[[CX - 2.9, DROP_Z], [CX + 2.9, DROP_Z]].map(([x, z]) => <Box key={x} s={[.12, .013, 2.4]} p={[x, .016, z]} c="#e9c46a" />)}
+			{/* the ship alongside: a hull, a bridge, its deck stacked with boxes */}
+			<group position={[0, 0, -15.5]}>
+				<Box s={[30, SHIP_DECK + 1, 5.4]} p={[-2, (SHIP_DECK - 1) / 2, 0]} c="#2b2f3a" />
+				<Box s={[30.1, .7, 5.5]} p={[-2, -.4, 0]} c="#8c2f39" />
+				<Box s={[30.1, .12, 5.5]} p={[-2, SHIP_DECK + .06, 0]} c="#c9ccd2" />
+				<Box s={[4, 5, 5]} p={[-14, SHIP_DECK + 2.5, 0]} c="#e9e4da" />
+				<Box s={[4.4, .3, 5.4]} p={[-14, SHIP_DECK + 5.15, 0]} c="#c9ccd2" />
+				{Array.from({length: 6}, (_, i) => <mesh key={i} position={[-15.6 + i * .64, SHIP_DECK + 4.2, 2.51]} material={glow('#ffd9a0')}><planeGeometry args={[.45, .35]} /></mesh>)}
+				<D.Cy r={.7} h={2.2} p={[-11.4, SHIP_DECK + 1.1, 0]} c="#c1272d" />
+				{[-8.4, -2.9, 2.6, 8.1].map((x, i) => [-1, 1].map((r) => {
+					// the box the crane takes stands third on the stack at the crane's line
+					const n = x === 2.6 && r === 1 ? 2 : [3, 2, 3, 1][(i + (r > 0 ? 1 : 0)) % 4];
+					return <Stack key={`${x}${r}`} p={[x + (x === 2.6 ? CX - 2.6 : 0), SHIP_DECK, r * 1.05 + (PICK_Z + 15.5 - 1.05)]} n={n} c={i * 2 + (r > 0 ? 1 : 0)} />;
+				}))}
+			</group>
+			{/* the ship-to-shore crane: four legs, a boom out over the ship, a trolley running along it */}
+			<group position={[CX, 0, 0]}>
+				{[-3.4, 3.4].map((x) => [-5.6, -11.1].map((z) => <Box key={`${x}${z}`} s={[.45, 13, .45]} p={[x, 6.5, z]} c="#e0b23a" />))}
+				{[-3.4, 3.4].map((x) => <Box key={`b${x}`} s={[.4, .4, 5.9]} p={[x, 1.4, -8.35]} c="#e0b23a" />)}
+				{[-5.6, -11.1].map((z) => <Box key={`c${z}`} s={[7.2, .5, .5]} p={[0, 12.6, z]} c="#e0b23a" />)}
+				{[-.7, .7].map((x) => <Box key={`g${x}`} s={[.35, .6, 22]} p={[x, 13.2, -12.5]} c="#e0b23a" />)}
+				<Box s={[1.8, 1.4, 1.8]} p={[0, 14.2, -5.6]} c="#c9a030" />
+				<Box s={[.25, 4, .25]} p={[0, 15.4, -7]} c="#e0b23a" />
+				{/* trolley and hoist */}
+				<Box s={[1.8, .5, 1.2]} p={[0, 12.7, cr.z]} c="#3a3d45" />
+				{[-.5, .5].map((x) => <Box key={`h${x}`} s={[.04, 12.5 - cr.y, .04]} p={[x, (12.5 + cr.y) / 2, cr.z]} c="#222" />)}
+				<Box s={[5.4, .18, 2.3]} p={[0, cr.y + .09, cr.z]} c="#e9c46a" />
+				<group position={[0, cr.box[1], cr.box[0]]} scale={K}><D.Container c="#2a9d8f" /></group>
+			</group>
+			{/* the yard behind: stacks either side, clear of the crane and of the cast */}
+			{[[-13, -4.4, 3], [-13, -6.6, 2], [-18.4, -4.4, 1], [-18.4, -6.6, 3], [-8.2, -6.6, 1], [11.6, -4.4, 2], [11.6, -6.6, 3], [17, -4.4, 3], [17, -6.6, 1]].map(([x, z, n], i) => <Stack key={`y${i}`} p={[x, 0, z]} n={n} c={i * 3} />)}
+			{/* a second crane further down the quay, its boom raised */}
+			<group position={[-22, 0, 0]}>
+				{[-3.4, 3.4].map((x) => [-5.6, -11.1].map((z) => <Box key={`${x}${z}`} s={[.45, 13, .45]} p={[x, 6.5, z]} c="#c9a030" />))}
+				{[-5.6, -11.1].map((z) => <Box key={`c${z}`} s={[7.2, .5, .5]} p={[0, 12.6, z]} c="#c9a030" />)}
+				<group position={[0, 13, -11.1]} rotation={[1.05, 0, 0]}><Box s={[.6, .6, 16]} p={[0, 0, -8]} c="#c9a030" /></group>
+			</group>
+			{/* floodlight masts */}
+			{[[-10, -9.4], [9, -9.4], [-4, -1.6]].map(([x, z]) => <group key={`f${x}`} position={[x, 0, z]}>
+				<D.Cy r={.12} h={14} p={[0, 7, 0]} c="#8a8f99" />
+				<Box s={[1.6, .5, .3]} p={[0, 14, 0]} c="#3a3d45" />
+				<mesh position={[0, 13.95, .16]} material={glow(night ? '#fff4d6' : '#c9ccd2')}><planeGeometry args={[1.4, .35]} /></mesh>
+			</group>)}
+			{[-7, -3, 1, 5].map((x) => <D.Bollard key={x} p={[x, 0, -2.2]} c="#e9c46a" />)}
+			<D.Pipe p={[0, .15, -2.35]} len={18} c="#3a3d45" r={.05} />
+		</group>
+	);
+};
 
 // marks: name -> [x, z, rotY]; people face +z (the camera) at rotY 0.
 const M = (o: Record<string, [number, number, number]>) => ({left: [-1.3, .4, .4], center: [0, .3, 0], right: [1.3, .4, -.4], back_left: [-1.6, -1, .3], back_right: [1.6, -1, -.3], ...o}) as Record<string, [number, number, number]>;

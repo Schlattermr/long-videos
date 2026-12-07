@@ -167,7 +167,7 @@ export const ShelfUnit: React.FC<{len: number; rows?: number; colors: string[]; 
 		}
 	}
 	return (
-		<group>
+		<group userData={{whole: true}}>
 			<B s={[.06, 1.7, len]} p={[0, .85, 0]} c={body} />
 			{Array.from({length: rows}, (_, row) => <B key={row} s={[double ? .62 : .32, .03, len]} p={[double ? 0 : .16, .1 + row * .42, 0]} c={body} rough={.5} />)}
 			{[-1, 1].map((e) => <B key={e} s={[double ? .62 : .32, 1.72, .05]} p={[double ? 0 : .16, .86, e * len / 2]} c={body} />)}
@@ -198,7 +198,7 @@ export const RackBay: React.FC<{w?: number; levels?: number; fill?: number}> = (
 		}
 	}
 	return (
-		<group>
+		<group userData={{whole: true}}>
 			{[-1, 1].map((sx) => [-1, 1].map((sz) => <B key={`${sx}${sz}`} s={[.08, levels * 1.4 + .3, .08]} p={[sx * w / 2, (levels * 1.4 + .3) / 2, sz * .5]} c={up} />))}
 			{[-1, 1].map((sx) => Array.from({length: levels * 2}, (_, k) => <B key={`x${sx}${k}`} s={[.025, 1.05, .025]} p={[sx * w / 2, .5 + k * .7, 0]} c={up} rx={k % 2 ? .8 : -.8} />))}
 			{Array.from({length: levels}, (_, l) => [-1, 1].map((sz) => <B key={`m${l}${sz}`} s={[w, .1, .06]} p={[0, .1 + l * 1.4, sz * .5]} c={beam} />))}
@@ -209,7 +209,7 @@ export const RackBay: React.FC<{w?: number; levels?: number; fill?: number}> = (
 
 // a forklift (pointing along +z): body, counterweight, cage, seat, wheel, mast and forks
 export const Forklift: React.FC<{lift?: number}> = ({lift = 0}) => (
-	<group>
+	<group userData={{whole: true}}>
 		<B s={[1.0, .55, 1.4]} p={[0, .5, -.1]} c="#f2c230" rough={.4} />
 		<B s={[1.0, .5, .35]} p={[0, .55, -.85]} c="#2a2a2e" />
 		{[-1, 1].map((sx) => [-1, 1].map((sz) => <Cy key={`${sx}${sz}`} r={.035} h={1.3} p={[sx * .42, 1.4, sz * .5 - .1]} c="#222" n={10} />))}
@@ -254,7 +254,7 @@ export const Machine: React.FC<{c?: string; screen?: string}> = ({c = '#3d6b8f',
 
 // a shipping container: corrugated sides, door bars at one end
 export const Container: React.FC<{c: string}> = ({c}) => (
-	<group>
+	<group userData={{whole: true}}>
 		<B s={[2.0, .8, .8]} p={[0, .4, 0]} c={c} rough={.6} />
 		{Array.from({length: 13}, (_, i) => [-1, 1].map((s) => <B key={`${i}${s}`} s={[.05, .7, .02]} p={[-.9 + i * .15, .4, s * .405]} c={c} rough={.6} />))}
 		{[-.15, .15].map((z) => [-1, 1].map((s) => <Cy key={`${z}${s}`} r={.012} h={.72} p={[1.005, .4, z + s * .1]} c="#555" n={6} />))}
@@ -755,12 +755,14 @@ export const BusShelter: React.FC<{p: V3; r?: number; ad?: string}> = ({p, r, ad
 );
 
 // a row of shop fronts across the street: facades, lit windows, awnings, doors, a sign each
-export const ShopRow: React.FC<{z: number; night?: boolean; seed?: number}> = ({z, night = true, seed = 4}) => {
+// (gap: a stretch either side of x 0 left empty, for a shop of the set's own to stand in the row)
+export const ShopRow: React.FC<{z: number; night?: boolean; seed?: number; gap?: number; pavement?: boolean}> = ({z, night = true, seed = 4, gap = 0, pavement = true}) => {
 	const rnd = pick(seed), FAC = ['#7a4a3a', '#5a6b8c', '#a8946a', '#4a5a4a', '#8c5a6a', '#6b6a73'], AWN = ['#c1272d', '#1d4e89', '#2a6b4f', '#e9c46a', '#3b3346'];
-	const shops = Array.from({length: 9}, (_, i) => ({x: -16 + i * 4, h: 4 + rnd() * 3.5, c: FAC[Math.floor(rnd() * FAC.length)], a: AWN[Math.floor(rnd() * AWN.length)], lit: rnd() < .75}));
+	const xs = gap ? [-1, 1].flatMap((d) => [0, 1, 2, 3].map((k) => d * (gap + 2 + k * 4))) : Array.from({length: 9}, (_, i) => -16 + i * 4);
+	const shops = xs.map((x) => ({x, h: 4 + rnd() * 3.5, c: FAC[Math.floor(rnd() * FAC.length)], a: AWN[Math.floor(rnd() * AWN.length)], lit: rnd() < .75}));
 	return (
 		<group position={[0, 0, z]}>
-			<B s={[40, .12, 2.2]} p={[0, .06, 1.6]} c={night ? '#3a4058' : '#a3a6ad'} />
+			{pavement ? <B s={[40, .12, 2.2]} p={[0, .06, 1.6]} c={night ? '#3a4058' : '#a3a6ad'} /> : null}
 			{shops.map((s, i) => <group key={i} position={[s.x, 0, 0]}>
 				<B s={[3.96, s.h, 1]} p={[0, s.h / 2, 0]} c={s.c} />
 				<B s={[4.0, .18, 1.1]} p={[0, s.h + .05, 0]} c="#2a2c33" />

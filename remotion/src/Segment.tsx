@@ -60,12 +60,15 @@ const ownerOf = (o: THREE.Object3D): string => {
 	return owner;
 };
 // The whole thing a mesh belongs to (a plant, a desk with its monitor, a server rack with its
-// lights): its largest ancestor group still under 2.4 m across, so nothing is left floating.
+// lights): its largest ancestor group still under 2.4 m across, so nothing is left floating, or the
+// whole of something marked whole (a shelf lost one end panel and a forklift its mast, episode 7).
 const _size = new THREE.Vector3();
 const unitOf = (m: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => {
 	if (m.userData.unit) return m.userData.unit;
 	let u: THREE.Object3D = m, p = m.parent;
 	while (p && p !== scene && !p.userData.person) {
+		// a thing made to go whole (a shelf unit, a forklift, a rack): never half of it, however big
+		if (p.userData.whole) { u = p; break; }
 		if (p.userData.span === undefined) p.userData.span = new THREE.Box3().setFromObject(p).getSize(_size).length();
 		if (p.userData.span > 2.4) break;
 		u = p; p = p.parent;
@@ -129,9 +132,29 @@ const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: nu
 			if (!ub) { ub = new THREE.Box3().setFromObject(u); boxes.set(u, ub); }
 			return ub;
 		};
+		// the story's props, where they rest: what one stands on (a counter, a table) is never hidden, or the
+		// prop is left floating in the air where the counter was (episode 7's cash)
+		const propBoxes = new Map<number, THREE.Box3>();
+		for (const m of meshes) {
+			const k = propOf(m); if (k < 0) continue;
+			const g = m.geometry; if (!g) continue;
+			if (!g.boundingBox) g.computeBoundingBox();
+			const b = g.boundingBox!.clone().applyMatrix4(m.matrixWorld);
+			propBoxes.set(k, propBoxes.has(k) ? propBoxes.get(k)!.union(b) : b);
+		}
+		const holdsProp = (ub: THREE.Box3) => [...propBoxes.values()].some((pb) => pb.min.y > .1 && Math.abs(pb.min.y - ub.max.y) < .12
+			&& pb.max.x > ub.min.x && pb.min.x < ub.max.x && pb.max.z > ub.min.z && pb.min.z < ub.max.z);
+		// (judged by each piece's own top, the counter's surface: the whole counter's top is its till)
+		const held = new Set<THREE.Object3D>();
+		if (propBoxes.size) for (const m of meshes) {
+			if (ownerOf(m) || isProp(m) || !m.geometry) continue;
+			if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+			if (holdsProp(m.geometry.boundingBox!.clone().applyMatrix4(m.matrixWorld))) held.add(unitOf(m, scene));
+		}
 		for (const m of meshes) {
 			const owner = ownerOf(m);
 			if (owner && keep.includes(owner)) continue;
+			if (!owner && held.has(unitOf(m, scene))) continue;
 			if (keepProp !== undefined && propOf(m) === keepProp) continue;   // what a detail shot is of
 			const g = m.geometry;
 			if (!g) continue;
@@ -472,17 +495,23 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 		};
 		// (a narrow room: the walls must not push the camera onto the subject either)
 		const fit = (q: V3): V3 => bnd ? [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, q[0])), q[1], Math.min(bnd[3], Math.max(bnd[2] + .3, q[2]))] : q;
-		const want = Math.hypot(moved.pos[0] + hx - S[0], moved.pos[2] - S[2]);
-		const ok = (q: V3) => clear(q) && Math.hypot(q[0] - S[0], q[2] - S[2]) >= want * .85;
-		if (!ok(pos)) {
-			const side = Math.sign((pos[0] - other[0]) * (S[2] - other[1]) - (pos[2] - other[1]) * (S[0] - other[0])) || 1;
-			const p0: V3 = [moved.pos[0] + hx, pos[1], moved.pos[2]];
-			const turn = (a: number): V3 => { const dx = p0[0] - S[0], dz = p0[2] - S[2]; return fit([S[0] + dx * Math.cos(a) - dz * Math.sin(a), p0[1], S[2] + dx * Math.sin(a) + dz * Math.cos(a)]); };
-			// swing round the subject away from the line first, then (a wall that way) the other way
-			let found: V3 | null = null;
-			for (const sg of [side, -side]) for (let k = 1; k <= 32 && !found; k++) { const q = turn(sg * k * .05); if (ok(q)) found = q; }
-			pos = found ?? pos;
+		// The swing is worked out for the whole shot at once (the most any moment of it needs, the same
+		// way round) and held: found frame by frame, it went in steps as the camera moved, and the
+		// picture juddered (episode 7's store).
+		const turnAt = (p0: V3, a: number): V3 => { const dx = p0[0] - S[0], dz = p0[2] - S[2]; return fit([S[0] + dx * Math.cos(a) - dz * Math.sin(a), p0[1], S[2] + dx * Math.sin(a) + dz * Math.cos(a)]); };
+		const swingAt = (p0: V3, sg0: number | null): number => {
+			const okAt = (q: V3) => clear(q) && Math.hypot(q[0] - S[0], q[2] - S[2]) >= Math.hypot(p0[0] - S[0], p0[2] - S[2]) * .85;
+			if (okAt(fit(p0))) return 0;
+			const side = sg0 ?? (Math.sign((p0[0] - other[0]) * (S[2] - other[1]) - (p0[2] - other[1]) * (S[0] - other[0])) || 1);
+			for (const sg of sg0 ? [sg0] : [side, -side]) for (let k = 1; k <= 160; k++) if (okAt(turnAt(p0, sg * k * .01))) return sg * k * .01;
+			return 0;
+		};
+		let swing = 0;
+		for (const uk of [0, .2, .4, .6, .8, 1]) {
+			const mk = move(c.move, P, L, uk, base).pos, a = swingAt([mk[0], pos[1], mk[2]], swing ? Math.sign(swing) : null);
+			if (Math.abs(a) > Math.abs(swing)) swing = a;
 		}
+		if (swing) pos = turnAt([moved.pos[0] + hx, pos[1], moved.pos[2]], swing);
 	}
 	return {...moved, pos, look: [moved.look[0] + hx * .6, moved.look[1] + hy * .6, moved.look[2]]};
 };
@@ -515,8 +544,10 @@ const move = (m: string | undefined, P: V3, L: V3, u: number, base: Cam): Cam =>
 	switch (m ?? 'push') {
 		case 'still': return base;
 		case 'pull': return {...base, pos: lerp3(lerp3(P, L, .16), P, u)};
-		case 'pan_left': return {...base, pos: add(P, [lerp(.9, -.9, u), 0, 0]), look: add(L, [lerp(.6, -.6, u), 0, 0])};
-		case 'pan_right': return {...base, pos: add(P, [lerp(-.9, .9, u), 0, 0]), look: add(L, [lerp(-.6, .6, u), 0, 0])};
+		// a pan comes round onto the subject and ends on them, centred (episode 7's pans drifted off
+		// whoever was talking and finished with them at the edge of the frame)
+		case 'pan_left': return {...base, pos: add(P, [lerp(.9, -.5, u), 0, 0]), look: add(L, [lerp(.6, 0, u), 0, 0])};
+		case 'pan_right': return {...base, pos: add(P, [lerp(-.9, .5, u), 0, 0]), look: add(L, [lerp(-.6, 0, u), 0, 0])};
 		case 'crane_up': return {...base, pos: add(P, [0, lerp(-.7, .9, u), 0])};
 		case 'crane_down': return {...base, pos: add(P, [0, lerp(.9, -.5, u), 0])};
 		case 'orbit': {
@@ -601,7 +632,10 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	// the props, where they stand (by a mark or at a spot), and where a detail shot looks at each
 	const props = (shot.props ?? []).map((p) => {
 		const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
-		let pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
+		// (something tall, a sign or an easel, goes beside the mark when the script didn't say where: half
+		// a metre in front of it, its post stood across whoever was on it, episode 7's storefront)
+		const tall = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1) >= 1 && p.dx === undefined && p.dz === undefined && p.y === undefined;
+		let pos: [number, number] = p.pos ?? (mk ? (tall ? [mk[0] + (mk[0] > 0 ? -1 : 1) * 1.1, mk[1] - .2] : [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)]) : [0, 0]);
 		// on whatever is under it (a desk, a table, the floor), not where the script guessed: never in the
 		// air, never sunk into the furniture. Up high (a shelf) as told. Something that belongs on a table
 		// (or that the script put at table height) and has none under it goes on the nearest one in reach,
@@ -616,13 +650,20 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 		// it moves aside to the nearest clear spot (not into the furniture), not into them
 		const size = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1), r = size / 2 + .3, plan = PLANS[shot.set];
 		const free = (q: V2) => castAll.every((c) => Math.hypot(c[0] - q[0], c[1] - q[1]) >= r);
-		if (!TABLETOP.has(p.type) && !free(pos)) {
+		const inFurniture = (q: V2) => !!plan && !clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6));
+		if (!TABLETOP.has(p.type) && (!free(pos) || inFurniture(pos))) {   // (nor half inside a shelf: episode 7's box)
 			search: for (let d = .1; d <= 3; d += .1) for (let k = 0; k < 24; k++) {
 				const q: V2 = [pos[0] + Math.cos(k / 24 * Math.PI * 2) * d, pos[1] + Math.sin(k / 24 * Math.PI * 2) * d];
 				if (free(q) && (!plan || clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6)))) { pos = q; break search; }
 			}
 		}
 		return {...p, pos, y: groundAt(set, pos[0], pos[1])};
+	});
+	// the big things standing on the floor, which the extras walk round as they do the cast (episode 7
+	// had a technician walk through a server rack): the middle and the corners of each
+	const floorProps: V2[] = props.filter((p) => !TABLETOP.has(p.type) && (p.y ?? 0) - groundAt(set, p.pos[0], p.pos[1]) < .2).flatMap((p) => {
+		const h = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1) / 2;
+		return [[0, 0], [-h, -h], [h, -h], [-h, h], [h, h]].map(([dx, dz]) => [p.pos[0] + dx, p.pos[1] + dz] as V2);
 	});
 	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k, base: p.y ?? 0}; });
 	const cam = cameraFor(shot, t, spots, rots, things, castAll);
@@ -663,7 +704,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, since / .6))} since={since}
 						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} />{chair ? <Chair p={[p.x, groundAt(set, p.x, p.z), p.z]} r={p.rot} /> : null}</group>;
 				})}
-				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={castAll} plan={PLANS[shot.set]} /></group>
+				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={[...castAll, ...floorProps]} plan={PLANS[shot.set]} /></group>
 				<Occlude cams={camSamples} {...occlusion(shot, spots, things)} />
 				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>

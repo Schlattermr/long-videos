@@ -58,7 +58,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
   SET and its MARKs (every set also has left, center, right, back_left, back_right):
     office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), store (counter, aisle),
     aisle (far), street, storefront (door), warehouse (forklift), factory (line), trading_floor (desk),
-    home (sofa, sofa_l, sofa_r, tv), city (aerial skyline, no people), map_room (corner; a floor of tiny stores, opts.lit),
+    home (sofa, sofa_l, sofa_r, tv), city (a downtown seen from the air, no people: only for a beat about a whole city or town, never as filler), map_room (corner; a floor of tiny stores, opts.lit),
     courtroom (judge, stand, table_l, table_r), vault (table; cash stacks, opts.stacks), keynote (stage, stage_l, stage_r),
     restaurant (table, counter, booth), airport (gate, window; planes take off), bank (teller, vault), car_lot (cars, office),
     data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane),
