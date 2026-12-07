@@ -59,6 +59,16 @@ WEB_TOOLS = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 1
 _PLAN = {"on": False}   # set by ask(plan=True) for the length of one call
 
 
+# How hard Claude thinks (thinking counts as output, the dearest part of the plan's usage). The writing
+# and the checking of facts at CLAUDE_EFFORT; looking at frames and rewriting a shot, and smoothing the
+# script's lines, at medium; the light model's simple picks at low.
+EFFORT_BY_STAGE = {"visual check": "medium", "visual repair": "medium", "humanize": "medium"}
+
+
+def _effort(light: bool) -> str:
+    return "low" if light else EFFORT_BY_STAGE.get(STAGE["name"], CLAUDE_EFFORT)
+
+
 def _model(light: bool) -> str:
     return CLAUDE_MODEL_LIGHT if light else (CLAUDE_MODEL_PLAN if _PLAN["on"] else CLAUDE_MODEL)
 
@@ -70,7 +80,7 @@ def _api_web(system: str, user, max_tokens: int) -> str:
     for _ in range(6):
         with _get_client().beta.messages.stream(
                 model=CLAUDE_MODEL, max_tokens=max(max_tokens, 32000), system=system, messages=messages,
-                tools=WEB_TOOLS, output_config={"effort": CLAUDE_EFFORT},
+                tools=WEB_TOOLS, output_config={"effort": _effort(False)},
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default") as stream:
             msg = stream.get_final_message()
         _note("api", CLAUDE_MODEL, msg.usage)
@@ -99,7 +109,7 @@ def _api(system: str, user, max_tokens: int, light: bool, web: bool = False) -> 
         # API retries on a fallback model in the same call.
         with _get_client().beta.messages.stream(
                 model=_model(False), max_tokens=max_tokens, system=system,
-                messages=[{"role": "user", "content": user}], output_config={"effort": CLAUDE_EFFORT},
+                messages=[{"role": "user", "content": user}], output_config={"effort": _effort(False)},
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default") as stream:
             msg = stream.get_final_message()
     _note("api", _model(light), msg.usage)
@@ -122,7 +132,7 @@ def _claude_code(system: str, user, max_tokens: int, light: bool, web: bool = Fa
     # Claude Code prefers an API key when one is set; leave it out so the plan is used.
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     cmd = [_claude_bin(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--model", _model(light), "--system-prompt", system,
+           "--model", _model(light), "--effort", _effort(light), "--system-prompt", system,
            "--tools", "WebSearch,WebFetch" if web else "", "--no-session-persistence"]
     if web:
         cmd += ["--allowedTools", "WebSearch,WebFetch"]

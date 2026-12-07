@@ -92,7 +92,7 @@ def _in_group(ep: Episode, group: list | None) -> set | None:
 
 
 def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | None = None) -> list:
-    """[{id, time, file, say, meant}] one per beat, 80% of the way through it (only: just these beats)."""
+    """[{id, time, file, say, meant}] one per beat, 0.6 s before its end (only: just these beats)."""
     from .package import _visual, screen_texts
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     srcs = _sources(ep, group)
@@ -104,7 +104,8 @@ def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | No
             continue
         beat = beats.get(t["id"]) or {}
         shot = beat.get("shot") or {}
-        at = t["start"] + min(t["seconds"] * 0.8, max(t["seconds"] - 0.4, 0))
+        # (late, once what comes on in the beat has come on and stopped counting: not mid-count)
+        at = t["start"] + max(min(t["seconds"] * 0.8, t["seconds"] - 0.4), t["seconds"] - 0.6, 0)
         f = folder / f"{tag}{k:03d}.jpg"
         video, local = _at(srcs, at)
         if video is None or not _frame(video, local, f):
@@ -438,13 +439,13 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
         print(f"  visual repair round {rnd + 1}: re-rendering {len(changed)} beat(s)", flush=True)
         _rerender(ep, group)
         dirty = False
-        # A change can move what the neighbouring beats show (a board keeps earlier items up, and a board
-        # after a scene opens on its last frame), so every beat of the segments touched is looked at again.
+        # A change can move what the beat after it shows (a board keeps earlier items up, and a board
+        # after a scene opens on its last frame), so each beat changed is looked at again with the one
+        # after it (not the whole segment: the ones before can't have moved).
         segs = segments.plan_segments(ep)
         seg_of = {bid: k for k, sg in enumerate(segs) for bid, _, _ in sg["beats"]}
-        touched = {seg_of[b] for b in changed}
-        touched |= {k + 1 for k in touched if k + 1 < len(segs) and segs[k]["kind"] == "scene"}
-        recheck = {bid for k in touched for bid, _, _ in segs[k]["beats"]}
+        order = [bid for sg in segs for bid, _, _ in sg["beats"]]
+        recheck = set(changed) | {order[order.index(b) + 1] for b in changed if b in order and order.index(b) + 1 < len(order)}
         frs = frames(ep, only=recheck, tag=f"r{rnd}-", group=group)
         files = {f["id"]: str(f["file"]) for f in frs}
         after = _look(frs) + scan(ep, only=recheck, group=group)

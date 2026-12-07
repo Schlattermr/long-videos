@@ -550,7 +550,7 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> 
 		const from = p.from ?? 0, to = p.value ?? 0;
 		// 1.04 (billion) keeps its decimals: '$1' would be wrong
 		const dec = p.decimals ?? Math.min(2, (String(to).split('.')[1] ?? '').length);
-		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - p.at - .3) : 1.8));
+		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - p.at - 1.3) : 1.8));   // (a counter runs while it's up, and stops a second before it goes)
 		inner = (
 			<PaperCard u={u} rot={rot} seed={i + 5}>
 				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{(p.prefix ?? '') + fmt(dec ? v : roundTo(v, to), dec) + (p.suffix ?? '')}</div>

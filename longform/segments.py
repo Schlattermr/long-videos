@@ -362,6 +362,8 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                 q["until"] = round(last["start"] + last["seconds"] - seg["start"] - .1, 3)
             else:
                 q["until"] = round(clk.end - .1, 3)
+            if q.get("type") in ("tag", "counter"):   # a number that counts: done, and held a moment, before it goes
+                q["at"] = round(max(clk.start, min(q["at"], q["until"] - 2.8)), 3)
             for it in q.get("items", []) or []:
                 if not isinstance(it, dict):
                     continue   # a plain string item: the paper shows it with the paper
@@ -769,7 +771,7 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
 
 
 def _stack_data(ep, bid, shot, b, clk, late, prev, files):
-    b["stacks"] = [{"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": late(x["_at"], 2.2)}
+    b["stacks"] = [{"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": late(x["_at"], 2.6)}   # grown (1.4 s) and held a moment before the cut
                    for x in shot.get("stacks") or []]
     _carry(b, prev, "stacks", lambda x: (x["label"], x["value"]), clk.start)
 

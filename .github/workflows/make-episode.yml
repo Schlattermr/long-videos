@@ -20,7 +20,7 @@ on:
         default: "14"
       machines:
         description: "How many machines render at once (1-12)"
-        default: "8"
+        default: "12"
       part:
         description: "plan = the first night (topic to outline and thumbnails, saved privately); make = the second night (finishes the planned episode, or makes a whole one if none is planned); auto = plan if nothing is planned, else make (one Shortcut for both nights); all = everything in one run"
         type: choice
@@ -96,7 +96,7 @@ jobs:
         id: prep
         env:
           TOPIC: ${{ inputs.topic }}
-          MACHINES: ${{ inputs.machines || '8' }}
+          MACHINES: ${{ inputs.machines || '12' }}
           PART: ${{ inputs.part }}
         run: |
           PART="${PART:-all}"
