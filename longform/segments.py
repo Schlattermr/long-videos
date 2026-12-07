@@ -79,7 +79,8 @@ class Clock:
         return round(self.s + self.n - self.seg, 3)
 
 
-DIAGRAM_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document")   # as shots.GRAPHIC_KINDS
+DIAGRAM_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document",
+                 "split", "sheet", "headlines", "fineprint", "versus", "scale", "blueprint")   # as shots.GRAPHIC_KINDS
 
 
 def seg_kind(shot) -> str:
@@ -579,8 +580,18 @@ def _ordered(shot: dict) -> list:
         out += [n for n in nodes.values() if not any(x is n for x in out)]
     elif shot.get("kind") == "chart":
         out = list(shot.get("points") or []) + list(shot.get("notes") or [])
+    elif shot.get("kind") == "split":   # the receipt prints, its total, then where the money goes
+        out = list(shot.get("items") or []) + ([shot["total"]] if isinstance(shot.get("total"), dict) else []) \
+            + list((shot.get("split") or {}).get("parts") or [])
+    elif shot.get("kind") == "versus":
+        out = list(shot.get("points") or []) + ([shot["verdict"]] if isinstance(shot.get("verdict"), dict) else [])
+    elif shot.get("kind") == "blueprint":
+        out = list(shot.get("zones") or []) + list(shot.get("arrows") or []) + list(shot.get("notes") or [])
+    elif shot.get("kind") == "fineprint":   # only the clause is timed: the page is there from the start
+        out = [ln for ln in shot.get("lines") or [] if ln.get("clause")]
     else:
-        out = list(shot.get({"timeline": "events", "stack": "stacks", "document": "lines"}.get(shot.get("kind"), "")) or [])
+        out = list(shot.get({"timeline": "events", "stack": "stacks", "document": "lines", "sheet": "rows", "headlines": "items",
+                             "scale": "amounts"}.get(shot.get("kind"), "")) or [])
     return out
 
 
@@ -770,7 +781,112 @@ def _document_data(ep, bid, shot, b, clk, late, prev, files):
         b["stamp"] = {"text": shot["stamp"], "at": late(max(end + .3, clk.at({"at": .8})), .8)}
 
 
-GRAPHIC_DATA = {"timeline": _timeline_data, "chart": _chart_data, "web": _web_data, "stack": _stack_data, "document": _document_data}
+def _split_data(ep, bid, shot, b, clk, late, prev, files):
+    items = shot.get("items") or []
+    b["heading"] = str(shot.get("heading") or "")
+    b["items"], last = [], clk.start + .3
+    for x in items:   # printed one after another, never two at once
+        last = max(last + .35, late(x["_at"], 1.0))
+        b["items"].append({"text": x["text"], "amount": x["amount"], "at": round(last, 3)})
+    tot = shot.get("total") if isinstance(shot.get("total"), dict) else None
+    if tot:
+        last = max(last + .6, late(tot["_at"], 1.2))
+        b["total"] = {"label": tot["label"], "amount": tot["amount"], "at": round(last, 3)}
+    sp = shot.get("split") or {}
+    if sp.get("parts"):
+        start = last + .8
+        parts = []
+        for x in sp["parts"]:
+            start = max(start, late(x["_at"], 1.1))
+            parts.append({"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": round(start, 3)})
+            start += .45
+        b["split"] = {"title": sp.get("title", ""), "at": round(max(last + .5, parts[0]["at"] - .5), 3), "parts": parts}
+
+
+def _sheet_data(ep, bid, shot, b, clk, late, prev, files):
+    rows, last = [], clk.start + .2
+    for x in shot.get("rows") or []:
+        need = 1.9 if x.get("formula") else 1.0   # a formula is typed in the bar first
+        last = max(last + (1.0 if x.get("formula") else .45), late(x["_at"], need))
+        rows.append({"label": x["label"], "value": x["value"], "formula": x.get("formula", ""), "mark": x.get("mark", ""), "at": round(last, 3)})
+    b["rows"] = rows
+    _carry(b, prev, "rows", lambda r: (r["label"], r["value"]), clk.start)
+
+
+def _headlines_data(ep, bid, shot, b, clk, late, prev, files):
+    b["items"], last = [], clk.start - 1
+    for x in shot.get("items") or []:
+        last = max(last + .5, late(x["_at"], 1.0))
+        b["items"].append({"outlet": x["outlet"], "text": x["text"], "date": str(x.get("date") or ""), "at": round(last, 3)})
+    _carry(b, prev, "items", lambda x: (x["outlet"], x["text"]), clk.start)
+
+
+def _fineprint_data(ep, bid, shot, b, clk, late, prev, files):
+    clause = next((ln for ln in shot.get("lines") or [] if ln.get("clause")), None)
+    b.update(heading=str(shot.get("heading") or ""), source=str(shot.get("source") or ""),
+             lines=[{"text": ln["text"], "clause": bool(ln.get("clause"))} for ln in shot.get("lines") or []])
+    # the glass comes over the page, finds the clause and the camera goes in on it
+    at = max(clk.start + 1.2, late(clause["_at"], 2.4)) if clause else clk.start + 1.2
+    b["lens_at"] = round(at - 1.0, 3)
+    b["clause_at"] = round(at, 3)
+
+
+def _versus_data(ep, bid, shot, b, clk, late, prev, files):
+    b.update(left=shot.get("left", ""), right=shot.get("right", ""))
+    pts, last = [], clk.start + .1
+    for x in shot.get("points") or []:
+        last = max(last + .4, late(x["_at"], .9))
+        pts.append({"side": x["side"], "text": x["text"], "at": round(last, 3)})
+    b["points"] = pts
+    _carry(b, prev, "points", lambda x: (x["side"], x["text"]), clk.start)
+    v = shot.get("verdict") if isinstance(shot.get("verdict"), dict) else None
+    if v:
+        b["verdict"] = {"text": v["text"], "at": late(max(last + .7, v["_at"]), 1.0)}
+
+
+# The scale ladder: cash in $100 bills, each rung the one before many times over. A $100 bill is
+# 156 x 66 x 0.11 mm; a bundle is a hundred of them; a million dollars (10,000 bills, 11 litres) fills a
+# briefcase; a pallet stacked chest high holds about $100 million; a trailer takes 26 pallets; an
+# American football field (with its end zones) floored with pallets takes about 4,460.
+SCALE_RUNGS = [("one $100 bill", "bill", 100), ("a bundle of 100 bills", "bundle", 10_000), ("a briefcase", "case", 1_000_000),
+               ("a pallet", "pallet", 100_000_000), ("a truckload: 26 pallets", "truck", 2_600_000_000),
+               ("a football field of pallets", "field", 446_000_000_000)]
+
+
+def _scale_data(ep, bid, shot, b, clk, late, prev, files):
+    am = (shot.get("amounts") or [None])[0]
+    if not am:
+        return
+    v = float(am["value"])
+    rungs = [r for r in SCALE_RUNGS if r[2] <= v] or SCALE_RUNGS[:1]
+    t0, t1 = clk.start + .3, max(clk.start + 1.5, clk.end - 2.6)
+    step = (t1 - t0) / max(1, len(rungs) - 1) if len(rungs) > 1 else 0
+    b["rungs"] = [{"label": r[0], "icon": r[1], "value": r[2], "at": round(t0 + k * min(step, 1.6), 3)} for k, r in enumerate(rungs)]
+    top = rungs[-1]
+    count = v / top[2]
+    b["amount"] = {"value": v, "text": am.get("text") or "", "label": am.get("label") or "", "unit": top[0], "icon": top[1],
+                   "count": round(count, 1 if count < 10 else 0), "at": round(max(b["rungs"][-1]["at"] + 1.0, late(am["_at"], 2.0)), 3)}
+
+
+def _blueprint_data(ep, bid, shot, b, clk, late, prev, files):
+    zones, last = [], clk.start - .3
+    for z in shot.get("zones") or []:
+        last = max(last + .35, late(z["_at"], 1.0))
+        zones.append({k: z[k] for k in ("id", "label", "x", "y", "w", "h")} | {"at": round(last, 3)})
+    when = {z["id"]: z["at"] for z in zones}
+    b["zones"] = zones
+    b["arrows"] = [{"from": a["from"], "to": a["to"], "label": a.get("label", ""), "at": late(max(a["_at"], when[a["from"]] + .6, when[a["to"]] + .6), 1.2)}
+                   for a in shot.get("arrows") or [] if a["from"] in when and a["to"] in when]
+    b["notes"] = [{"zone": n["zone"], "text": n["text"], "at": late(max(n["_at"], when[n["zone"]] + .6), 1.0)} for n in shot.get("notes") or [] if n["zone"] in when]
+    _carry(b, prev, "zones", lambda z: z["id"], clk.start)
+    if shot.get("highlight") in when:
+        end = max([z["at"] for z in zones] + [a["at"] for a in b["arrows"]] or [clk.start])
+        b["highlight"] = {"id": shot["highlight"], "at": late(max(clk.at({"at": .7}), end + .8), .9)}
+
+
+GRAPHIC_DATA = {"timeline": _timeline_data, "chart": _chart_data, "web": _web_data, "stack": _stack_data, "document": _document_data,
+                "split": _split_data, "sheet": _sheet_data, "headlines": _headlines_data, "fineprint": _fineprint_data,
+                "versus": _versus_data, "scale": _scale_data, "blueprint": _blueprint_data}
 
 
 def num_or_none(v):
@@ -891,6 +1007,9 @@ def sound_events(ep: Episode) -> list:
     ev = []
     for seg in plan_segments(ep):
         t0 = seg["start"]
+        for bid, beat, t in seg["beats"]:   # a tape rewinding
+            if (beat.get("edit") or {}).get("transition") == "rewind":
+                ev.append((t["start"], "whoosh"))
         if seg["kind"] == "scene":
             props = scene_props(ep, seg)
             for p in props["paper"]:
@@ -922,7 +1041,33 @@ def sound_events(ep: Episode) -> list:
                 for s_ in b.get("stacks", []):
                     ev.append((t0 + s_["at"], "cash"))
                 for ln in b.get("lines", []):
-                    ev.append((t0 + ln["at"], "typewriter"))
+                    if "at" in ln:
+                        ev.append((t0 + ln["at"], "typewriter"))
+                if b["kind"] == "split":
+                    for x in b.get("items", []):
+                        ev.append((t0 + x["at"], "click"))
+                    for x in (b.get("split") or {}).get("parts", []):
+                        ev.append((t0 + x["at"], "slap"))
+                for r in b.get("rows", []):
+                    ev.append((t0 + r["at"], "click"))
+                if b["kind"] == "headlines":
+                    for x in b.get("items", []):
+                        ev.append((t0 + x["at"], "slap"))
+                if b.get("clause_at") is not None:
+                    ev.append((t0 + b["clause_at"], "scratch"))
+                if b["kind"] == "versus":
+                    for x in b.get("points", []):
+                        ev.append((t0 + x["at"], "slap"))
+                if b.get("verdict"):
+                    ev.append((t0 + b["verdict"]["at"], "stamp"))
+                for r in b.get("rungs", [])[1:]:
+                    ev.append((t0 + r["at"], "whoosh"))
+                if b.get("amount"):
+                    ev.append((t0 + b["amount"]["at"], "cash"))
+                for z in b.get("zones", []):
+                    ev.append((t0 + z["at"], "scratch"))
+                for a in b.get("arrows", []):
+                    ev.append((t0 + a["at"], "whoosh"))
                 if b.get("total"):
                     ev.append((t0 + b["total"]["at"] + .9, "cash" if "$" in b["total"]["amount"] else "impact"))
                 if b.get("stamp"):
@@ -1002,6 +1147,40 @@ def shards(ep: Episode, n: int) -> list:
     return groups
 
 
+REWIND = 1.1   # seconds of tape rewinding at the start of a beat that jumps back in time
+
+
+def rewind_filter(seg: dict) -> str:
+    """The ffmpeg filters for each beat in the segment whose edit is a "rewind": for its first second
+    the picture judders like a tape rewinding (noise, colour bleed, tracking bands, washed out) and a
+    counter in the corner rolls the year back from today's to the one the story goes back to."""
+    import datetime
+    font = (SCENES / "assets" / "fonts" / "BebasNeue-Regular.ttf").as_posix().replace(":", "\\:")
+    out = ""
+    for bid, beat, t in seg["beats"]:
+        edit = beat.get("edit") or {}
+        if edit.get("transition") != "rewind":
+            continue
+        say = str(beat.get("say") or "")
+        to = str(edit.get("to") or "")
+        if not re.fullmatch(r"1[5-9]\d\d|20\d\d", to):
+            yrs = sorted(shots._spoken_years(say)) or sorted(str(e.get("date", ""))[:4] for e in (beat.get("shot") or {}).get("events") or []
+                                                            if re.match(r"1[5-9]\d\d|20\d\d", str(e.get("date", ""))))
+            to = yrs[0] if yrs else ""
+        now = datetime.date.today().year
+        a = round(t["start"] - seg["start"], 3)
+        b = round(a + REWIND, 3)
+        on = f"enable='between(t,{a},{b})'"
+        out += (f",rgbashift=rh=-9:bh=9:{on},noise=alls=38:allf=t:{on},eq=saturation=.55:contrast=1.18:brightness=.03:{on}"
+                f",drawbox=x=0:y='mod((t-{a})*2600\\,1080)':w=iw:h=70:color=white@0.22:t=fill:{on}"
+                f",drawbox=x=0:y='mod((t-{a})*1700+500\\,1080)':w=iw:h=26:color=black@0.35:t=fill:{on}"
+                f",drawtext=fontfile='{font}':text='<< REW':x=80:y=60:fontsize=84:fontcolor=white:shadowx=4:shadowy=4:{on}")
+        if to and int(to) < now:
+            out += (f",drawtext=fontfile='{font}':text='%{{eif\\:{now}-({now}-{to})*min(1\\,(t-{a})/{REWIND * .8:.2f})\\:d}}'"
+                    f":x=w-tw-90:y=60:fontsize=110:fontcolor=white:shadowx=4:shadowy=4:{on}")
+    return out
+
+
 def render_all(ep: Episode, force: bool = False, only: set | None = None) -> list:
     """Every segment rendered to segments/NN.mp4 (exact frame count, common encoding).
     only: render just these segment numbers (one machine's share); the rest are skipped."""
@@ -1020,7 +1199,7 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
         spec = scene_props(ep, seg) if seg["kind"] == "scene" else \
             diagram_data(ep, seg) if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
         fade = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
-            (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "")
+            (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "") + rewind_filter(seg)
         sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None, fade)
         sig_file = out.with_suffix(".sig")
         kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free

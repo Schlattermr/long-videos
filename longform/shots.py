@@ -32,9 +32,11 @@ MAX_NODES, MAX_LINKS = 6, 7      # a money-flow diagram stays readable
 MAX_PLACES, MAX_ROUTES, MAX_COUNTRIES = 6, 4, 6
 MAX_EVENTS, MAX_POINTS, MAX_BARS, MAX_NOTES = 8, 16, 8, 3
 MAX_PEOPLE, MAX_STRINGS, MAX_STACKS, MAX_LINES = 7, 9, 4, 14
+MAX_RECEIPT, MAX_PARTS, MAX_ROWS, MAX_HEADLINES, MAX_FINE, MAX_SIDE, MAX_ZONES, MAX_ARROWS = 8, 6, 8, 6, 8, 4, 8, 6
 DOC_STYLES = ("memo", "letter", "email", "receipt", "contract")
 # the full-screen graphics (drawn by scenes/diagram.html), beside the 3D scenes and the board
-GRAPHIC_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document")
+GRAPHIC_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document",
+                 "split", "sheet", "headlines", "fineprint", "versus", "scale", "blueprint")
 KIND_ALIASES = {"flow": "flow", "money_flow": "flow", "moneyflow": "flow", "diagram": "flow", "flowchart": "flow",
                 "flow_chart": "flow", "sankey": "flow", "money": "flow", "map": "map", "world_map": "map", "globe": "map",
                 "geo": "map", "route": "map", "routes": "map", "scene": "scene", "board": "board",
@@ -44,7 +46,14 @@ KIND_ALIASES = {"flow": "flow", "money_flow": "flow", "moneyflow": "flow", "diag
                 "org_chart": "web", "red_string": "web",
                 "stack": "stack", "stacks": "stack", "cash_stack": "stack", "money_stack": "stack", "cash": "stack",
                 "document": "document", "doc": "document", "memo": "document", "receipt": "document", "letter": "document",
-                "email": "document", "contract": "document"}
+                "email": "document", "contract": "document",
+                "split": "split", "your_receipt": "split", "breakdown": "split", "where_money_goes": "split", "receipt_split": "split",
+                "sheet": "sheet", "spreadsheet": "sheet", "math": "sheet", "calculation": "sheet", "the_math": "sheet",
+                "headlines": "headlines", "headline_wall": "headlines", "news_wall": "headlines", "clippings": "headlines",
+                "fineprint": "fineprint", "fine_print": "fineprint", "magnifier": "fineprint", "small_print": "fineprint", "clause": "fineprint",
+                "versus": "versus", "two_sides": "versus", "claim_vs_evidence": "versus", "split_screen": "versus", "vs": "versus",
+                "scale": "scale", "scale_ladder": "scale", "how_big": "scale", "size": "scale",
+                "blueprint": "blueprint", "floor_plan": "blueprint", "floorplan": "blueprint", "plan": "blueprint", "layout": "blueprint"}
 # Words Claude sometimes uses for a real name (checked before the closest-spelling match).
 ALIASES = {"graph": "chart", "line_chart": "chart", "bar_chart": "chart", "image": "photo", "picture": "photo",
            "text": "note", "handwriting": "note", "headline": "article", "newspaper": "article",
@@ -616,7 +625,7 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
                 "routes": [], "countries": []}
     if (shot or {}).get("kind") in CONTENT:   # the new graphics: what's left of it, or its title
         k = shot["kind"]
-        rest = {key: v for key, v in shot.items() if key in ("style", "prefix", "suffix", "heading")}
+        rest = {key: v for key, v in shot.items() if key in ("style", "prefix", "suffix", "heading", "left", "right", "source")}
         part = _list(shot.get(CONTENT[k]))[:2 if k in ("web", "stack") else 3]
         if k == "web":
             ids = {n.get("id") for n in part if isinstance(n, dict)}
@@ -1110,6 +1119,210 @@ def _fix_document(shot: dict, notes: list) -> dict:
     return out
 
 
-FIXERS = {"timeline": _fix_timeline, "chart": _fix_chart, "web": _fix_web, "stack": _fix_stack, "document": _fix_document}
+# ---------------------------------------------------------------- receipts split, spreadsheets, headlines, fine print, two sides, scale, plans
+
+def _fix_split(shot: dict, notes: list) -> dict:
+    """Your receipt: a till receipt of everyday items (text, amount) that prints, then a total, then
+    where each dollar of it goes: parts {label, value (a share: cents of a dollar or a percent), text}."""
+    out = _title(shot, {"kind": "split"})
+    if _short(shot.get("heading"), 30):
+        out["heading"] = _short(shot.get("heading"), 30).upper()
+    items = []
+    for x in _dicts(shot.get("items")):
+        if not _short(x.get("text"), 30) or not _short(x.get("amount"), 12):
+            continue
+        if len(items) >= MAX_RECEIPT:
+            notes.append(f"split: more than {MAX_RECEIPT} items")
+            break
+        items.append(_timing(x, {"text": _short(x.get("text"), 30), "amount": _short(x.get("amount"), 12)}))
+    out["items"] = items
+    tot = shot.get("total")
+    tot = {"amount": tot} if isinstance(tot, (str, int, float)) and not isinstance(tot, bool) else tot
+    if isinstance(tot, dict) and _short(tot.get("amount"), 14):
+        out["total"] = _timing(tot, {"label": _short(tot.get("label"), 16) or "TOTAL", "amount": _short(tot.get("amount"), 14)})
+    sp = shot.get("split") if isinstance(shot.get("split"), dict) else {"parts": shot.get("parts")}
+    parts = []
+    for x in _dicts(sp.get("parts")):
+        v = _amount(x.get("value"))
+        if not _short(x.get("label"), 32) or v is None or v <= 0:
+            notes.append(f"split: part {x!r} needs a label and a positive share")
+            continue
+        if len(parts) >= MAX_PARTS:
+            notes.append(f"split: more than {MAX_PARTS} parts")
+            break
+        part = {"label": _short(x.get("label"), 32), "value": v}
+        if _short(x.get("text"), 14):
+            part["text"] = _short(x.get("text"), 14)
+        parts.append(_timing(x, part))
+    if parts:
+        out["split"] = {"title": _short(sp.get("title"), 50) or "Where each dollar goes", "parts": parts}
+    if not items and parts:   # nothing to print: the parts are the receipt
+        out["items"] = [{"text": p["label"], "amount": p.get("text") or str(p["value"])} for p in parts]
+    return out
+
+
+def _fix_sheet(shot: dict, notes: list) -> dict:
+    """The maths on a spreadsheet: rows {label, value (as shown), formula (=B1*0.015), mark: "answer"}
+    filling in one by one, the formula typed in the bar, the cells it uses outlined."""
+    out = _title(shot, {"kind": "sheet"})
+    rows = []
+    for x in _dicts(shot.get("rows")):
+        if not _short(x.get("label"), 36) or not _short(x.get("value"), 18):
+            notes.append(f"sheet: row {x!r} needs a label and a value")
+            continue
+        if len(rows) >= MAX_ROWS:
+            notes.append(f"sheet: more than {MAX_ROWS} rows")
+            break
+        row = {"label": _short(x.get("label"), 36), "value": _short(x.get("value"), 18)}
+        f = _short(x.get("formula"), 40)
+        if f:
+            row["formula"] = f if f.startswith("=") else "=" + f
+            if any(int(r) > len(rows) for r in re.findall(r"[A-Za-z](\d+)", row["formula"]) if r.isdigit()):
+                notes.append(f"sheet: {row['formula']!r} uses a row below it")
+        if str(x.get("mark") or "").lower() in ("answer", "result", "total", "highlight"):
+            row["mark"] = "answer"
+        rows.append(_timing(x, row))
+    if rows and not any(r.get("mark") for r in rows) and rows[-1].get("formula"):
+        rows[-1]["mark"] = "answer"
+    out["rows"] = rows
+    return out
+
+
+def _fix_headlines(shot: dict, notes: list) -> dict:
+    """Real headlines from the sources, pinned up one over another: items {outlet, text, date}."""
+    out = _title(shot, {"kind": "headlines"})
+    items = []
+    for x in _dicts(shot.get("items")):
+        text = _short(x.get("text") or x.get("headline"), 110)
+        if not text or not _short(x.get("outlet"), 40):
+            notes.append(f"headlines: {x!r} needs the outlet and the headline")
+            continue
+        if len(items) >= MAX_HEADLINES:
+            notes.append(f"headlines: more than {MAX_HEADLINES}")
+            break
+        it = {"outlet": _short(x.get("outlet"), 40), "text": text}
+        if _short(x.get("date"), 24):
+            it["date"] = _short(x.get("date"), 24)
+        items.append(_timing(x, it))
+    out["items"] = items
+    return out
+
+
+def _fix_fineprint(shot: dict, notes: list) -> dict:
+    """A page of small print and a magnifying glass over the one clause that matters: lines {text,
+    clause: true} (the words of the real document); the rest of the page is unreadable grey."""
+    out = _title(shot, {"kind": "fineprint"})
+    if _short(shot.get("heading"), 50):
+        out["heading"] = _short(shot.get("heading"), 50)
+    if _short(shot.get("source"), 60):
+        out["source"] = _short(shot.get("source"), 60)
+    lines = []
+    src = _list(shot.get("lines")) or ([shot["clause"]] if shot.get("clause") else [])
+    for x in src:
+        x = {"text": x} if isinstance(x, str) else dict(x) if isinstance(x, dict) else {}
+        text = _short(x.get("text"), 220)
+        if not text:
+            continue
+        if len(lines) >= MAX_FINE:
+            break
+        ln = {"text": text}
+        if x.get("clause") or x.get("mark") in ("clause", "highlight") or x is shot.get("clause"):
+            ln["clause"] = True
+        lines.append(_timing(x, ln))
+    marked = [ln for ln in lines if ln.get("clause")]
+    for ln in marked[1:]:
+        ln.pop("clause")
+    if lines and not marked:
+        lines[-1]["clause"] = True
+    out["lines"] = lines
+    return out
+
+
+def _fix_versus(shot: dict, notes: list) -> dict:
+    """Two sides: a heading each (left, right), points {side, text} landing in turn, a verdict stamped
+    between them at the end."""
+    out = _title(shot, {"kind": "versus", "left": _short(shot.get("left") if not isinstance(shot.get("left"), dict) else shot["left"].get("label"), 36) or "The claim",
+                        "right": _short(shot.get("right") if not isinstance(shot.get("right"), dict) else shot["right"].get("label"), 36) or "The record"})
+    pts = []
+    raw = _dicts(shot.get("points"))
+    for side in ("left", "right"):   # {"left": {"label", "points": [...]}} too
+        if isinstance(shot.get(side), dict):
+            raw += [dict(p, side=side) if isinstance(p, dict) else {"side": side, "text": p} for p in _list(shot[side].get("points"))]
+    count = {"left": 0, "right": 0}
+    for x in raw:
+        side = "left" if str(x.get("side")).lower() in ("left", "l", "claim", "a") else "right"
+        text = _short(x.get("text"), 70)
+        if not text:
+            continue
+        if count[side] >= MAX_SIDE:
+            notes.append(f"versus: more than {MAX_SIDE} points a side")
+            continue
+        count[side] += 1
+        pts.append(_timing(x, {"side": side, "text": text}))
+    out["points"] = pts
+    v = shot.get("verdict")
+    v = {"text": v} if isinstance(v, str) else v
+    if isinstance(v, dict) and _short(v.get("text"), 22):
+        out["verdict"] = _timing(v, {"text": _short(v.get("text"), 22).upper()})
+    return out
+
+
+def _fix_scale(shot: dict, notes: list) -> dict:
+    """How big an amount of money is, as cash: a ladder from one $100 bill up to the pile that size.
+    amounts: [{value (US dollars, a plain number), text, label}] (one)."""
+    out = _title(shot, {"kind": "scale"})
+    am = []
+    for x in _dicts(shot.get("amounts")) or ([shot] if shot.get("value") is not None else []):
+        v = _amount(x.get("value"))
+        if v is None or v < 1000:
+            notes.append(f"scale: {x.get('value')!r} needs to be a dollar amount of at least $1,000")
+            continue
+        a = {"value": v, "text": _short(x.get("text"), 18) or "", "label": _short(x.get("label"), 50) or ""}
+        am.append(_timing(x, a))
+        break
+    out["amounts"] = am
+    return out
+
+
+def _fix_blueprint(shot: dict, notes: list) -> dict:
+    """A plan drawn in white on blueprint paper: zones {id, label, x, y, w, h} on a 100 x 60 grid,
+    arrows {from, to, label} between zones, notes {zone, text} in marker, a highlight zone."""
+    out = _title(shot, {"kind": "blueprint"})
+    zones, ids = [], set()
+    for x in _dicts(shot.get("zones")):
+        zid, label = str(x.get("id") or x.get("label") or "").strip(), _short(x.get("label"), 30)
+        try:
+            X, Y, Wd, Ht = (float(x.get(k)) for k in ("x", "y", "w", "h"))
+        except (TypeError, ValueError):
+            notes.append(f"blueprint: zone {x!r} needs x, y, w, h on the 100 x 60 grid")
+            continue
+        X, Y = max(0, min(96, X)), max(0, min(56, Y))
+        Wd, Ht = max(4, min(100 - X, Wd)), max(4, min(60 - Y, Ht))
+        if not zid or not label or zid in ids:
+            continue
+        if len(zones) >= MAX_ZONES:
+            notes.append(f"blueprint: more than {MAX_ZONES} zones")
+            break
+        # (a zone mostly on top of another one is a mistake: it is dropped)
+        if any(min(X + Wd, z["x"] + z["w"]) - max(X, z["x"]) > .6 * min(Wd, z["w"]) and min(Y + Ht, z["y"] + z["h"]) - max(Y, z["y"]) > .6 * min(Ht, z["h"]) for z in zones):
+            notes.append(f"blueprint: zone {zid!r} overlaps another")
+            continue
+        ids.add(zid)
+        zones.append(_timing(x, {"id": zid, "label": label, "x": X, "y": Y, "w": Wd, "h": Ht}))
+    out["zones"] = zones
+    out["arrows"] = [_timing(a, {"from": a["from"], "to": a["to"], "label": _short(a.get("label"), 24)})
+                     for a in _dicts(shot.get("arrows")) if a.get("from") in ids and a.get("to") in ids and a["from"] != a["to"]][:MAX_ARROWS]
+    out["notes"] = [_timing(n, {"zone": n["zone"], "text": _short(n.get("text"), 40)})
+                    for n in _dicts(shot.get("notes")) if n.get("zone") in ids and _short(n.get("text"), 40)][:3]
+    if shot.get("highlight") in ids:
+        out["highlight"] = shot["highlight"]
+    return out
+
+
+FIXERS = {"timeline": _fix_timeline, "chart": _fix_chart, "web": _fix_web, "stack": _fix_stack, "document": _fix_document,
+          "split": _fix_split, "sheet": _fix_sheet, "headlines": _fix_headlines, "fineprint": _fix_fineprint,
+          "versus": _fix_versus, "scale": _fix_scale, "blueprint": _fix_blueprint}
 # where each one's content is (empty without it)
-CONTENT = {"timeline": "events", "chart": "points", "web": "nodes", "stack": "stacks", "document": "lines"}
+CONTENT = {"timeline": "events", "chart": "points", "web": "nodes", "stack": "stacks", "document": "lines",
+           "split": "items", "sheet": "rows", "headlines": "items", "fineprint": "lines", "versus": "points",
+           "scale": "amounts", "blueprint": "zones"}

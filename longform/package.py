@@ -341,7 +341,8 @@ def screen_texts(shot: dict) -> list:
         out += [f"country: {c['label']}" for c in shot.get("countries") or [] if c.get("label")]
         return out
     k = shot.get("kind")
-    head = [f"title: {shot['title']}"] if shot.get("title") and k in ("timeline", "chart", "web", "stack", "document") else []
+    head = [f"title: {shot['title']}"] if shot.get("title") and k in ("timeline", "chart", "web", "stack", "document", "split", "sheet",
+                                                                     "headlines", "fineprint", "versus", "scale", "blueprint") else []
     if k == "timeline":
         return head + [f"card: {e.get('date', '')}: {e.get('text', '')}" + (f" / {e['value']}" if e.get("value") else "") for e in shot.get("events") or []]
     if k == "chart":
@@ -360,6 +361,28 @@ def screen_texts(shot: dict) -> list:
         out += [("[blacked out] " if ln.get("mark") == "redact" else "") + ln.get("text", "") + (f"  {ln['amount']}" if ln.get("amount") else "")
                 for ln in shot.get("lines") or []]
         return out + ([f"stamp: {shot['stamp']}"] if shot.get("stamp") else [])
+    if k == "split":
+        out = head + ([f"heading: {shot['heading']}"] if shot.get("heading") else [])
+        out += [f"receipt: {x.get('text', '')}  {x.get('amount', '')}" for x in shot.get("items") or []]
+        out += [f"total: {shot['total'].get('amount', '')}"] if isinstance(shot.get("total"), dict) else []
+        sp = shot.get("split") or {}
+        return out + ([f"split: {sp['title']}"] if sp.get("title") else []) + [f"share: {x.get('label', '')} {x.get('text') or x.get('value', '')}" for x in sp.get("parts") or []]
+    if k == "sheet":
+        return head + [f"row {i + 1}: {r.get('label', '')} = {r.get('value', '')}" + (f" ({r['formula']})" if r.get("formula") else "") for i, r in enumerate(shot.get("rows") or [])]
+    if k == "headlines":
+        return head + [f"headline ({x.get('outlet', '')}{', ' + x['date'] if x.get('date') else ''}): {x.get('text', '')}" for x in shot.get("items") or []]
+    if k == "fineprint":
+        return head + ([f"heading: {shot['heading']}"] if shot.get("heading") else []) + ([f"source: {shot['source']}"] if shot.get("source") else []) \
+            + [("[magnified] " if ln.get("clause") else "") + ln.get("text", "") for ln in shot.get("lines") or []]
+    if k == "versus":
+        out = head + [f"left heading: {shot.get('left', '')}", f"right heading: {shot.get('right', '')}"]
+        out += [f"{x.get('side')}: {x.get('text', '')}" for x in shot.get("points") or []]
+        return out + ([f"verdict: {shot['verdict'].get('text', '')}"] if isinstance(shot.get("verdict"), dict) else [])
+    if k == "scale":
+        return head + [f"amount: {a.get('text') or a.get('value')}" + (f" ({a['label']})" if a.get("label") else "") + " shown as $100 bills, bundles, briefcases, pallets, truckloads" for a in shot.get("amounts") or []]
+    if k == "blueprint":
+        return head + [f"zone: {z.get('label', '')}" for z in shot.get("zones") or []] + [f"arrow: {a['label']}" for a in shot.get("arrows") or [] if a.get("label")] \
+            + [f"note: {n.get('text', '')}" for n in shot.get("notes") or []]
     return _texts(shot.get("paper")) + _texts(shot.get("items") if shot.get("kind") != "scene" else [])
 
 
@@ -384,6 +407,11 @@ def _visual(shot: dict) -> str:
         return "Cash stacks: " + ", ".join(str(x.get("label")) for x in shot.get("stacks") or [])
     if k == "document":
         return f"Typed {shot.get('style', 'memo')}: {len(shot.get('lines') or [])} lines" + (f", stamped {shot['stamp']}" if shot.get("stamp") else "")
+    names = {"split": "Your receipt, then where each dollar goes", "sheet": "Spreadsheet working out a number",
+             "headlines": "Wall of real headlines", "fineprint": "Magnifying glass on a clause of fine print",
+             "versus": "Two sides: claim against the record", "scale": "Cash scale ladder", "blueprint": "Blueprint plan"}
+    if k in names:
+        return names[k]
     if shot.get("kind") == "scene":
         cam = shot.get("camera") or {}
         cast = ", ".join(f"{c.get('id')} ({c.get('pose', 'stand')}"

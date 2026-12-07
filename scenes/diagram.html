@@ -13,7 +13,14 @@
               style, prefix, suffix, points: [{label, value, at}], notes: [{point, text, at}], highlight: {i, at}   (chart)
               nodes: [{id, label, role, icon, src, credit, at}], strings: [{from, to, label, at}], center   (web)
               stacks: [{label, value, text, at}]   (stack)
-              style, heading, meta: [[k, v]], lines: [{text, amount, mark, at, dur}], total: {label, amount, at}, stamp: {text, at}   (document)}]}
+              style, heading, meta: [[k, v]], lines: [{text, amount, mark, at, dur}], total: {label, amount, at}, stamp: {text, at}   (document)
+              heading, items: [{text, amount, at}], total, split: {title, at, parts: [{label, value, text, at}]}   (split: your receipt)
+              rows: [{label, value, formula, mark, at}]   (sheet)
+              items: [{outlet, text, date, at}]   (headlines)
+              heading, source, lines: [{text, clause}], lens_at, clause_at   (fineprint)
+              left, right, points: [{side, text, at}], verdict: {text, at}   (versus)
+              rungs: [{label, icon, value, at}], amount: {value, text, label, unit, icon, count, at}   (scale)
+              zones: [{id, label, x, y, w, h, at}], arrows: [{from, to, label, at}], notes: [{zone, text, at}], highlight: {id, at}   (blueprint)}]}
   Everything is drawn from the time alone (update(t)), so any frame renders the same on its own.
 -->
 <html lang="en">
@@ -944,7 +951,381 @@ function buildDocument(b, i) {
   camera(b, view, EV, [PX, PY - 20, PX + PW, PY + PH], top);
 }
 
-const BUILD = { timeline: buildTimeline, chart: buildChart, web: buildWeb, stack: buildStack, document: buildDocument };
+// ---------------------------------------------------------------- split: your receipt, then where each dollar goes
+const SPLIT_C = ["#3f9b4f", "#3a6fd8", "#f2b705", "#8e5cc8", "#e07a2e", "#c1272d"];
+function buildSplit(b, i) {
+  if (!(b.items ?? []).length && !b.split) return captionOnly(b, i);
+  const { layer, view } = graphicLayer(b, i);
+  surfaceFor(view, 0, 0, W, H);
+  const top = titleTop(b, i, layer);
+  const RW = 600, RX = b.split ? 150 : (W - RW) / 2, RY = top + 10;
+  const FONT = `'Courier Prime','Courier New',monospace`;
+  const rows = (b.items ?? []).map((x, k) => `<div class="ri" data-k="${k}" style="display:flex;gap:18px;font:400 34px ${FONT};line-height:1.35"><div style="flex:1;overflow:hidden;white-space:nowrap">${esc(x.text.toUpperCase())}</div><div style="white-space:nowrap">${esc(x.amount)}</div></div>`).join("");
+  const rc = el("div", `position:absolute;left:${RX}px;top:${RY}px;width:${RW}px;box-sizing:border-box;padding:40px 40px 54px;color:${INK};filter:drop-shadow(0 14px 16px rgba(0,0,0,.42))`,
+    `<div style="position:absolute;inset:0;background:#fbfaf6;clip-path:${torn(i * 7 + 3, 1.4, 30)}"></div>
+     <div style="position:relative">
+       ${b.heading ? `<div style="font:700 42px ${FONT};text-align:center;letter-spacing:.08em">${esc(b.heading)}</div>` : ""}
+       <div style="border-top:3px dashed ${INK};margin:16px 0 18px"></div>${rows}
+       ${b.total ? `<div class="rt" style="opacity:0"><div style="border-top:3px dashed ${INK};margin:16px 0 12px"></div>
+         <div style="display:flex;font:700 46px ${FONT}"><div style="flex:1">${esc(b.total.label)}</div><div>${esc(b.total.amount)}</div></div></div>` : ""}
+       <div style="font:500 20px Inter;color:#8a8275;margin-top:26px;text-align:center">Example shop, for illustration</div></div>`, view);
+  const RH = rc.offsetHeight;
+  slapIn(rc, b.cut ? b.start - 5 : b.start + .05, (rnd(i + 4) - .5) * 2);
+  const ris = [...rc.querySelectorAll(".ri")], rt = rc.querySelector(".rt");
+  // the paper feeds out of the printer: only what has printed shows, the rest is still inside
+  const printed = t => { let y = 150; ris.forEach((r, k) => { if (t >= b.items[k].at) y = r.offsetTop + r.offsetHeight + 46; }); if (rt && t >= b.total.at) y = RH; return y; };
+  UPDATES.push(t => {
+    ris.forEach((r, k) => r.style.opacity = t >= b.items[k].at ? 1 : 0);
+    if (rt) rt.style.opacity = t >= b.total.at ? 1 : 0;
+    rc.style.clipPath = `inset(-40px -40px ${Math.max(0, RH - printed(t))}px -40px)`;
+  });
+  const EV = ris.map((r, k) => [b.items[k].at, RX + RW / 2, RY + r.offsetTop, 1.1]);
+  if (rt) EV.push([b.total.at, RX + RW / 2, RY + RH - 80, 1.25]);
+  let box = [RX, RY, RX + RW, RY + RH];
+  if (b.split) {
+    const SX = RX + RW + 110, SW = W - SX - 110, BY = top + 140, BH = 170;
+    const head = el("div", `position:absolute;left:${SX}px;top:${top + 20}px;width:${SW}px;font-family:Caveat;font-size:76px;line-height:1;color:${MARK};opacity:0`, esc(b.split.title), view);
+    fit(head, 76, 40, SW, 90);
+    const bill = el("div", `position:absolute;left:${SX}px;top:${BY}px;width:${SW}px;height:${BH}px;box-sizing:border-box;border-radius:10px;background:#d7e6c8;border:6px solid #6d8f5a;overflow:hidden;
+      box-shadow:0 12px 24px rgba(0,0,0,.35);opacity:0`, `<div style="position:absolute;inset:14px;border:3px solid rgba(80,110,64,.5);border-radius:6px"></div>
+      <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:900 110px Inter;color:rgba(80,110,64,.35)">$1</div>`, view);
+    const sum = b.split.parts.reduce((a, p) => a + p.value, 0) || 1;
+    let acc = 0;
+    const segs = b.split.parts.map((p, k) => {
+      const x0 = acc / sum * (SW - 12), w = p.value / sum * (SW - 12); acc += p.value;
+      const s = el("div", `position:absolute;left:${x0}px;top:0;width:${w}px;height:100%;background:${SPLIT_C[k % 6]};border-right:3px solid #fbfaf6;opacity:.92;transform-origin:left;transform:scaleX(0)`, "", bill);
+      const row = el("div", `position:absolute;left:${SX}px;top:${BY + BH + 50 + k * 88}px;width:${SW}px;display:flex;align-items:center;gap:22px;opacity:0`,
+        `<div style="width:46px;height:46px;border-radius:8px;background:${SPLIT_C[k % 6]};flex:none;box-shadow:0 4px 8px rgba(0,0,0,.3)"></div>
+         <div class="lb" style="flex:1;font:800 40px Inter;color:${SURF_INK};white-space:nowrap;overflow:hidden">${esc(p.label)}</div>
+         <div style="font-family:Anton;font-size:58px;color:${SURF_INK};white-space:nowrap">${esc(p.text || (+p.value).toLocaleString("en-US"))}</div>`, view);
+      return { p, s, row, y: BY + BH + 50 + k * 88 };
+    });
+    UPDATES.push(t => {
+      const u = clamp((t - b.split.at) / .4);
+      head.style.opacity = u; bill.style.opacity = u;
+      for (const g of segs) { const v = ease(clamp((t - g.p.at) / .5)); g.s.style.transform = `scaleX(${v})`; g.row.style.opacity = clamp((t - g.p.at) / .3); g.row.style.transform = `translateX(${(1 - ease(clamp((t - g.p.at) / .4))) * 40}px)`; }
+    });
+    EV.push([b.split.at, SX + SW / 2, BY + BH / 2, 1.0]);
+    segs.forEach(g => EV.push([g.p.at, SX + SW / 2, g.y + 20, 1.05]));
+    box = [RX, Math.min(RY, top + 20), SX + SW, Math.max(RY + RH, BY + BH + 50 + segs.length * 88)];
+  }
+  camera(b, view, EV, box, top);
+}
+
+// ---------------------------------------------------------------- sheet: the maths, cell by cell
+const REF_C = ["#3a6fd8", "#c1272d", "#8e5cc8", "#e07a2e", "#2a9d8f"];
+function buildSheet(b, i) {
+  const rows = b.rows ?? [];
+  if (!rows.length) return captionOnly(b, i);
+  const { layer, view } = graphicLayer(b, i);
+  surfaceFor(view, 0, 0, W, H);
+  const top = titleTop(b, i, layer);
+  const all = union(i, "rows", r => r.label + "|" + r.value);
+  const RH = 86, NW = 80, AW = 980, BW = 440, SW = NW + AW + BW, SX = (W - SW) / 2, FY = top + 20, GY = FY + 96;
+  const sheet = el("div", `position:absolute;left:${SX}px;top:${FY}px;width:${SW}px;height:${96 + 60 + all.length * RH}px;background:#fff;border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.45);overflow:hidden`, "", view);
+  slapIn(sheet, b.cut ? b.start - 5 : b.start + .02, (rnd(i + 9) - .5) * 1.2);
+  // the formula bar
+  el("div", `position:absolute;left:0;top:0;width:100%;height:96px;background:#f3f4f6;border-bottom:2px solid #d0d4da`, "", sheet);
+  el("div", `position:absolute;left:24px;top:22px;font:italic 700 40px Inter;color:#6b7280`, "fx", sheet);
+  const bar = el("div", `position:absolute;left:110px;top:16px;width:${SW - 140}px;height:62px;background:#fff;border:2px solid #d0d4da;border-radius:6px;box-sizing:border-box;padding:6px 18px;font:500 38px 'Courier Prime',monospace;color:#111;white-space:nowrap;overflow:hidden`, "", sheet);
+  // column and row headers
+  const hdr = (x, w, txt) => el("div", `position:absolute;left:${x}px;top:96px;width:${w}px;height:60px;background:#eef0f3;border-right:2px solid #d0d4da;border-bottom:2px solid #d0d4da;box-sizing:border-box;text-align:center;font:600 30px Inter;color:#555;line-height:58px`, txt, sheet);
+  hdr(0, NW, ""); hdr(NW, AW, "A"); hdr(NW + AW, BW, "B");
+  const cells = all.map((r0, k) => {
+    const y = 156 + k * RH;
+    el("div", `position:absolute;left:0;top:${y}px;width:${NW}px;height:${RH}px;background:#eef0f3;border-right:2px solid #d0d4da;border-bottom:2px solid #e3e6ea;box-sizing:border-box;text-align:center;font:600 30px Inter;color:#555;line-height:${RH}px`, String(k + 1), sheet);
+    const a = el("div", `position:absolute;left:${NW}px;top:${y}px;width:${AW}px;height:${RH}px;border-right:2px solid #e3e6ea;border-bottom:2px solid #e3e6ea;box-sizing:border-box;padding:0 24px;font:600 42px Inter;color:#111;line-height:${RH}px;white-space:nowrap;overflow:hidden`, "", sheet);
+    const bc = el("div", `position:absolute;left:${NW + AW}px;top:${y}px;width:${BW}px;height:${RH}px;border-bottom:2px solid #e3e6ea;box-sizing:border-box;padding:0 26px;font:700 46px Inter;color:#111;line-height:${RH}px;text-align:right;white-space:nowrap`, "", sheet);
+    return { r0, a, bc, y };
+  });
+  const sel = el("div", `position:absolute;border:5px solid #1a7f37;box-sizing:border-box;pointer-events:none;opacity:0`, "", sheet);
+  const refs = [0, 1, 2, 3].map(k => el("div", `position:absolute;border:4px dashed ${REF_C[k]};box-sizing:border-box;background:${REF_C[k]}18;pointer-events:none;opacity:0`, "", sheet));
+  const mine = new Map(rows.map(r => [r.label + "|" + r.value, r]));
+  const ringSvg = svgEl("svg", { width: SW, height: 2000, style: `position:absolute;left:${SX}px;top:${FY}px;overflow:visible;pointer-events:none` }, view);
+  const rings = [];
+  cells.forEach(c => { const r = mine.get(c.r0.label + "|" + c.r0.value); if (r?.mark === "answer") { const p = svgEl("path", { d: ringPath(NW + AW + BW / 2, c.y + RH / 2, BW / 2 + 10, RH / 2 + 16), fill: "none", stroke: MARK, "stroke-width": 7, "stroke-linecap": "round" }, ringSvg); drawOn(p, r.at + .5, .5); rings.push(c); } });
+  UPDATES.push(t => {
+    let barText = "", active = null;
+    for (const c of cells) {
+      const r = mine.get(c.r0.label + "|" + c.r0.value);
+      if (!r) { c.a.textContent = c.r0.label; c.bc.textContent = c.r0.value; continue; }   // from an earlier beat
+      const lead = r.formula ? .95 : .4, ta = r.at - lead;
+      const na = Math.round(clamp((t - ta) / .35) * r.label.length);
+      c.a.textContent = t >= ta ? r.label.slice(0, na) : "";
+      c.bc.textContent = t >= r.at ? r.value : "";
+      c.bc.style.background = r.mark === "answer" && t >= r.at ? HL : "transparent";
+      c.bc.style.transform = `scale(${t >= r.at ? 1 + .25 * (1 - pop(clamp((t - r.at) / .35))) : 1})`;
+      if (t >= ta && t < r.at + .9) active = { c, r, ta };
+    }
+    if (active) {
+      const { c, r, ta } = active;
+      sel.style.opacity = 1; sel.style.left = (NW + AW) + "px"; sel.style.top = c.y + "px"; sel.style.width = BW + "px"; sel.style.height = RH + "px";
+      if (r.formula) {
+        const nf = Math.round(clamp((t - ta - .3) / .5) * r.formula.length);
+        barText = t < r.at ? r.formula.slice(0, nf) + (Math.floor(t * 3) % 2 ? "▌" : "") : r.formula;
+        const used = [...new Set((r.formula.match(/[A-Za-z]\d+/g) ?? []).map(s => s.toUpperCase()))];
+        refs.forEach((f, k) => {
+          const ref = used[k], m = ref && /([A-Z])(\d+)/.exec(ref), row = m ? cells[+m[2] - 1] : null;
+          if (!row) { f.style.opacity = 0; return; }
+          const isA = m[1] === "A";
+          f.style.opacity = t >= ta + .3 ? 1 : 0; f.style.left = (isA ? NW : NW + AW) + "px"; f.style.top = row.y + "px"; f.style.width = (isA ? AW : BW) + "px"; f.style.height = RH + "px";
+        });
+        // the refs typed in the bar take their cell's colour
+        bar.innerHTML = esc(barText).replace(/[A-Za-z]\d+/g, s => { const k = used.indexOf(s.toUpperCase()); return k >= 0 && k < 4 ? `<span style="color:${REF_C[k]};font-weight:700">${s}</span>` : s; });
+      } else { refs.forEach(f => f.style.opacity = 0); bar.textContent = t >= r.at ? r.value : ""; }
+    } else { sel.style.opacity = 0; refs.forEach(f => f.style.opacity = 0); bar.textContent = ""; }
+  });
+  const EV = rows.map(r => { const c = cells.find(c => c.r0.label + "|" + c.r0.value === r.label + "|" + r.value); return [r.at - (r.formula ? .95 : .4), SX + SW / 2, FY + (r.formula ? c.y / 2 : c.y), r.mark === "answer" ? 1.25 : 1.08]; });
+  camera(b, view, EV, [SX, FY, SX + SW, FY + 156 + all.length * RH], top);
+}
+
+// ---------------------------------------------------------------- headlines: clippings pinned up one over another
+const SERIF = `Georgia,'DejaVu Serif','Liberation Serif','Times New Roman',serif`;
+function buildHeadlines(b, i) {
+  const its = b.items ?? [];
+  if (!its.length) return captionOnly(b, i);
+  const { layer, view } = graphicLayer(b, i);
+  surfaceFor(view, 0, 0, W, H);
+  const top = titleTop(b, i, layer);
+  const all = union(i, "items", x => x.outlet + "|" + x.text), mine = new Map(its.map(x => [x.outlet + "|" + x.text, x]));
+  const n = all.length, cols = n <= 2 ? n : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols);
+  const CW = Math.min(820, (W - 160) / cols + 60), AH = H - top - 40, RH_ = AH / rows;
+  const EV = [], placed = [];
+  all.forEach((x0, k) => {
+    const x = mine.get(x0.outlet + "|" + x0.text), at = x ? x.at : b.start - 5;
+    const c = k % cols, r = Math.floor(k / cols);
+    const cx = 80 + (W - 160) * (c + .5) / cols + (rnd(i * 31 + k) - .5) * 60, cy = top + RH_ * (r + .5) + (rnd(i * 17 + k) - .5) * 40;
+    const e = paper(`width:${CW}px;padding:26px 34px 30px`, `<div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid ${INK};padding-bottom:8px;margin-bottom:14px">
+        <div style="font:900 30px ${SERIF};letter-spacing:.04em;color:${INK};text-transform:uppercase">${esc(x0.outlet)}</div><div style="font:600 24px Inter;color:#6b6457">${esc(x0.date)}</div></div>
+        <div class="hl" style="font:700 52px ${SERIF};line-height:1.08;color:${INK}">${esc(x0.text)}</div>`, view, i * 11 + k * 5);
+    fit(e.querySelector(".hl"), 52, 30, CW - 68, Math.min(250, RH_ - 120));
+    const w = e.offsetWidth, h = e.offsetHeight;
+    e.style.left = (cx - w / 2) + "px"; e.style.top = Math.max(top - 10, cy - h / 2) + "px"; e.style.zIndex = k + 1;
+    slapIn(e, at, (rnd(i * 7 + k) - .5) * 7);
+    placed.push([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
+    if (x) EV.push([at + .05, cx, cy, 1.18]);
+  });
+  const box = [Math.min(...placed.map(p => p[0])), Math.min(...placed.map(p => p[1])), Math.max(...placed.map(p => p[2])), Math.max(...placed.map(p => p[3]))];
+  camera(b, view, EV, box, top);
+}
+
+// ---------------------------------------------------------------- fine print: a magnifying glass on the clause that matters
+function buildFineprint(b, i) {
+  const lines = b.lines ?? [];
+  if (!lines.length) return captionOnly(b, i);
+  const { layer, view } = graphicLayer(b, i);
+  surfaceFor(view, 0, -400, W, 2400);
+  const top = titleTop(b, i, layer);
+  const PW = 1240, PX = (W - PW) / 2, PY = top + 10, NB = 34;   // grey bars: the rest of the page, unreadable
+  const at = Math.max(4, Math.min(NB - lines.length - 4, 14));
+  const bar = k => `<div style="height:14px;margin:12px 0;background:#9d978c;opacity:.55;border-radius:3px;width:${k % 7 === 6 ? 40 + rnd(k + i) * 30 : 88 + rnd(k * 3 + i) * 12}%"></div>`;
+  let body = "";
+  for (let k = 0; k < NB; k++) {
+    if (k === at) body += lines.map((ln, j) => `<div class="${ln.clause ? "cl" : ""}" style="font:400 23px ${SERIF};line-height:1.45;color:#2b2925;margin:6px 0"><span class="cs" style="padding:0 .1em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${esc(ln.text)}</span></div>`).join("");
+    else body += bar(k);
+  }
+  const html = `<div style="position:absolute;inset:0;background:url(assets/paper.jpg) 0 0/400px;clip-path:${torn(i * 5 + 2, .4)}"></div>
+    <div style="position:relative">${b.heading ? `<div style="font:700 40px ${SERIF};color:${INK};text-align:center;margin-bottom:18px">${esc(b.heading)}</div>` : ""}${body}
+    ${b.source ? `<div style="font:500 20px Inter;color:#7a7266;margin-top:24px">${esc(b.source)}</div>` : ""}</div>`;
+  const page = el("div", `position:absolute;left:${PX}px;top:${PY}px;width:${PW}px;box-sizing:border-box;padding:60px 90px 50px;filter:drop-shadow(0 16px 18px rgba(0,0,0,.45))`, html, view);
+  slapIn(page, b.cut ? b.start - 5 : b.start + .05, (rnd(i + 6) - .5) * 1.2);
+  const PH = page.offsetHeight, cl = page.querySelector(".cl");
+  const cy = PY + (cl ? cl.offsetTop + cl.offsetHeight / 2 + 60 : PH / 2), cx = PX + PW / 2;
+  // the glass: a copy of the page under it, larger
+  const R = 460, Z = 2.1;
+  const lens = el("div", `position:absolute;width:${R}px;height:${R}px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 14px #2b2b30, 0 0 0 20px #8a8f99, 0 26px 40px rgba(0,0,0,.55);opacity:0;background:#f1ece0`, "", view);
+  const inner = el("div", "position:absolute;left:0;top:0;transform-origin:0 0", "", lens);
+  const copy = page.cloneNode(true); copy.style.filter = "none"; copy.style.transform = "none"; inner.appendChild(copy);
+  el("div", `position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 32% 28%, rgba(255,255,255,.35), transparent 40%)`, "", lens);
+  const handle = el("div", `position:absolute;width:54px;height:300px;border-radius:26px;background:linear-gradient(90deg,#1c1c20,#3a3a42,#1c1c20);transform-origin:50% 0;opacity:0;box-shadow:0 18px 26px rgba(0,0,0,.45)`, "", view);
+  const marks = [page, copy].map(p => p.querySelector(".cl .cs")).filter(Boolean);
+  UPDATES.push(t => {
+    const u = ease(clamp((t - b.lens_at) / 1.0));
+    const lx = lerp(PX + PW + 300, cx + 80, u) + Math.sin(t * 1.3) * 6, ly = lerp(PY + PH + 200, cy, u) + Math.cos(t * 1.1) * 5;
+    lens.style.opacity = t >= b.lens_at ? 1 : 0; handle.style.opacity = lens.style.opacity;
+    lens.style.left = (lx - R / 2) + "px"; lens.style.top = (ly - R / 2) + "px";
+    handle.style.left = (lx + R * .33 - 27) + "px"; handle.style.top = (ly + R * .33) + "px"; handle.style.transform = "rotate(-45deg)";
+    inner.style.transform = `translate(${R / 2 - lx * Z}px,${R / 2 - ly * Z}px) scale(${Z})`;
+    page.style.transform = page.style.transform;   // (the slap sets it)
+    const h = ease(clamp((t - b.clause_at - .2) / .6));
+    marks.forEach(m => { m.style.background = `linear-gradient(transparent 10%, ${HL} 10%, ${HL} 90%, transparent 90%) no-repeat`; m.style.backgroundSize = `${h * 100}% 100%`; });
+  });
+  camera(b, view, [[b.lens_at + .2, cx, (PY + cy) / 2, 1.0], [b.clause_at + .4, cx + 80, cy, 1.55]], [PX, PY, PX + PW, PY + PH], top);
+}
+
+// ---------------------------------------------------------------- versus: the claim against the record
+function buildVersus(b, i) {
+  const pts = b.points ?? [];
+  if (!pts.length) return captionOnly(b, i);
+  const { layer, view } = graphicLayer(b, i);
+  surfaceFor(view, 0, 0, W, H);
+  const top = titleTop(b, i, layer);
+  const all = union(i, "points", x => x.side + "|" + x.text), mine = new Map(pts.map(x => [x.side + "|" + x.text, x]));
+  const PW = 800, GAP = 160, PY = top + 10, PH = H - PY - 60;
+  const EV = [];
+  ["left", "right"].forEach((side, s) => {
+    const x0 = (W - 2 * PW - GAP) / 2 + s * (PW + GAP);
+    const items = all.filter(x => x.side === side);
+    const pane = paper(`left:${x0}px;top:${PY}px;width:${PW}px;height:${PH}px;padding:30px 44px`,
+      `<div style="font-family:Anton;font-size:60px;line-height:1.05;color:${INK};text-align:center;padding-bottom:16px;border-bottom:5px solid ${s ? "#2a6b4f" : RED}" class="vh">${esc(b[side])}</div>` +
+      items.map((x, k) => `<div class="vp" data-k="${k}" style="display:flex;gap:18px;margin-top:30px;font:700 42px Inter;line-height:1.18;color:${INK}"><div style="flex:none;width:22px;height:22px;margin-top:14px;border-radius:50%;background:${s ? "#2a6b4f" : RED}"></div><div class="vt">${esc(x.text)}</div></div>`).join(""),
+      view, i * 9 + s * 4);
+    fit(pane.querySelector(".vh"), 60, 34, PW - 88, 140);
+    pane.querySelectorAll(".vt").forEach(e => fit(e, 42, 26, PW - 130, (PH - 200) / Math.max(1, items.length) - 30));
+    slapIn(pane, b.cut ? b.start - 5 : b.start + s * .15, (s ? 1 : -1) * 1.2);
+    pane.querySelectorAll(".vp").forEach((e, k) => {
+      const x = mine.get(side + "|" + items[k].text), at = x ? x.at : b.start - 5;
+      UPDATES.push(t => { const u = clamp((t - at) / .35); e.style.opacity = u; e.style.transform = `translateX(${(1 - pop(u)) * (s ? 40 : -40)}px)`; });
+      if (x) EV.push([at, x0 + PW / 2, PY + e.offsetTop + 60, 1.12]);
+    });
+  });
+  // VS between them
+  const vs = el("div", `position:absolute;left:${W / 2 - 70}px;top:${PY + 30}px;width:140px;height:140px;border-radius:50%;background:${INK};color:#fff;font-family:Anton;font-size:64px;line-height:140px;text-align:center;box-shadow:0 10px 20px rgba(0,0,0,.4)`, "VS", view);
+  slapIn(vs, b.cut ? b.start - 5 : b.start + .3, 0);
+  if (b.verdict) {
+    const sp = el("div", `position:absolute;font-family:Anton;font-size:104px;color:#c1272d;border:10px solid #c1272d;padding:0 34px;letter-spacing:.06em;white-space:nowrap;background:rgba(251,250,246,.82);opacity:0`, esc(b.verdict.text), view);
+    const sw = sp.offsetWidth, sh = sp.offsetHeight;
+    sp.style.left = (W / 2 - sw / 2) + "px"; sp.style.top = (PY + PH - sh - 60) + "px";
+    UPDATES.push(t => { const u = clamp((t - b.verdict.at) / .22); sp.style.opacity = u > 0 ? .95 : 0; sp.style.transform = `rotate(-8deg) scale(${1 + 1.3 * (1 - ease(u))})`; });
+    EV.push([b.verdict.at, W / 2, PY + PH - sh / 2 - 60, 1.15]);
+  }
+  camera(b, view, EV, [(W - 2 * PW - GAP) / 2, PY, (W + 2 * PW + GAP) / 2, PY + PH], top);
+}
+
+// ---------------------------------------------------------------- scale: from one $100 bill to the pile that size
+const CASH_ICONS = {
+  bill: `<rect x="10" y="60" width="180" height="80" rx="6" fill="#cfe3bf" stroke="#4f7a3e" stroke-width="5"/><rect x="22" y="72" width="156" height="56" rx="4" fill="none" stroke="#7fa46c" stroke-width="3"/><circle cx="100" cy="100" r="22" fill="#a9c896" stroke="#4f7a3e" stroke-width="3"/><text x="40" y="94" font-family="Anton" font-size="22" fill="#4f7a3e">100</text>`,
+  bundle: `${[0, 1, 2, 3, 4, 5].map(k => `<rect x="20" y="${110 - k * 10}" width="160" height="40" rx="4" fill="${k % 2 ? "#c3daa9" : "#d4e6c2"}" stroke="#4f7a3e" stroke-width="3"/>`).join("")}<rect x="85" y="55" width="30" height="96" fill="#efe2bc" stroke="#9b8a62" stroke-width="3"/>`,
+  case: `<rect x="20" y="70" width="160" height="100" rx="10" fill="#3a2a1e" stroke="#1d140d" stroke-width="5"/><path d="M75 70 v-18 h50 v18" fill="none" stroke="#1d140d" stroke-width="8"/><rect x="20" y="108" width="160" height="10" fill="#5a4330"/><rect x="88" y="104" width="24" height="18" rx="3" fill="#c9a24a"/>`,
+  pallet: `<rect x="20" y="40" width="160" height="110" fill="#bcd5a8" stroke="#4f7a3e" stroke-width="4"/>${[0, 1, 2, 3].map(k => `<rect x="20" y="${58 + k * 24}" width="160" height="6" fill="#efe2bc"/>`).join("")}<rect x="14" y="150" width="172" height="12" fill="#a88458"/><rect x="20" y="162" width="20" height="16" fill="#8a6a42"/><rect x="90" y="162" width="20" height="16" fill="#8a6a42"/><rect x="160" y="162" width="20" height="16" fill="#8a6a42"/>`,
+  truck: `<rect x="6" y="60" width="140" height="80" fill="#e9e4da" stroke="#3a3d45" stroke-width="5"/><path d="M146 84 h28 l18 24 v32 h-46z" fill="#c1272d" stroke="#3a3d45" stroke-width="5"/><circle cx="40" cy="148" r="14" fill="#2a2c33"/><circle cx="110" cy="148" r="14" fill="#2a2c33"/><circle cx="170" cy="148" r="14" fill="#2a2c33"/><text x="76" y="110" text-anchor="middle" font-family="Anton" font-size="28" fill="#4f7a3e">$$$</text>`,
+  field: `<rect x="6" y="50" width="188" height="100" fill="#4f8a4a" stroke="#f1ece0" stroke-width="4"/>${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<line x1="${6 + k * 18.8}" y1="50" x2="${6 + k * 18.8}" y2="150" stroke="#f1ece0" stroke-width="2"/>`).join("")}${Array.from({ length: 24 }, (_, k) => `<rect x="${20 + (k % 8) * 21}" y="${62 + Math.floor(k / 8) * 28}" width="14" height="14" fill="#bcd5a8" stroke="#4f7a3e" stroke-width="1.5"/>`).join("")}`,
+};
+const cashIcon = (k, size) => `<svg viewBox="0 0 200 200" width="${size}" height="${size}" style="display:block;overflow:visible">${CASH_ICONS[k] ?? ""}</svg>`;
+function buildScale(b, i) {
+  const rungs = b.rungs ?? [];
+  if (!rungs.length || !b.amount) return captionOnly(b, i);
+  const { layer, view } = graphicLayer(b, i);
+  surfaceFor(view, 0, 0, W, H);
+  const top = titleTop(b, i, layer);
+  // the ladder down the left: each rung as it is reached
+  const LX = 90, LW = 560, RH = Math.min(118, (H - top - 80) / rungs.length);
+  const ladder = paper(`left:${LX}px;top:${top + 10}px;width:${LW}px;height:${rungs.length * RH + 50}px;padding:24px 26px`, "", view, i * 3 + 1);
+  slapIn(ladder, b.cut ? b.start - 5 : b.start, -1.2);
+  const lin = ladder.querySelector(".in");
+  const rows = rungs.map((r, k) => el("div", `display:flex;align-items:center;gap:18px;height:${RH}px;opacity:0`,
+    `<div style="flex:none">${cashIcon(r.icon, RH - 10)}</div><div style="flex:1;font:800 30px Inter;color:${INK};line-height:1.1">${esc(r.label)}<div style="font-family:Anton;font-size:40px;font-weight:400">${money(r.value, "$")}</div></div>`, lin));
+  // the stage: the rung just reached, big, "×100" from the one before
+  const SX = LX + LW + 80, SW = W - SX - 80, SY = top + 20, SH = H - SY - 60, CX = SX + SW / 2;
+  const big = rungs.map((r, k) => {
+    const g = el("div", `position:absolute;left:${CX - 230}px;top:${SY + 20}px;width:460px;text-align:center;opacity:0`,
+      `${cashIcon(r.icon, 420)}<div style="font:800 46px Inter;color:${SURF_INK};margin-top:-20px">${esc(r.label)}</div><div style="font-family:Anton;font-size:92px;color:${SURF_INK};line-height:1.05">${money(r.value, "$")}</div>`, view);
+    const mult = k ? Math.round(r.value / rungs[k - 1].value) : 0;
+    const m = k ? el("div", `position:absolute;left:${CX - 470}px;top:${SY + 150}px;font-family:Caveat;font-size:110px;color:${MARK};opacity:0`, `×${mult.toLocaleString("en-US")}`, view) : null;
+    return { g, m, r };
+  });
+  // the end: the amount as a pile of the biggest rung
+  const A = b.amount, n = Math.min(60, Math.max(1, Math.round(A.count))), cols = Math.min(10, n);
+  const pile = el("div", `position:absolute;left:${SX}px;top:${SY}px;width:${SW}px;height:${SH}px;opacity:0`, "", view);
+  const sz = Math.min(110, (SW - 40) / cols, (SH - 300) / Math.ceil(n / cols));
+  const grid = el("div", `position:absolute;left:${(SW - cols * sz) / 2}px;top:0;width:${cols * sz}px;display:flex;flex-wrap:wrap`, Array.from({ length: n }, (_, k) => `<div class="pi" style="opacity:0">${cashIcon(A.icon, sz)}</div>`).join(""), pile);
+  const cnt = A.count >= 10 ? Math.round(A.count).toLocaleString("en-US") : String(A.count);
+  const cap = el("div", `position:absolute;left:0;width:${SW}px;top:${Math.ceil(n / cols) * sz + 20}px;text-align:center;color:${SURF_INK}`,
+    `<div style="font-family:Anton;font-size:110px;line-height:1">${esc(A.text || money(A.value, "$"))}</div>
+     <div style="font:800 46px Inter;margin-top:8px">≈ ${cnt} × ${esc(A.unit.replace(/^an? /, "").replace(/:.*/, ""))}${A.count > 60 ? " (60 shown)" : ""}</div>
+     ${A.label ? `<div style="font:600 32px Inter;opacity:.8;margin-top:6px">${esc(A.label)}</div>` : ""}`, pile);
+  fit(cap.children[1], 46, 26, SW, 120);
+  const pis = [...grid.querySelectorAll(".pi")];
+  UPDATES.push(t => {
+    rows.forEach((e, k) => { e.style.opacity = clamp((t - rungs[k].at) / .3); });
+    const cur = rungs.reduce((c, r, k) => (t >= r.at ? k : c), -1);
+    const end = t >= A.at;
+    big.forEach((x, k) => {
+      const on = !end && k === cur, u = clamp((t - x.r.at) / .45);
+      x.g.style.opacity = on ? u : 0; x.g.style.transform = `scale(${on ? .6 + .4 * pop(u) : 1})`;
+      if (x.m) { x.m.style.opacity = on ? clamp((t - x.r.at - .3) / .3) : 0; }
+    });
+    pile.style.opacity = end ? 1 : 0;
+    pis.forEach((p, k) => p.style.opacity = t >= A.at + k * Math.min(.03, 1.2 / n) ? 1 : 0);
+    cap.style.opacity = clamp((t - A.at - .4) / .4);
+  });
+  const EV = rungs.map(r => [r.at, CX, SY + 300, 1.0]);
+  EV.push([A.at, CX, SY + SH / 2, 1.0]);
+  camera(b, view, EV, [LX, top, W - 80, H - 60], top);
+}
+
+// ---------------------------------------------------------------- blueprint: a plan drawn in white
+function buildBlueprint(b, i) {
+  const zs = b.zones ?? [];
+  if (!zs.length) return captionOnly(b, i);
+  const { layer, view } = graphicLayer(b, i);
+  surfaceFor(view, 0, 0, W, H);
+  const top = titleTop(b, i, layer);
+  const all = union(i, "zones", z => z.id), mine = new Map(zs.map(z => [z.id, z]));
+  const K = Math.min(16.4, (H - top - 120) / 60), BWD = 100 * K + 120, BHT = 60 * K + 120, BX = (W - BWD) / 2, BY = top + 10;
+  const sheet = el("div", `position:absolute;left:${BX}px;top:${BY}px;width:${BWD}px;height:${BHT}px;background:#1d4f91;box-shadow:0 18px 40px rgba(0,0,0,.5);
+    background-image:linear-gradient(rgba(255,255,255,.09) 2px, transparent 2px),linear-gradient(90deg, rgba(255,255,255,.09) 2px, transparent 2px),linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+    background-size:${K * 10}px ${K * 10}px,${K * 10}px ${K * 10}px,${K * 2}px ${K * 2}px,${K * 2}px ${K * 2}px;background-position:60px 60px`, "", view);
+  slapIn(sheet, b.cut ? b.start - 5 : b.start, (rnd(i + 5) - .5) * 1.2);
+  el("div", `position:absolute;left:18px;top:18px;right:18px;bottom:18px;border:3px solid rgba(255,255,255,.55)`, "", sheet);
+  const svg = svgEl("svg", { width: BWD, height: BHT, style: "position:absolute;left:0;top:0;overflow:visible" }, sheet);
+  const P = (x, y) => [60 + x * K, 60 + y * K];
+  const box = {}, EV = [];
+  for (const z0 of all) {
+    const z = mine.get(z0.id), at = z ? z.at : b.start - 5;
+    const [x, y] = P(z0.x, z0.y), w = z0.w * K, h = z0.h * K;
+    box[z0.id] = { x, y, w, h };
+    const fill = svgEl("rect", { x, y, width: w, height: h, fill: "rgba(255,255,255,.06)", opacity: 0 }, svg);
+    const r = svgEl("path", { d: `M${x},${y} h${w} v${h} h${-w} z`, fill: "none", stroke: "#f4f8ff", "stroke-width": 4, "stroke-linejoin": "round" }, svg);
+    drawOn(r, at, .8);
+    const lab = el("div", `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;display:flex;align-items:center;justify-content:center;text-align:center;
+      font:700 34px 'Courier Prime',monospace;color:#f4f8ff;letter-spacing:.06em;text-transform:uppercase;line-height:1.1;padding:6px;box-sizing:border-box;opacity:0`, esc(z0.label), sheet);
+    fit(lab, 34, 16, w - 12, h - 8);
+    UPDATES.push(t => { lab.style.opacity = clamp((t - at - .5) / .3); fill.setAttribute("opacity", clamp((t - at - .5) / .3)); });
+    if (z) EV.push([at, BX + x + w / 2, BY + y + h / 2, 1.3]);
+  }
+  const ctr = id => [box[id].x + box[id].w / 2, box[id].y + box[id].h / 2];
+  const edge = (id, to) => {   // where the line from a zone's middle toward a point leaves the zone
+    const z = box[id], [cx, cy] = ctr(id), dx = to[0] - cx, dy = to[1] - cy;
+    const k = Math.min(Math.abs(z.w / 2 / (dx || 1e-6)), Math.abs(z.h / 2 / (dy || 1e-6)));
+    return [cx + dx * k, cy + dy * k];
+  };
+  for (const a of b.arrows ?? []) {
+    if (!box[a.from] || !box[a.to]) continue;
+    const s = edge(a.from, ctr(a.to)), e = edge(a.to, ctr(a.from));
+    const mx = (s[0] + e[0]) / 2 - (e[1] - s[1]) * .18, my = (s[1] + e[1]) / 2 + (e[0] - s[0]) * .18;
+    drawOn(svgEl("path", { d: `M${s[0]},${s[1]} Q${mx},${my} ${e[0]},${e[1]}`, fill: "none", stroke: "#ffd23f", "stroke-width": 5, "stroke-dasharray": "14 10", "stroke-linecap": "round" }, svg), a.at, .9);
+    const ang = Math.atan2(e[1] - my, e[0] - mx), hx = e[0], hy = e[1];
+    const head = svgEl("path", { d: `M${hx - 26 * Math.cos(ang - .45)},${hy - 26 * Math.sin(ang - .45)} L${hx},${hy} L${hx - 26 * Math.cos(ang + .45)},${hy - 26 * Math.sin(ang + .45)}`, fill: "none", stroke: "#ffd23f", "stroke-width": 5, "stroke-linecap": "round", opacity: 0 }, svg);
+    UPDATES.push(t => head.setAttribute("opacity", t >= a.at + .85 ? 1 : 0));
+    if (a.label) {
+      const l = el("div", `position:absolute;font-family:Caveat;font-size:44px;color:#ffd23f;white-space:nowrap;opacity:0`, esc(a.label), sheet);
+      l.style.left = (mx - l.offsetWidth / 2) + "px"; l.style.top = (my - 30) + "px";
+      UPDATES.push(t => l.style.opacity = clamp((t - a.at - .6) / .3));
+    }
+    EV.push([a.at, BX + mx, BY + my, 1.15]);
+  }
+  for (const n of b.notes ?? []) {
+    const z = box[n.zone]; if (!z) continue;
+    const right = z.x + z.w / 2 < BWD / 2;
+    const l = el("div", `position:absolute;font-family:Caveat;font-size:50px;line-height:1;color:#ff8a7a;white-space:nowrap;opacity:0;padding:6px 14px;background:rgba(29,79,145,.85)`, esc(n.text), sheet);
+    const lx = right ? Math.min(BWD - l.offsetWidth - 30, z.x + z.w + 20) : Math.max(30, z.x - l.offsetWidth - 20);
+    l.style.left = lx + "px"; l.style.top = Math.max(30, z.y - 40) + "px";
+    UPDATES.push(t => { const u = clamp((t - n.at) / .3); l.style.opacity = u; l.style.transform = `scale(${1 + .2 * (1 - pop(u))})`; });
+    EV.push([n.at, BX + lx + l.offsetWidth / 2, BY + z.y, 1.2]);
+  }
+  if (b.highlight && box[b.highlight.id]) {
+    const z = box[b.highlight.id];
+    const hl = svgEl("rect", { x: z.x, y: z.y, width: z.w, height: z.h, fill: "rgba(255,210,63,.3)", opacity: 0 }, svg);
+    UPDATES.push(t => hl.setAttribute("opacity", clamp((t - b.highlight.at) / .3)));
+    drawOn(svgEl("path", { d: ringPath(z.x + z.w / 2, z.y + z.h / 2, z.w / 2 + 26, z.h / 2 + 26), fill: "none", stroke: "#ff5a4a", "stroke-width": 8, "stroke-linecap": "round" }, svg), b.highlight.at, .55);
+    EV.push([b.highlight.at, BX + z.x + z.w / 2, BY + z.y + z.h / 2, 1.25]);
+  }
+  camera(b, view, EV, [BX, BY, BX + BWD, BY + BHT], top);
+}
+
+const BUILD = { timeline: buildTimeline, chart: buildChart, web: buildWeb, stack: buildStack, document: buildDocument,
+  split: buildSplit, sheet: buildSheet, headlines: buildHeadlines, fineprint: buildFineprint, versus: buildVersus, scale: buildScale, blueprint: buildBlueprint };
 
 // ---------------------------------------------------------------- maps
 const hasMap = DATA.beats.some(b => b.kind === "map");

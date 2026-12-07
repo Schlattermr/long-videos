@@ -14,15 +14,21 @@ from .episode import Episode, beat_id, ensure_ids, num
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on
 the investigation board (photos, handwriting, stamps, numbers), or one of the full-screen graphics,
 which sit on the same board: a money-flow diagram, a map, a timeline, a chart, a red-string web,
-cash stacks or a typed document. The board and the graphics carry the video; scenes are the
+cash stacks, a typed document, your receipt split, the maths on a spreadsheet, a wall of headlines,
+the fine print under a magnifying glass, two sides, a cash scale ladder or a blueprint. The board and the graphics carry the video; scenes are the
 highlights: use a scene for a moment the viewer should watch happen (a meeting, a decision, a
 confrontation, a pitch, a reaction to news, people at work in the place it happened), in the set
 that fits it, and a different set from scene to scene. Put evidence on the board (real photos of real people and places, numbers, quotes), and use a
 graphic where the story has that shape: a flow for how the money moves (who pays whom, who takes a
 cut), a map for where things are or go, a timeline for what happened when (several dates in a row),
 a chart for a number changing over time (a rise, a crash), a web for who is connected to whom, stacks
-for how big one amount is next to another, and a document for what a memo, contract, email or
-receipt said. Aim for about 15% scenes (never more than one beat in five; extra scene beats are
+for how big one amount is next to another, a document for what a memo, contract, email or
+receipt said, a split for where the viewer's own money goes (a receipt of everyday things, then each
+dollar divided up), a sheet to show how a number is worked out step by step, headlines for how widely
+something was reported, fineprint for the one clause in terms, a filing or a policy that matters, versus
+for a claim against the record, scale for how big one huge dollar amount really is, and a blueprint
+for how a place is laid out (a shelf, a store floor, a warehouse, a factory line). Give the viewer a
+job: the split, the sheet and the scale turn a statistic into something they can picture. Aim for about 15% scenes (never more than one beat in five; extra scene beats are
 turned into plain notes on the board, which look worse than anything you would have chosen), 45%
 board and 40% graphics (each where the story has that shape; vary the kinds), mostly in runs of 2-5
 beats of the same kind (consecutive beats of one kind become one continuous segment; the graphics
@@ -174,6 +180,44 @@ DOCUMENT (a typed page that types itself in; lines can be highlighted or blacked
   Up to 14 short lines. It is shown as a reconstruction: every word must be quoted from, or plainly stated in, the
   fact sheet (what the memo, filing, email or terms actually said); never invent a signature, a letterhead or words
   someone didn't write. A receipt lists items with amounts (a fee breakdown, what something cost).
+SPLIT (your receipt: a till receipt of everyday things prints, then each dollar of it is divided up):
+  {"kind": "split", "heading": "YOUR WEEKLY SHOP", "items": [{"text": "Cereal", "amount": "$4.99", "on": "word"}],
+   "total": {"label": "TOTAL", "amount": "$150.00"},
+   "split": {"title": "Where each dollar goes", "parts": [{"label": "The farmer", "value": 15, "text": "15¢", "on": "word"},
+             {"label": "The store keeps", "value": 1.6, "text": "1.6¢"}]}}
+  1-8 items (typical prices, labelled as an example in the narration: "a typical weekly shop"), 2-6 parts that add up
+  to the whole (cents of a dollar or percents; every share from the fact sheet). Make it the viewer's money.
+SHEET (the maths on a spreadsheet: rows fill in, each formula is typed in the bar and the cells it uses light up):
+  {"kind": "sheet", "title": "What the store keeps",
+   "rows": [{"label": "Your weekly shop", "value": "$150", "on": "word"},
+            {"label": "Store's profit margin", "value": "1.6%"},
+            {"label": "Store keeps", "value": "$2.40", "formula": "=B1*B2", "mark": "answer", "on": "word"}]}
+  2-8 rows; column B holds the values, row 1 is the first row; a formula only uses rows above it, and its value
+  must be right (work it out). Every input from the fact sheet or a clearly hypothetical example the narration names.
+HEADLINES (real headlines from the sources pinned up one over another):
+  {"kind": "headlines", "title": "optional caption", "items": [{"outlet": "Reuters", "text": "...", "date": "2019", "on": "word"}]}
+  2-6 items; only headlines that really ran (from the fact sheet's sources), word for word, with the real outlet.
+FINEPRINT (a page of small print; a magnifying glass finds the one clause that matters and the camera goes in on it):
+  {"kind": "fineprint", "heading": "Kroger Plus Card Terms", "source": "Kroger privacy policy, 2024",
+   "lines": [{"text": "the sentence before it, optional"}, {"text": "the clause, word for word", "clause": true, "on": "word"}]}
+  1-8 lines, quoted word for word from the real document in the fact sheet (the rest of the page is shown as
+  unreadable grey). Exactly one line is the clause.
+VERSUS (two sides: the claim against the record, points landing in turn, a verdict stamped between them):
+  {"kind": "versus", "title": "optional", "left": "What Kroger says", "right": "What the filings show",
+   "points": [{"side": "left", "text": "3-10 words", "on": "word"}, {"side": "right", "text": "..."}],
+   "verdict": {"text": "BOTH TRUE", "on": "word"}}
+  2-4 points a side; both sides from the fact sheet; the verdict 1-3 words and fair.
+SCALE (how big a huge dollar amount is in cash: a ladder from one $100 bill to bundles, briefcases, pallets,
+  truckloads and football fields of pallets, ending on how many of the biggest it makes):
+  {"kind": "scale", "amounts": [{"value": 282800000000, "text": "$282.8B", "label": "US store brands, one year", "on": "word"}]}
+  One amount of at least $10,000, a plain number in US dollars, from the fact sheet. The ladder is worked out for you.
+BLUEPRINT (a plan drawn in white on blueprint paper: zones, arrows between them, notes in marker):
+  {"kind": "blueprint", "title": "Where the money sits on a shelf",
+   "zones": [{"id": "eye", "label": "Eye level", "x": 10, "y": 18, "w": 80, "h": 10, "on": "word"}],
+   "arrows": [{"from": "door", "to": "eye", "label": "your path", "on": "word"}],
+   "notes": [{"zone": "eye", "text": "brands pay most here"}], "highlight": "eye"}
+  2-8 zones on a 100 wide x 60 high grid (x, y the top-left corner), not overlapping; up to 6 arrows, 3 notes.
+  Only layouts the fact sheet supports (how stores really place things), drawn simply.
 
 LOOK: optionally "look" at the top of the script: midnight, sunset, noir, teal_orange, retro, clean, neon or newsroom
   (a colour grade, wall and floor palette and board surface for the whole episode). Leave it out to get one picked.
@@ -459,7 +503,8 @@ PLAIN = ("- Plain words, for a viewer with no business background: say it the wa
          "found it only when that is part of the story ('the government looked into it').\n")
 # Editing instructions per beat, which the renderer follows (segments.py / render.py).
 EDIT = ('- Editing instructions: give a beat an "edit" when the cut matters: {"transition": "whip" (a fast whip pan '
-        'into this beat: a change of place or a big turn) | "cut" (a hard cut, the default), "music": "drop" (the music '
+        'into this beat: a change of place or a big turn) | "rewind" (a tape rewinding back to the year this beat '
+        'is about, with a date counter: when the story jumps back in time; add "to": "1995") | "cut" (a hard cut, the default), "music": "drop" (the music '
         'cuts out under this beat: a shock or a sober fact) | "swell" (the music lifts: a triumph or a reveal), '
         '"pause": 0.6 (seconds of silence after this beat, to let a line land; use rarely)}.\n')
 EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence length, land key facts in short "
