@@ -1176,7 +1176,7 @@ function buildVersus(b, i) {
     pane.querySelectorAll(".vp").forEach((e, k) => {
       const x = mine.get(side + "|" + items[k].text), at = x ? x.at : b.start - 5;
       UPDATES.push(t => { const u = clamp((t - at) / .35); e.style.opacity = u; e.style.transform = `translateX(${(1 - pop(u)) * (s ? 40 : -40)}px)`; });
-      if (x) EV.push([at, x0 + PW / 2, PY + e.offsetTop + 60, 1.12]);
+      if (x) EV.push([at, W / 2 + (s ? 30 : -30), PY + e.offsetTop + 60, 1.05]);   // lean toward the side speaking, both titles still whole
     });
   });
   // VS between them
