@@ -45,6 +45,18 @@ export const surfaceAt = (plan: Plan | undefined, x: number, z: number): number 
 	return y;
 };
 
+// the nearest spot on a surface within reach of a spot (a prop the script set on "the table" just off
+// its edge): [x, z, height], a little in from the edge. A table, a desk, a counter: not a chair's seat
+export const nearestTop = (plan: Plan | undefined, x: number, z: number, reach = 1.2): [number, number, number] | null => {
+	let best: [number, number, number] | null = null, bd = reach;
+	for (const t of plan?.tops ?? []) {
+		const m = Math.min(.12, (t[1] - t[0]) / 2 - .01, (t[3] - t[2]) / 2 - .01);
+		const qx = Math.min(t[1] - m, Math.max(t[0] + m, x)), qz = Math.min(t[3] - m, Math.max(t[2] + m, z)), d = Math.hypot(qx - x, qz - z);
+		if (t[1] - t[0] >= .3 && t[3] - t[2] >= .3 && Math.max(t[1] - t[0], t[3] - t[2]) >= .6 && (d < bd - .01 || (best && Math.abs(d - bd) <= .01 && t[4] > best[2]))) { best = [qx, qz, surfaceAt(plan, qx, qz) ?? t[4]]; bd = d; }
+	}
+	return best;
+};
+
 const BODY = .25;     // how close a walker's middle comes to furniture (half a body, and a little)
 const PERSON = .62;   // ... and to someone standing still
 const CELL = .1;

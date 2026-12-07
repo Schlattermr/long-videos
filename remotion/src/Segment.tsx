@@ -8,7 +8,7 @@ import {Cam, Chair, SETS, SetDef, SetOpts, V3, groundAt} from './lowpoly/Sets';
 import {Extras} from './lowpoly/Extras';
 import {Prop, PropSpec, PROP_FRAME} from './lowpoly/Variety';
 import {Dof} from './lowpoly/Dof';
-import {Plan, V2, along, clearAt, heading, length as pathLength, route, surfaceAt} from './lowpoly/Floor';
+import {Plan, V2, along, clearAt, heading, length as pathLength, nearestTop, route, surfaceAt} from './lowpoly/Floor';
 import FLOOR from './lowpoly/floorplan.json';
 import {Checklist, Hand, PaperCard, Stamp, Sticky} from './Paper';
 
@@ -246,6 +246,8 @@ const cutAt = (p: V2[], k: number): V2[] => {
 	for (let j = 1; j < p.length; j++) { const l = Math.hypot(p[j][0] - p[j - 1][0], p[j][1] - p[j - 1][1]); if (s + l >= k) break; out.push(p[j]); s += l; }
 	out.push(along(p, k)); return out;
 };
+// the props that sit on a table, a desk or a counter, not on the floor
+const TABLETOP = new Set(['laptop', 'phone', 'phone_old', 'cash', 'gold_bars', 'piggy_bank', 'newspaper', 'coffee', 'burger', 'dvd_stack', 'trophy']);
 const prepared = new WeakMap<ShotSpec, ShotSpec>();
 const prepare = (shot: ShotSpec): ShotSpec => {
 	const hit = prepared.get(shot);
@@ -433,7 +435,11 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			if (!th) break;
 			let dx = set.wide.pos[0] - th.at[0], dz = set.wide.pos[2] - th.at[2]; const n = Math.hypot(dx, dz) || 1; dx /= n; dz /= n;
 			const d = Math.max(.8, th.size * 2.2);   // with room left round it after a push-in
-			base = {pos: add(th.at, [dx * d * .85 + dz * d * .25, d * .5, dz * d * .85 - dx * d * .25]), look: th.at, fov: 34};
+			// (something on the floor from lower down and farther off: the room round it in the picture,
+			// not a patch of bare floor)
+			const low = (th.base ?? 0) < groundAt(set, th.at[0], th.at[2]) + .2;
+			base = low ? {pos: add(th.at, [dx * d * 1.5 + dz * d * .3, Math.max(.45, d * .35), dz * d * 1.5 - dx * d * .3]), look: add(th.at, [0, .12, 0]), fov: 38}
+				: {pos: add(th.at, [dx * d * .85 + dz * d * .25, d * .5, dz * d * .85 - dx * d * .25]), look: th.at, fov: 34};
 		} break;
 		case 'establish': base = set.establish ?? {pos: add(set.wide.pos, [0, 1.6, 1.4]), look: set.wide.look, fov: set.wide.fov + 6}; break;
 		default: break;
@@ -586,18 +592,36 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	// the facing the camera is set from is where someone ends up facing once settled, not where they
 	// face mid-turn: a camera set in front of someone turning would swing round with them
 	for (const a of actors) rots[a.id] = place(shot, a.face === 'camera' ? {...a, face: undefined} : a, a.walk ? Math.max(t, a.walk.end + .6) : t, null, spots).rot;
+	// everywhere the cast are over the whole shot (the extras and the big props keep clear of all
+	// of it, the same all shot)
+	const castAll: V2[] = actors.flatMap((a) => Array.from({length: 25}, (_, i) => { const q = place(shot, a, shot.start + (shot.end - shot.start) * i / 24, null, {}); return [q.x, q.z] as V2; }));
 	// the props, where they stand (by a mark or at a spot), and where a detail shot looks at each
 	const props = (shot.props ?? []).map((p) => {
 		const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
-		const pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
+		let pos: [number, number] = p.pos ?? (mk ? [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)] : [0, 0]);
 		// on whatever is under it (a desk, a table, the floor), not where the script guessed: never in the
-		// air, never sunk into the furniture. Up high (a shelf) as told.
-		const y = p.y !== undefined && p.y > 1.25 + groundAt(set, pos[0], pos[1]) ? p.y : surfaceAt(PLANS[shot.set], pos[0], pos[1]) ?? groundAt(set, pos[0], pos[1]);
-		return {...p, pos, y};
+		// air, never sunk into the furniture. Up high (a shelf) as told. Something that belongs on a table
+		// (or that the script put at table height) and has none under it goes on the nearest one in reach,
+		// not on the floor beside it.
+		const g = groundAt(set, pos[0], pos[1]);
+		if (p.y !== undefined && p.y > 1.25 + g) return {...p, pos, y: p.y};
+		const under = surfaceAt(PLANS[shot.set], pos[0], pos[1]);
+		if (under !== null) return {...p, pos, y: under};
+		const top = (p.y !== undefined && p.y > .25 + g) || TABLETOP.has(p.type) ? nearestTop(PLANS[shot.set], pos[0], pos[1]) : null;
+		if (top) { pos = [top[0], top[1]]; return {...p, pos, y: top[2]}; }
+		// something big on the floor (boxes, a cart, a server rack) is never where someone stands or walks:
+		// it moves aside to the nearest clear spot (not into the furniture), not into them
+		const size = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1), r = size / 2 + .3, plan = PLANS[shot.set];
+		const free = (q: V2) => castAll.every((c) => Math.hypot(c[0] - q[0], c[1] - q[1]) >= r);
+		if (!TABLETOP.has(p.type) && !free(pos)) {
+			search: for (let d = .1; d <= 3; d += .1) for (let k = 0; k < 24; k++) {
+				const q: V2 = [pos[0] + Math.cos(k / 24 * Math.PI * 2) * d, pos[1] + Math.sin(k / 24 * Math.PI * 2) * d];
+				if (free(q) && (!plan || clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6)))) { pos = q; break search; }
+			}
+		}
+		return {...p, pos, y: groundAt(set, pos[0], pos[1])};
 	});
 	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k, base: p.y ?? 0}; });
-	// everywhere the cast are over the whole shot (the extras keep clear of all of it, the same all shot)
-	const castAll: V2[] = actors.flatMap((a) => Array.from({length: 25}, (_, i) => { const q = place(shot, a, shot.start + (shot.end - shot.start) * i / 24, null, {}); return [q.x, q.z] as V2; }));
 	const cam = cameraFor(shot, t, spots, rots, things, castAll);
 	// where the camera goes over the whole shot (what to hide is decided once for all of it)
 	const camSamples = [cam, ...[0, .25, .5, .75, .999].map((f) => cameraFor(shot, shot.start + f * (shot.end - shot.start), spots, rots, things, castAll))];
