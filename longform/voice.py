@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape
 
 import requests
 
-from .config import BEAT_GAP, RATE, TTS_PROVIDER, VOICE
+from .config import BEAT_GAP, MAX_PAUSE, RATE, TTS_PROVIDER, VOICE
 from .episode import Episode, beat_id
 
 
@@ -129,6 +129,51 @@ def _beat_starts(beat_texts: list, words: list) -> list:
     return starts
 
 
+def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
+    """Shorten every silence in a take longer than max_pause to max_pause (half kept at each end, so
+    no breath or tail is clipped) and move the word times to match. Returns (wav, words)."""
+    import wave
+
+    import numpy as np
+
+    wav = take.with_suffix(".wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(take), "-ar", "48000", "-ac", "1", str(wav)], check=True)
+    with wave.open(str(wav)) as f:
+        sr, x = f.getframerate(), np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16)
+    hop = sr // 100   # 10 ms
+    n = len(x) // hop
+    if n < 10:
+        return wav, words
+    rms = np.sqrt((x[:n * hop].astype(np.float32).reshape(n, hop) ** 2).mean(axis=1)) / 32768
+    quiet = rms < 10 ** (-42 / 20)
+    keep, cuts, k = [], [], 0   # cuts: (time where a cut starts, seconds removed)
+    while k < n:
+        if not quiet[k]:
+            k += 1
+            continue
+        j = k
+        while j < n and quiet[j]:
+            j += 1
+        a, b = k * hop / sr, j * hop / sr
+        if b - a > max_pause and k > 0 and j < n:
+            cuts.append((a + max_pause / 2, (b - a) - max_pause))
+        k = j
+    if not cuts:
+        return wav, words
+    out, pos = [], 0
+    for at, gone in cuts:
+        s0 = int(at * sr)
+        out.append(x[pos:s0])
+        pos = s0 + int(gone * sr)
+    out.append(x[pos:])
+    y = np.concatenate(out)
+    with wave.open(str(wav), "wb") as f:
+        f.setnchannels(1); f.setsampwidth(2); f.setframerate(sr); f.writeframes(y.tobytes())
+    def moved(t):
+        return t - sum(g if t >= at + g else max(0.0, t - at) for at, g in cuts if t > at)
+    return wav, [(w, round(moved(t), 3)) for w, t in words]
+
+
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take") -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
     start of each beat's first word into one file per beat. Returns each beat's length and its
@@ -145,6 +190,9 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
         time.sleep(3 * (attempt + 1) ** 2)
     if not words:
         raise RuntimeError("no chapter take")
+    mp3 = take
+    take, words = tighten(mp3, words)   # Edge's long gaps between sentences, cut down
+    mp3.unlink(missing_ok=True)
     total = duration(take)
     starts = _beat_starts(texts, words) + [total]
     beat_words = [[(w, round(t - starts[i] + (0.06 if i else 0), 3)) for w, t in words if starts[i] <= t + 1e-6 < starts[i + 1]]
@@ -169,7 +217,7 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     timing = ep.load(timing_path) if ep.has(timing_path) else {}
     script = ep.load("script.json")
     voice = script.get("voice") or VOICE
-    tag = f"{voice} {RATE} take"
+    tag = f"{voice} {RATE} take pause{MAX_PAUSE}"
     chapters = {}
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)

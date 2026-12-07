@@ -1131,26 +1131,43 @@ function buildFineprint(b, i) {
   slapIn(page, b.cut ? b.start - 5 : b.start + .05, (rnd(i + 6) - .5) * 1.2);
   const PH = page.offsetHeight, cl = page.querySelector(".cl");
   const cy = PY + (cl ? cl.offsetTop + cl.offsetHeight / 2 + 60 : PH / 2), cx = PX + PW / 2;
-  // the glass: a copy of the page under it, larger
-  const R = 460, Z = 2.1;
-  const lens = el("div", `position:absolute;width:${R}px;height:${R}px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 14px #2b2b30, 0 0 0 20px #8a8f99, 0 26px 40px rgba(0,0,0,.55);opacity:0;background:#f1ece0`, "", view);
+  // the glass finds the clause: it settles on the clause's first words, magnified, then lifts off
+  const R = 380, Z = 1.8, LIFT = b.clause_at + 1.0;
+  const span = cl && cl.querySelector(".cs");
+  const sx = PX + 90 + (span ? span.offsetLeft : 0);   // where the clause starts on the page
+  const lens = el("div", `position:absolute;width:${R}px;height:${R}px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 10px #2b2b30, 0 0 0 14px #8a8f99, 0 26px 40px rgba(0,0,0,.55);opacity:0;background:#f1ece0`, "", view);
   const inner = el("div", "position:absolute;left:0;top:0;transform-origin:0 0", "", lens);
   const copy = page.cloneNode(true); copy.style.filter = "none"; copy.style.transform = "none"; inner.appendChild(copy);
   el("div", `position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 32% 28%, rgba(255,255,255,.35), transparent 40%)`, "", lens);
-  const handle = el("div", `position:absolute;width:54px;height:300px;border-radius:26px;background:linear-gradient(90deg,#1c1c20,#3a3a42,#1c1c20);transform-origin:50% 0;opacity:0;box-shadow:0 18px 26px rgba(0,0,0,.45)`, "", view);
+  const handle = el("div", `position:absolute;width:46px;height:260px;border-radius:22px;background:linear-gradient(90deg,#1c1c20,#3a3a42,#1c1c20);transform-origin:50% 0;opacity:0;box-shadow:0 18px 26px rgba(0,0,0,.45)`, "", view);
   const marks = [page, copy].map(p => p.querySelector(".cl .cs")).filter(Boolean);
+  // then the clause itself comes up off the page, big enough to read while it is read out
+  const dim = el("div", `position:absolute;left:-400px;top:-400px;width:${W + 800}px;height:${H + 2400}px;background:#000;opacity:0`, "", view);
+  const card = el("div", `position:absolute;left:${(W - 1400) / 2}px;width:1400px;box-sizing:border-box;padding:46px 64px;background:#fbf7ec;box-shadow:0 24px 50px rgba(0,0,0,.55);opacity:0;transform-origin:50% 50%`,
+    `<div style="font:500 22px Inter;letter-spacing:.14em;text-transform:uppercase;color:#8a8170;margin-bottom:16px">${esc(b.heading || "The fine print")}</div>
+     <div style="font:400 58px ${SERIF};line-height:1.32;color:#1d1b18">${(cl ? cl.textContent.trim() : "").split(/\s+/).map(w => `<span class="cw" style="padding:0 .1em;margin:0 -.1em;background-size:0% 100%">${esc(w)}</span>`).join(" ")}</div>`, view);
+  const ch = card.offsetHeight, cardY = Math.min(Math.max(top + 40, cy - ch / 2), H - ch - 40);
+  card.style.top = cardY + "px";
+  const cws = [...card.querySelectorAll(".cw")], nWords = Math.max(1, cws.length);
+  const readFor = Math.max(1.5, Math.min(nWords * .3, b.end - LIFT - .6));   // the highlight keeps pace with the voice
   UPDATES.push(t => {
-    const u = ease(clamp((t - b.lens_at) / 1.0));
-    const lx = lerp(PX + PW + 300, cx + 80, u) + Math.sin(t * 1.3) * 6, ly = lerp(PY + PH + 200, cy, u) + Math.cos(t * 1.1) * 5;
-    lens.style.opacity = t >= b.lens_at ? 1 : 0; handle.style.opacity = lens.style.opacity;
+    const u = ease(clamp((t - b.lens_at) / .9)), off = ease(clamp((t - LIFT) / .45));
+    const lx = lerp(PX + PW + 300, sx + R * .42, u) + Math.sin(t * 1.3) * 4, ly = lerp(PY + PH + 200, cy, u) + Math.cos(t * 1.1) * 3 + off * 260;
+    const vis = t >= b.lens_at ? 1 - off : 0;
+    lens.style.opacity = vis; handle.style.opacity = vis;
     lens.style.left = (lx - R / 2) + "px"; lens.style.top = (ly - R / 2) + "px";
-    handle.style.left = (lx + R * .33 - 27) + "px"; handle.style.top = (ly + R * .33) + "px"; handle.style.transform = "rotate(-45deg)";
+    handle.style.left = (lx + R * .33 - 23) + "px"; handle.style.top = (ly + R * .33) + "px"; handle.style.transform = "rotate(-45deg)";
     inner.style.transform = `translate(${R / 2 - lx * Z}px,${R / 2 - ly * Z}px) scale(${Z})`;
-    page.style.transform = page.style.transform;   // (the slap sets it)
-    const h = ease(clamp((t - b.clause_at - .2) / .6));
+    const h = ease(clamp((t - b.clause_at - .1) / .7));
     marks.forEach(m => { m.style.background = `linear-gradient(transparent 10%, ${HL} 10%, ${HL} 90%, transparent 90%) no-repeat`; m.style.backgroundSize = `${h * 100}% 100%`; });
+    const c = ease(clamp((t - LIFT) / .5));
+    dim.style.opacity = c * .45;
+    card.style.opacity = c;
+    card.style.transform = `translateY(${(1 - c) * 40}px) scale(${.6 + .4 * c})`;
+    const r = (t - LIFT - .2) / readFor * nWords;   // word by word, in reading order across the lines
+    cws.forEach((w, k) => { w.style.background = `linear-gradient(transparent 12%, ${HL} 12%, ${HL} 88%, transparent 88%) no-repeat`; w.style.backgroundSize = `${clamp(r - k) * 100}% 100%`; });
   });
-  camera(b, view, [[b.lens_at + .2, cx, (PY + cy) / 2, 1.0], [b.clause_at + .4, cx + 80, cy, 1.55]], [PX, PY, PX + PW, PY + PH], top);
+  camera(b, view, [[b.lens_at + .2, cx, (PY + cy) / 2, 1.0], [b.clause_at - .2, sx + R * .42 + 200, cy, 1.3], [LIFT - .1, W / 2, cardY + ch / 2, 1.0]], [PX, PY, PX + PW, PY + PH], top);
 }
 
 // ---------------------------------------------------------------- versus: the claim against the record

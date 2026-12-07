@@ -25,7 +25,7 @@ NICHE = os.getenv("NICHE", "business and money documentaries")
 # scriptwriter as what is working right now. Comma-separated in the env var.
 BREAKOUT_SEARCHES = [q.strip() for q in os.getenv("BREAKOUT_SEARCHES", "business documentary").split(",") if q.strip()]
 TARGET_MINUTES = float(os.getenv("TARGET_MINUTES", "14"))   # spoken length of an episode (12-16 is the plan)
-WORDS_PER_MINUTE = 166                                      # the narrator's pace at RATE (Christopher at +15%: 170 a minute in one take; Brian measured 197 there and 192 in episodes)
+WORDS_PER_MINUTE = 190                                      # the narrator's pace at RATE with pauses capped at MAX_PAUSE (Christopher at +15%: 163 a minute with Edge's own pauses, 196 capped)
 
 # Voice (edge = Microsoft's free read-aloud voices; azure = the same voices, official, needs a key).
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "edge")
@@ -33,6 +33,7 @@ VOICE = os.getenv("VOICE", "en-US-ChristopherNeural")   # chosen from samples: s
 RATE = os.getenv("TTS_RATE", "+15%")  # quicker than the voice's default pace
 BEAT_GAP = float(os.getenv("BEAT_GAP", "0.2"))        # silence after a beat voiced on its own (Azure)
 CHAPTER_GAP = float(os.getenv("CHAPTER_GAP", "0.4"))  # extra silence after a chapter card
+MAX_PAUSE = float(os.getenv("MAX_PAUSE", "0.42"))   # the longest silence left between sentences (Edge leaves ~0.8 s)
 
 # Video.
 FPS = 30   # the video is 1920x1080
