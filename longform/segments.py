@@ -137,27 +137,6 @@ PROP_WORDS = {
 }
 _PROP_WORDS = {k: set(v.split()) for k, v in PROP_WORDS.items()}
 CLAUSE = re.compile(r"[.,;:!?\u2014\u2013)]['\"\u201d\u2019]?$")
-# Where an establishing shot looks first, for a scene that opens indoors: the outside of the place.
-EXTERIOR = {**{k: "city" for k in ("office", "boardroom", "trading_floor", "bank", "newsroom", "press_conference",
-                                   "data_center", "lab", "keynote", "courtroom", "interrogation", "vault")},
-            **{k: "storefront" for k in ("store", "aisle", "restaurant")},
-            **{k: "street" for k in ("home", "garage")},
-            **{k: "port" for k in ("warehouse", "factory")},
-            **{k: k for k in ("street", "storefront", "port", "car_lot", "city")}}
-
-
-def last_scene_set(ep: Episode, bid: str):
-    """The set of the last 3D beat before this one in the episode (None if there was none)."""
-    last = None
-    for ci, bi, beat in ep.beats():
-        if beat_id(ci, bi, beat) == bid:
-            return last
-        sh = beat.get("shot") or {}
-        if isinstance(sh, dict) and sh.get("kind") == "scene":
-            last = sh.get("set", "office")
-    return last
-
-
 def _word_key(w: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(w).lower())
 
@@ -260,30 +239,12 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
     return out
 
 
-def establishing(shot: dict, sh: dict, prev_set, seconds: float, ep: Episode, look: dict):
-    """A short look at the place from outside when the scene moves somewhere new ("establish": false
-    leaves it out, true asks for it, or a set name chooses the outside to show)."""
-    e = sh.get("establish")
-    if e is False or sh.get("continue"):
-        return None
-    if e is None and (prev_set == shot["set"] or seconds < 4.6):
-        return None
-    ext = e if isinstance(e, str) and e in EXTERIOR.values() else EXTERIOR.get(shot["set"])
-    if not ext or seconds < 3.4:
-        return None
-    opts = {"time": shot["opts"].get("time")} if shot["opts"].get("time") else {}
-    return {"start": shot["start"], "end": round(shot["start"] + (2.0 if seconds > 7 else 1.7), 3), "set": ext,
-            "opts": looks.dress(opts, ext, ep.slug, look), "actors": [], "props": [],
-            "camera": {"preset": "establish", "move": "orbit" if ext == "city" else "crane_down"}, "whip_in": False}
-
-
 def scene_props(ep: Episode, seg: dict) -> dict:
     script, timing = ep.load("script.json"), ep.load("audio/timing.json")
     cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items()}
     look = looks.look_for(ep.slug, script)
     shots, paper = [], []
     beats = seg["beats"]
-    prev_set = last_scene_set(ep, beats[0][0])
     for k, (bid, beat, t) in enumerate(beats):
         sh = copy.deepcopy(beat.get("shot") or {})   # never change the script itself
         clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
@@ -315,21 +276,11 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                 "camera": (dict(sh.get("camera") or {}, preset="wide") if sh.get("set") == "city" and (sh.get("camera") or {}).get("preset") not in (None, "wide", "high") else sh.get("camera", {})),
                 "actors": [] if sh.get("set") == "city" else actors, "props": sh.get("props", []),
                 "whip_in": (beat.get("edit") or {}).get("transition") == "whip" and k > 0}
-        # Cut the beat up: a new angle every clause or sentence (2-3.5 s), an insert on a prop when the
-        # line names it, and an establishing look at the place when the scene has just moved there.
+        # Cut the beat up: a new angle every clause or sentence (2-3.5 s), and an insert on a prop when
+        # the line names it.
         pieces = [] if (sh.get("continue") and shots and shots[-1]["set"] == shot["set"]) else cut_beat(
             shot, sh, timing.get(bid, {}).get("words") or [], t["seconds"], clk.start, actors,
             (shots[-1]["camera"] or {}).get("preset", "wide") if shots and shots[-1]["set"] == shot["set"] else None)
-        est = establishing(shot, sh, prev_set, t["seconds"], ep, look) if pieces else None
-        if est:
-            # the establishing shot takes the start of the beat; a piece it leaves too short goes
-            while len(pieces) > 1 and pieces[0]["end"] - est["end"] < 1.2:
-                pieces.pop(0)
-            pieces[0]["start"] = est["end"]
-            pieces[0]["cut_in"] = True
-            est["whip_in"] = shot["whip_in"]
-            pieces.insert(0, est)
-        prev_set = shot["set"]
         second = pieces[1:] if pieces else []
         if pieces:
             shot = pieces[0]
@@ -364,11 +315,11 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                 q["until"] = round(clk.end - .1, 3)
             if q.get("type") in ("tag", "counter"):   # a number that counts: done, and held a moment, before it goes
                 q["at"] = round(max(clk.start, min(q["at"], q["until"] - 2.8)), 3)
-            for it in q.get("items", []) or []:
-                if not isinstance(it, dict):
-                    continue   # a plain string item: the paper shows it with the paper
-                it["at"] = clk.at(it) if (it.get("on") or it.get("at") is not None) else q["at"] + .4 + q["items"].index(it) * .9
+            rows = [r for r in q.get("items", []) or [] if isinstance(r, dict)]   # (a plain string item shows with the paper)
+            for j, it in enumerate(rows):
+                at = clk.at(it) if (it.get("on") or it.get("at") is not None) else q["at"] + .4 + j * .9
                 it.pop("on", None)
+                it["at"] = _row_at(at, j, len(rows), rows[j - 1]["at"] if j else q["at"] + .3, min(clk.end, q["until"]))
             paper.append(q)
     return {"cast": cast, "shots": shots, "paper": paper, "duration": round(seg["frames"] / FPS, 4),
             "enter": bool(seg.get("after_board")), "exit": False,
@@ -466,15 +417,11 @@ def render_still(ep: Episode, shot: dict, out: Path) -> Path:
 
 # ---------------------------------------------------------------- board segments (HyperFrames)
 
-# How a board takes over from a 3D scene, varied so the cut isn't always the same move: "left"
-# (the scene's last frame taped on the left, the camera pulls back from it and travels right),
-# "pull" (pulls far back to show the print on the board, a breath, then on), "drop" (a cut to the
-# board, the print slapped on beside the first evidence), or "none" (a clean cut, no print).
-PRINT_STYLES = ("left", "none", "pull", "drop", "none", "pull", "left", "drop", "none", "pull")
-
-
+# How a board takes over from a 3D scene. The board can tape the scene's last frame up as a print
+# ("left", "pull", "drop" in board.html), but the pull-back from it read as a blurry double zoom-out
+# (episode 7): a board now always opens with a clean cut ("none").
 def print_style(seg: dict) -> str:
-    return PRINT_STYLES[int(hashlib.sha1(seg["beats"][0][0].encode()).hexdigest(), 16) % len(PRINT_STYLES)]
+    return "none"
 
 
 def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
@@ -516,25 +463,38 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                 if ca is not None:
                     q["close_at"] = round(ca, 3)
             if q.get("type") == "list":
-                for j, row in enumerate(q.get("items", [])):
-                    if isinstance(row, dict) and (row.get("on") or row.get("at") is not None):
-                        row["at"] = clk.at(row)
-                        row.pop("on", None)
+                rows = [r for r in q.get("items", []) if isinstance(r, dict)]
+                for j, row in enumerate(rows):
+                    at = clk.at(row) if (row.get("on") or row.get("at") is not None) else q["at"] + .5 + j * .8
+                    row.pop("on", None)
+                    row["at"] = _row_at(at, j, len(rows), rows[j - 1]["at"] if j else q["at"] + .3, clk.end)
             items.append(q)
         beats.append({"start": clk.start, "end": clk.end, "items": items,
                       "whip": (beat.get("edit") or {}).get("transition") == "whip"})
     look = looks.look_for(ep.slug, ep.load("script.json"))
-    shown = [b for b in beats if b["items"]]
     data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats, "exit_whip": bool(seg.get("before_scene")),
             "print_style": print_style(seg),
-            # the whole board at the end, as a recap: asked for ("recap": true), the outro, or a long run of evidence
-            "recap": any((b.get("shot") or {}).get("recap") for _, b, _ in seg["beats"]) or len(shown) >= 5,
+            # the whole board at the end, as a recap: only when asked for ("recap": true) and on the outro (an
+            # automatic pull-back after every long run read as one zoom-out too many)
+            "recap": any((b.get("shot") or {}).get("recap") for _, b, _ in seg["beats"]),
             "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]],
             "grade": look.get("grade", ""), "vignette": look.get("vignette", "")}
     if print_png:
         data["print"] = "assets/print.png"
         files["print.png"] = print_png
     return data, files
+
+
+ROW_WRITE = 1.7   # seconds a list row takes to be written and ticked, and seen done
+ROW_GAP = .45
+
+
+def _row_at(at: float, j: int, n: int, prev: float, end: float) -> float:
+    """When row j of n in a written list starts: on its word, but never before the row above and
+    always early enough that it, and the rows after it, are written and ticked before the picture
+    moves on (episode 7's list was still being written as the camera left)."""
+    latest = end - ROW_WRITE - (n - 1 - j) * ROW_GAP
+    return round(max(min(at, latest), prev + ROW_GAP if j else prev), 3)
 
 
 def _fill(q: dict, titles: dict, chapter) -> None:

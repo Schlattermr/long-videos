@@ -99,8 +99,14 @@ const PressCamera: React.FC<{p: V3; r?: number; t: number; seed: number}> = ({p,
 const backdropTex = (text: string, bg: string) => {
 	const W = 1024, H = 512, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
 	const g = cv.getContext('2d')!; g.fillStyle = bg; g.fillRect(0, 0, W, H);
-	g.fillStyle = 'rgba(255,255,255,.85)'; g.font = 'bold 30px Inter, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-	for (let y = 0; y < 6; y++) for (let x = -1; x < 4; x++) g.fillText(text, (x + .5 + (y % 2) * .5) * W / 3, 45 + y * 85);
+	g.fillStyle = 'rgba(255,255,255,.85)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+	// the name repeated in rows, spaced by its own width so a long name never runs into the next
+	// (a fixed spacing overlapped 'FEDERAL TRADE COMMISSION' with itself)
+	let size = 30; g.font = `bold ${size}px Inter, sans-serif`;
+	const tw = g.measureText(text).width;
+	if (tw > W * .42) { size *= W * .42 / tw; g.font = `bold ${size}px Inter, sans-serif`; }
+	const step = g.measureText(text).width + 70;
+	for (let y = 0; y < 6; y++) for (let x = -step + (y % 2) * step / 2; x < W + step; x += step) g.fillText(text, x, 45 + y * 85);
 	const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 };
 // an oval aircraft window with sky and clouds going past

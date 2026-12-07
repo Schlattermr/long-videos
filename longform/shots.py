@@ -63,6 +63,16 @@ ALIASES = {"graph": "chart", "line_chart": "chart", "bar_chart": "chart", "image
            "zoom_out": "pull", "dolly_in": "push", "dolly_out": "pull", "static": "still", "pan": "pan_right",
            "centre": "center", "middle": "center", "money": "cash", "computer": "laptop", "newspaper_stack": "newspaper"}
 BASE_MARKS = ["left", "center", "right", "back_left", "back_right"]
+# The 3D is kept for people in rooms: meetings, decisions, reactions. The places and things (a store,
+# a warehouse, a port, a city, a server room) looked basic or glitched (episode 7), and a real photo,
+# map or graphic shows them better: a scene in one of those becomes board evidence before rendering,
+# and a repair or thumbnail that asks for one gets the closest room instead.
+SCENE_SETS = ("office", "boardroom", "trading_floor", "home", "courtroom", "vault", "keynote", "restaurant", "bank",
+              "garage", "newsroom", "press_conference", "interrogation", "lab", "mansion", "jet")
+SET_SWAP = {"store": "restaurant", "aisle": "restaurant", "storefront": "restaurant", "street": "home",
+            "warehouse": "garage", "factory": "garage", "port": "garage", "car_lot": "garage", "city": "office",
+            "data_center": "lab", "map_room": "boardroom", "airport": "jet", "concept": "boardroom"}
+SCENE_SHARE = 0.2   # at most this share of the narration over 3D scenes
 
 
 @lru_cache(None)
@@ -137,6 +147,14 @@ def _text_of(it: dict) -> str:
     return ""
 
 
+def _ticks(rows: list) -> list:
+    """A list where some rows are ticked: every row without a mark of its own is ticked too (one
+    tick and four bare rows looked like a mistake)."""
+    if any(isinstance(r, dict) and r.get("mark") == "tick" for r in rows):
+        return [dict(r, mark="tick") if isinstance(r, dict) and r.get("mark") in (None, "", "none") else r for r in rows]
+    return rows
+
+
 def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | None:
     cat = catalogue()
     t = it.get("type")
@@ -196,7 +214,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
             notes.append("list without items: shown as a note")
             it = {"type": "note", "text": it.get("title") or ""}
         else:
-            it["items"] = rows
+            it["items"] = _ticks(rows)
     elif t == "compare":
         if not (isinstance(it.get("left"), dict) and isinstance(it.get("right"), dict)):
             notes.append("compare without two sides: shown as a note")
@@ -255,6 +273,7 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             shot.pop("opts", None)
         s = shot.get("set")
         shot["set"] = _closest(s, cat["sets"], "office")
+        shot["set"] = shot["set"] if shot["set"] in SCENE_SETS else SET_SWAP.get(shot["set"], "office")
         if shot["set"] != s:
             notes.append(f"set {s!r} -> {shot['set']!r}")
         marks = cat["sets"][shot["set"]]
@@ -379,8 +398,8 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             if p["type"] == "counter" and "from" in p and not _number(p, "from"):
                 p.pop("from")
             if p["type"] == "checklist":
-                p["items"] = [{"text": r} if isinstance(r, str) else r for r in _list(p.get("items"))
-                              if (isinstance(r, str) and r.strip()) or (isinstance(r, dict) and r.get("text"))]
+                p["items"] = _ticks([{"text": r} if isinstance(r, str) else r for r in _list(p.get("items"))
+                                     if (isinstance(r, str) and r.strip()) or (isinstance(r, dict) and r.get("text"))])
             if (p["type"] == "checklist" and p["items"]) or (p["type"] != "checklist" and (_text_of(p) or p["type"] in ("tag", "counter"))):
                 paper.append(p)
         shot["paper"] = paper
@@ -665,9 +684,11 @@ def lint(ep: Episode) -> list:
     cast = sc.get("cast") or {}
     titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
     report = []
+    moved = fewer_scenes(sc)
     for ci, ch in enumerate(sc.get("chapters", [])):
         for bi, b in enumerate(ch.get("beats", [])):
             fixed, notes = fix_shot(b.get("shot") or {}, cast, titles, ci)
+            notes = moved.get(id(b), []) + notes
             if fixed["kind"] != "scene" and empty(fixed) and str(b.get("say") or "").strip():
                 fixed = fallback(fixed, b["say"], cast)   # an empty board or diagram: the line's first words
                 notes.append(f"empty {fixed['kind']}: the line's words instead")
@@ -682,6 +703,65 @@ def lint(ep: Episode) -> list:
     for r in report[:20]:
         print(f"    {r['beat']}: {'; '.join(r['fixes'])}", flush=True)
     return report
+
+
+def _scene_set(shot) -> str | None:
+    if isinstance(shot, dict) and str(shot.get("kind") or "").lower() == "scene":
+        return _closest(shot.get("set"), catalogue()["sets"], "office")
+    return None
+
+
+def as_board(shot: dict, say: str) -> dict:
+    """A 3D shot as board evidence: what its paper overlays said (a price tag becomes a number, a
+    quote a sticky, a checklist a list, a label a note), else the line's main words as a note."""
+    items = []
+    for p in _dicts(shot.get("paper")):
+        t, timing = p.get("type"), {k: p[k] for k in ("on", "at") if k in p}
+        if t in ("tag", "counter"):
+            q = {"value": p.get("value")}
+            if _number(q):
+                items.append({"type": "number", "value": q["value"], "prefix": p.get("prefix", q.get("prefix", "")),
+                              "suffix": p.get("suffix", q.get("suffix", "")), "label": _short(p.get("text"), 40), **timing})
+                continue
+        if t == "sticky" and p.get("text"):
+            items.append({"type": "sticky", "text": p["text"], **({"by": p["by"]} if p.get("by") else {}), **timing})
+        elif t == "stamp" and p.get("text"):
+            items.append({"type": "stamp", "text": p["text"], **timing})
+        elif t == "checklist" and _list(p.get("items")):
+            items.append({"type": "list", "title": p.get("text", ""), "items": p["items"], **timing})
+        elif _text_of(p):
+            items.append({"type": "note", "text": _short(_text_of(p), 60), **timing})
+    return {"kind": "board", "items": items[:MAX_ITEMS]} if items else fallback({"kind": "board"}, say, {})
+
+
+def fewer_scenes(sc: dict) -> dict:
+    """Scenes in the retired sets, and scenes beyond SCENE_SHARE of the narration, turned into board
+    evidence (the script asks for few scenes; this holds it to that). The scenes kept are the ones
+    with the most people acting. Returns {id(beat): [notes]}."""
+    beats = [b for ch in sc.get("chapters") or [] for b in ch.get("beats") or [] if isinstance(b, dict)]
+    words = lambda b: len(str(b.get("say") or "").split())
+    notes = {}
+
+    def convert(b, why):
+        b["shot"] = as_board(b["shot"], b.get("say", ""))
+        notes[id(b)] = [f"3D scene -> board ({why})"]
+    for b in beats:
+        st = _scene_set(b.get("shot"))
+        if st and st not in SCENE_SETS and b.get("id") != "intro" and words(b):
+            convert(b, f"no more {st!r} scenes")
+    total = sum(words(b) for b in beats) or 1
+    scenes = [b for b in beats if _scene_set(b.get("shot")) and b.get("id") != "intro" and words(b)]
+
+    def acting(b):   # people, what they do, who they face: the more, the more it earns its 3D
+        cast = _dicts(b["shot"].get("cast"))
+        return len(cast) * 2 + sum(len(_list(a.get("then"))) + bool(a.get("walk")) + bool(a.get("face")) for a in cast)
+    over = sum(words(b) for b in scenes) - SCENE_SHARE * total
+    for b in sorted(scenes, key=acting):
+        if over <= 0:
+            break
+        convert(b, f"over {SCENE_SHARE:.0%} of the episode in 3D")
+        over -= words(b)
+    return notes
 
 
 __all__ = ["lint", "fix_shot", "fallback", "catalogue", "num", "empty"]

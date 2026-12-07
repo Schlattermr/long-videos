@@ -14,22 +14,25 @@ from .episode import Episode, beat_id, ensure_ids, num
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on
 the investigation board (photos, handwriting, stamps, numbers), or one of the full-screen graphics,
 which sit on the same board: a money-flow diagram, a map, a timeline, a chart, a red-string web,
-cash stacks or a typed document. Use scenes for what people did (meetings, decisions, reactions,
-places), the board for evidence (real photos of real people and places, numbers, quotes), and a
+cash stacks or a typed document. The board and the graphics carry the video; scenes are the
+seasoning. Use a scene only for a human moment the viewer should watch happen: a meeting, a decision,
+a confrontation, a pitch, a reaction to news. Never use a scene to show a place or a thing (a store, a
+warehouse, a port, a city, servers): a real photo on the board, a map or a graphic shows those far
+better. Put evidence on the board (real photos of real people and places, numbers, quotes), and use a
 graphic where the story has that shape: a flow for how the money moves (who pays whom, who takes a
 cut), a map for where things are or go, a timeline for what happened when (several dates in a row),
 a chart for a number changing over time (a rise, a crash), a web for who is connected to whom, stacks
 for how big one amount is next to another, and a document for what a memo, contract, email or
-receipt said. Aim for about 50% scenes, 30% board and 20% graphics (only where the story really has
-that shape: a graphic for its own sake is worse than none; use each kind a few times at most), mostly
-in runs of 2-5 beats of the same kind (consecutive beats of one kind become one continuous segment;
-the graphics share one).
+receipt said. Aim for about 15% scenes (never more than one beat in five; extra scene beats are
+turned into plain notes on the board, which look worse than anything you would have chosen), 45%
+board and 40% graphics (each where the story has that shape; vary the kinds), mostly in runs of 2-5
+beats of the same kind (consecutive beats of one kind become one continuous segment; the graphics
+share one).
 
-Variety matters: 14 minutes of the same look gets dull. Vary the rhythm (a single quick board beat
-between scenes, then a long run of five; never a strict scene, board, scene, board pattern), use
-many different sets across the episode (no set for more than about a fifth of the scenes), change
-the camera preset and move from one scene beat to the next, and mix the board's item types (not
-always a note beside a number). Real photos make it feel like a documentary: about half the
+Variety matters: 14 minutes of the same look gets dull. Vary the rhythm (a short run of graphics,
+then a long run of board evidence, a scene where people act; never a strict alternating pattern),
+mix the board's item types (not always a note beside a number) and the graphic kinds, and give each
+scene a different set and camera. Real photos make it feel like a documentary: about half the
 board beats should carry one, around 12-20 in an episode, every one a different picture (never
 the same photo twice). Named people, buildings, products and documents first; for everyday
 things (a warehouse, a toy aisle, a factory floor, a 1950s street) a photo is good too. After a
@@ -39,10 +42,9 @@ long stretch of evidence, a board beat can add "recap": true to pull back over t
 Keep the screen moving: in every scene beat give the people something to do: 1-3 pose changes
 on the words that carry the meaning, a walk in or out, a turn to face someone, a laugh. Walks
 around furniture are routed automatically. The editing is automatic too: a scene beat cuts to a new
-angle at each sentence or clause (every 2-3.5 s; "one_angle": true keeps one angle), cuts to a close
-insert of a prop when the narrator names it (a line saying "paid in cash" with a cash prop in the
-scene), and opens on an establishing look at the place from outside when the story moves somewhere
-new. So put the props the line talks about in the scene. Background life (passers-by, shoppers,
+angle at each sentence or clause (every 2-3.5 s; "one_angle": true keeps one angle) and cuts to a
+close insert of a prop when the narrator names it (a line saying "paid in cash" with a cash prop in
+the scene). So put the props the line talks about in the scene. Background life (passers-by, shoppers,
 traders, traffic) is added by the set.
 
 Timing: anything with "on": "word" happens as the narrator says that word (use a distinctive
@@ -53,31 +55,24 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
                   "then": [{"on": "word", "pose": POSE}], "walk": {"to": MARK, "on": "word", "seconds": 2},
                   "laugh": {"on": "word"}}],
         "paper": [OVERLAY], "continue": true (optional: same shot continues from the previous beat, no cut),
-        "detail": {"on": "word", "prop": TYPE} (optional: the insert on that word, of that prop; false: no insert),
-        "establish": false (optional: no establishing shot even though the place is new)}
-  SET and its MARKs (every set also has left, center, right, back_left, back_right):
-    office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), store (counter, aisle),
-    aisle (far), street, storefront (door), warehouse (forklift), factory (line), trading_floor (desk),
-    home (sofa, sofa_l, sofa_r, tv), city (aerial skyline, no people), map_room (corner; a floor of tiny stores, opts.lit),
-    courtroom (judge, stand, table_l, table_r), vault (table; cash stacks, opts.stacks), keynote (stage, stage_l, stage_r),
-    restaurant (table, counter, booth), airport (gate, window; planes take off), bank (teller, vault), car_lot (cars, office),
-    data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane),
+        "detail": {"on": "word", "prop": TYPE} (optional: the insert on that word, of that prop; false: no insert)}
+  SET and its MARKs (every set also has left, center, right, back_left, back_right); only these rooms where
+  people meet, talk and decide:
+    office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), trading_floor (desk),
+    home (sofa, sofa_l, sofa_r, tv), courtroom (judge, stand, table_l, table_r), vault (table; cash stacks,
+    opts.stacks), keynote (stage, stage_l, stage_r), restaurant (table, counter, booth), bank (teller, vault),
     garage (bench, table, door; where a startup begins), newsroom (anchor, anchor_2, wall; a TV studio, opts.screen
     is the headline on the video wall, opts.ticker the crawl), press_conference (podium, podium_l, podium_r; reporters,
     flashing cameras, opts.sign on the backdrop), interrogation (suspect, detective, door, mirror; a police room),
     lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, sofa_2, piano, window, fireplace; the founder's
-    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit),
-    concept (idea, left, right; a dark void over a glowing grid with one glowing idea in it, opts.motif: lock
-    (encryption, security, a breach), chip (hardware, AI, computing), network (the internet, a platform, users),
-    money (money moving, profit, a fortune), data (data, metrics, growth); opts.accent its colour. For an idea
-    with no place of its own: people can stand in it and point at it, or leave it empty)
+    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit)
   Seats: someone at office desk, boardroom seat_l/seat_r, home sofa/sofa_l/sofa_r, restaurant table/booth,
     courtroom judge, interrogation suspect/detective, mansion sofa/sofa_2 or any jet mark with POSE sit or sit_slump sits on the seat
     (on the seat-only marks they always sit); anyone told to sit elsewhere gets a chair.
-  Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
-  opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
-    wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),
-    lit / stacks (0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. stores going dark)
+  Pick the room the moment happened in (or the closest of these), a different one from scene to scene.
+  opts: time (day|dusk|night), accent (brand colour hex), sign (press_conference backdrop text, 1-3 words), screen
+    (1-3 words on the wall screen: boardroom, keynote, trading_floor, newsroom), ticker (trading_floor, newsroom),
+    stacks (vault: 0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. the money draining away)
   POSE: stand, walk, point, pitch (explaining, hands chopping the air), crossed, laugh, slump, arms_up (victory),
     head_in_hands, shrug, hands_hips, sit, sit_slump, phone (on a call), type, present (an open hand toward something),
     wave, think (hand to chin), shocked, handshake, clasp (hands folded in front: listening, waiting), behind_back,
@@ -87,8 +82,8 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
   A cast member can hold something: "holds": "phone" | "briefcase" | "newspaper" | "coffee" | "cash" | "folder".
   "props": [{"type": TYPE, "at": MARK, "dx": 0, "dz": 0.5, "y": 0.8 (on a table), "rot": 0, "scale": 1, "color": "#hex",
     "label": "text (newspaper headline, sign)"}] puts things in the scene that the story is about. TYPE: laptop, phone,
-    phone_old, briefcase, cash, money_bag, gold_bars, piggy_bank, cart, boxes, crate, newspaper, coffee, burger, dvd_stack,
-    tv, trophy, easel (label "up" or "down": a chart arrow), servers, car, plane, sign
+    phone_old, briefcase, cash, money_bag, gold_bars, piggy_bank, newspaper, coffee, burger, dvd_stack,
+    tv, trophy, easel (label "up" or "down": a chart arrow), sign
   camera preset: wide, medium (subject), close (subject), two_shot (subject + other), over_shoulder (subject seen over
     other's shoulder), low (subject), high; move: push (default), pull, pan_left, pan_right, orbit, crane_up, crane_down, still
   OVERLAY (paper over the 3D): {"type": "label", "text": "Dallas, Texas — 2000", "place": "bottom_left"}
@@ -440,6 +435,23 @@ SCRIPT_SYSTEM = ("You are an expert faceless YouTube scriptwriter. You write com
                  "you never give financial advice. Every episode must feel written for its own story: no stock phrases "
                  "('in today's video', 'let's dive in', 'buckle up', 'but here's the thing', 'little did they know'), "
                  "no recap filler, no fake suspense. You only state facts that are in the fact sheet.")
+# Plain words: the viewer is anyone, not an analyst (episode 7's script read like an earnings call).
+PLAIN = ("- Plain words, for a viewer with no business background: say it the way you'd explain it to a smart "
+         "friend over dinner. Everyday words over business words: 'sales' not 'revenue', 'profit' or 'what it "
+         "kept' not 'net earnings' or 'the bottom line', 'what the goods cost the store' not 'merchandise costs' or "
+         "'gross margin', 'the year' not 'fiscal 2024', 'brands' not 'manufacturers or producers'. When the story "
+         "needs a real term (slotting fees), name it once and explain it in the same breath with a picture anyone "
+         "gets ('a fee just to get onto the shelf, like rent for shelf space'), then use that one term only. Never "
+         "two new terms in one beat.\n"
+         "- Few numbers, and only ones that hit: at most one number in a sentence and two in a beat, rounded the way "
+         "people talk ('about twenty seven hundred stores', 'under two cents of every dollar', not 'two thousand six "
+         "hundred and ninety seven' or 'one point eight percent'; the exact figure can go on screen). Turn a number into something people can feel (cents of a "
+         "dollar, how many stadiums, how many years of salary). Never read out a run of figures year by year: show "
+         "them on a chart and say the one thing they show ('profits barely moved for a decade'). Exact dates only "
+         "when the date matters ('in two thousand one', not 'on February twentieth, two thousand one').\n"
+         "- No talk about the sources in the narration ('according to trade press reports of a study', 'our own "
+         "calculation', 'from a secondary source', 'our sources skip two years'): say what happened; who said or "
+         "found it only when that is part of the story ('the government looked into it').\n")
 # Editing instructions per beat, which the renderer follows (segments.py / render.py).
 EDIT = ('- Editing instructions: give a beat an "edit" when the cut matters: {"transition": "whip" (a fast whip pan '
         'into this beat: a change of place or a big turn) | "cut" (a hard cut, the default), "music": "drop" (the music '
@@ -449,6 +461,7 @@ EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence le
        "sentences ('Blockbuster said no.'), use contrast and the occasional real question, and put commas and "
        "full stops where a narrator would breathe or pause for effect. No dashes, no parentheses, no abbreviations.\n"
        "- Spell numbers the way a narrator says them ('five point nine billion dollars').\n"
+       + PLAIN +
        "- Money in any other currency always comes with its US dollar value in the same sentence ('eight hundred "
        "million kroner, about a hundred and twenty million dollars'), from the fact sheet's conversion. On screen "
        "the dollar figure leads ('$120M', prefix '$') with the original currency in the label if it matters.\n")
@@ -487,8 +500,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "the decisive moment. Each chapter ends on an open question or a turn that pulls into the next.\n"
                 "- A compelling ending: pay off the hook's question, say what it means, and close on one striking final "
                 "image or line that stays with the viewer. No 'thanks for watching', no request to subscribe.\n"
-                "- Give each chapter its share of the words, the facts it uses, and the places it happens in (from the "
-                "SETs below), so the episode moves through different places and looks.\n"
+                "- Give each chapter its share of the words, the facts it uses, and the one or two human moments in it worth "
+                "a 3D scene (in its \"sets\", from the SETs below; most of every chapter is board evidence and graphics).\n"
                 + TITLE_RULES
                 + (f"  Recent titles (don't reuse their wording): {json.dumps(recent_titles, ensure_ascii=False)}\n" if recent_titles else "")
                 + competition.brief(ep)
@@ -554,8 +567,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         # first part, so chapters after the first read them from the prompt cache.
         shared = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"
                   "How to write a chapter: beats are 1-3 sentences (4-12 seconds spoken), each with the shot that fits "
-                  "that line. Act out what people did in scenes (poses changing on the words that matter), and put "
-                  "evidence on the board. Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n" + scouted
+                  "that line. Put the evidence on the board and in graphics, and keep 3D scenes for the few moments where "
+                  "people act (at most one beat in five; poses changing on the words that matter). Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n" + scouted
                   + 'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}\n\n')
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
                 + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words, and no "
@@ -570,8 +583,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
             longer = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft had only {got} spoken words:\n"
                                   + json.dumps(ch["beats"], ensure_ascii=False)
                                   + f"\n\nWrite the chapter again at no fewer than {want} spoken words (count them). Add story, not padding: more "
-                                  "of what happened from the fact sheet (who, the numbers, what it led to), more scenes "
-                                  "and board evidence. Same JSON shape."), max_tokens=32000).get("beats"))
+                                  "of what happened from the fact sheet (who, the numbers, what it led to), more board "
+                                  "evidence and graphics. Same JSON shape."), max_tokens=32000).get("beats"))
             if _spoken_words(longer) > got:
                 ch["beats"] = longer
         spoken = [b for b in ch["beats"] if b.get("say", "").strip()]
@@ -839,7 +852,10 @@ def factcheck(ep: Episode) -> dict:
              for ci, ch in enumerate(sc["chapters"]) for bi, b in enumerate(ch["beats"])]
     system = ("You are a strict fact-checker for a documentary. Check claims against the cited sources and the web. "
               "A claim that is unsupported, exaggerated, or wrong in a number, date or name must be fixed. Opinions and "
-              "framing are fine if fair. Quotes must be word for word.")
+              "framing are fine if fair. Quotes must be word for word. The narration is for a general audience: a fairly "
+              "rounded number ('about twenty seven hundred stores', 'under two cents of every dollar') is correct, so "
+              "never swap it for the exact figure, and keep corrections in the same plain words, with no source "
+              "talk ('according to', 'reports say') unless the claim is disputed.")
     user = (f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nScript beats:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
             "Check every beat (narration, and the numbers, dates and quotes in its shot). An article item's headline and "
             "text must be that outlet's real published wording (search for it): fix them to the exact words, or replace "

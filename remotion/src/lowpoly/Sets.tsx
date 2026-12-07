@@ -86,8 +86,15 @@ export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200
 	const c = document.createElement('canvas'); c.width = w; c.height = h;
 	const g = c.getContext('2d')!;
 	g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle';
-	const lines = text.split('\n'); const size = Math.min(h * .62 / lines.length, (w * 1.6) / Math.max(...lines.map((l) => l.length), 1));
+	// a long single line breaks in two between words; then the size is measured to fit, with a margin
+	const words = text.split(' ');
+	const lines = text.includes('\n') ? text.split('\n') : text.length > 14 && words.length > 1 && h / w > .35
+		? (() => { let best = 1, gap = 1e9; for (let i = 1; i < words.length; i++) { const d = Math.abs(words.slice(0, i).join(' ').length - words.slice(i).join(' ').length); if (d < gap) { gap = d; best = i; } } return [words.slice(0, best).join(' '), words.slice(best).join(' ')]; })()
+		: [text];
+	let size = Math.min(h * .62 / lines.length, (w * 1.6) / Math.max(...lines.map((l) => l.length), 1));
 	g.font = `bold ${Math.round(size)}px ${font}, Impact, sans-serif`;
+	const widest = Math.max(...lines.map((l) => g.measureText(l).width), 1);
+	if (widest > w * .88) { size *= w * .88 / widest; g.font = `bold ${Math.round(size)}px ${font}, Impact, sans-serif`; }
 	lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.1 + 4));
 	const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; texCache.set(k, t); return t;
 };
@@ -207,7 +214,9 @@ const Office: SetDef['C'] = ({o, t}) => (
 		<D.B s={[.25, .3, .02]} p={[2.5, .95, -1.55]} c="#2a2420" r={.3} /><mesh position={[2.5, .95, -1.539]} rotation={[0, .3, 0]} material={flat('#c9b48a')}><planeGeometry args={[.2, .25]} /></mesh>
 		<D.Cy r={.04} h={.1} p={[.6, .85, -1.3]} c="#f4f4f4" />
 		<Chair p={[1.6, 0, -2.35]} /><Monitor p={[1.2, .83, -1.6]} r={Math.PI} />
-		{o.screen ? <Sign text={o.screen} p={[-3.5, 2.2, -3.38]} w={1.8} h={1.1} bg="#ffffff" ink="#2d5fb8" /> : null}
+		{/* on the plain wall right of the window, clear of it and a little off the wall (it overlapped the
+		    window at the window's own depth and flickered across a window bar) */}
+		{o.screen ? <Sign text={o.screen} p={[4.45, 2.25, -3.3]} w={1.5} h={.95} bg="#ffffff" ink="#2d5fb8" /> : null}
 		<D.Plant p={[-4.6, 0, -2.8]} s={1.6} />
 		<D.DeskLamp p={[.55, .8, -1.8]} r={Math.PI * .8} />
 		<D.PaperStack p={[2.2, .8, -1.15]} r={.2} n={7} /><D.Binders p={[2.75, .8, -1.0]} r={Math.PI / 2} n={4} seed={o.variant ?? 2} />

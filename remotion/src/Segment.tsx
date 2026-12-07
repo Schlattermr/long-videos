@@ -145,12 +145,15 @@ const Occlude: React.FC<{cams: Cam[]; targets: V3[]; keep: string[]; margin?: nu
 				blocks = _box.distanceToPoint(v.at) < .12;   // the camera is inside it, or nearly
 				if (!blocks && small && v.frustum.intersectsBox(_box)) {
 					if (_box.distanceToPoint(v.at) < v.touch) blocks = true;
-					else if (owner) blocks = depthOf(_box, v.at, v.fwd) < (lens ?? v.dSub - .25);   // someone else in front of the subject (people go whole)
+					// someone else in front of the subject goes (whole) only when close to the lens, where they would
+					// fill the frame: further off they stay, as anyone passing in front of a real camera would
+					// (hidden in one angle and back in the next, they seemed to vanish and reappear at each cut)
+					else if (owner) blocks = depthOf(_box, v.at, v.fwd) < Math.min(lens ?? v.dSub - .25, 1.6);
 					// (in an insert any part wholly in front of the prop goes: a rail post, a chair leg)
 					else if (!isProp(m)) blocks = depthOf(front !== undefined ? _box : unitBox(m), v.at, v.fwd) < v.whole && _box.max.y > base;   // (the legs of the table it is on stay)
 				}
 				for (const tg of targets) {
-					if (blocks) break;
+					if (blocks || (owner && _box.distanceToPoint(v.at) > 1.6)) break;   // (people: as above)
 					_to.set(...tg);
 					const d = v.at.distanceTo(_to);
 					_ray.set(v.at, _to.clone().sub(v.at).normalize());

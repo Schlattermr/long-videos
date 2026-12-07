@@ -34,6 +34,9 @@ synthetic narrator. Apply the humanizer skill below in embedded mode, with these
   ("five point nine billion dollars"): keep them spelled out, and don't change any number.
 - A short sentence that states a new fact ("Blockbuster said no.") is fine; cut only closers and fragments
   that repeat or announce.
+- Plain words for a general audience: swap business jargon for everyday words ("sales" for "revenue",
+  "what it kept" for "net earnings", "the year" for "fiscal year"), keeping any term the line explains, and
+  drop talk about the sources ("according to trade press reports", "our own calculation").
 - No em or en dashes: use commas or full stops, which the narrator pauses on.
 - Each line is one beat of the video. Keep the lines separate and in order, roughly the same length, and
   keep every word listed under "keep" for that line, spelled the same (pictures are timed to them).
