@@ -677,7 +677,11 @@ def lint(ep: Episode) -> list:
     cast = sc.get("cast") or {}
     titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
     report = []
-    moved = fewer_scenes(sc)
+    try:
+        research = ep.load("research.json")
+    except (OSError, ValueError):
+        research = {}
+    moved = fewer_scenes(sc, research)
     for ci, ch in enumerate(sc.get("chapters", [])):
         for bi, b in enumerate(ch.get("beats", [])):
             fixed, notes = fix_shot(b.get("shot") or {}, cast, titles, ci)
@@ -727,7 +731,122 @@ def as_board(shot: dict, say: str) -> dict:
     return {"kind": "board", "items": items[:MAX_ITEMS]} if items else fallback({"kind": "board"}, say, {})
 
 
-def fewer_scenes(sc: dict) -> dict:
+_STOP = set("that this with from were have been their about into than more most over also only they them which when what after before year years each some such then those these there where while would could under other said says much many very just like will your over percent".split())
+
+
+def _words(text: str) -> set:
+    return {w for w in re.findall(r"[a-z]+", str(text or "").lower()) if len(w) >= 4 and w not in _STOP}
+
+
+def _years(text: str) -> set:
+    return set(re.findall(r"\b(1[89]\d\d|20\d\d)\b", str(text or "")))
+
+
+_UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if w != "_"}
+_AMOUNT_WORDS = {"hundred", "thousand", "million", "millions", "billion", "billions", "trillion", "percent", "cent", "cents", "dollar", "dollars", "half", "quarter", "third", "double", "doubled", "tripled"}
+
+
+def _spoken_years(say: str) -> set:
+    """The years a line says, written or spoken: 1995, "nineteen ninety five", "twenty twenty four",
+    "two thousand and three", "twenty oh three"."""
+    out = _years(say)
+    w = re.findall(r"[a-z]+", say.lower().replace("-", " "))
+    def two(i):   # a two-digit number spoken from w[i]: (value, words used)
+        if i < len(w) and w[i] in _TENS:
+            if i + 1 < len(w) and w[i + 1] in _UNITS and 0 < _UNITS[w[i + 1]] < 10:
+                return _TENS[w[i]] + _UNITS[w[i + 1]], 2
+            return _TENS[w[i]], 1
+        if i < len(w) and w[i] in _UNITS and _UNITS[w[i]] >= 10:
+            return _UNITS[w[i]], 1
+        if i + 1 < len(w) and w[i] in ("oh", "o") and w[i + 1] in _UNITS and 0 < _UNITS[w[i + 1]] < 10:
+            return _UNITS[w[i + 1]], 2
+        return None
+    for i in range(len(w)):
+        if w[i] in ("nineteen", "eighteen", "twenty"):
+            hi = {"eighteen": 18, "nineteen": 19, "twenty": 20}[w[i]]
+            lo = two(i + 1)
+            if lo:
+                out.add(str(hi * 100 + lo[0]))
+        if w[i] == "two" and i + 1 < len(w) and w[i + 1] == "thousand":
+            j = i + 2 + (1 if i + 2 < len(w) and w[i + 2] == "and" else 0)
+            lo = two(j) or ((_UNITS[w[j]], 1) if j < len(w) and w[j] in _UNITS and _UNITS[w[j]] < 10 else None)
+            out.add(str(2000 + (lo[0] if lo else 0)))
+    return out
+
+
+def _clip_event(t: str) -> str:
+    """An event short enough for an index card: its first clause, at most 8 words, not ending on 'by'."""
+    t = re.sub(r"\s*\(.*?\)", "", str(t))
+    t = re.split(r"[;,]\s", t)[0]
+    ws = t.split()[:8]
+    while len(ws) > 2 and ws[-1].lower() in ("by", "the", "of", "and", "a", "to", "in", "for", "with", "on", "at"):
+        ws.pop()
+    return " ".join(ws)
+
+
+def as_graphic(b: dict, research: dict, used: set) -> dict | None:
+    """A 3D beat with a number or a date in it as a graphic instead of board evidence: the research's own
+    series it talks about as a chart, the dates it names on a timeline among their neighbours, or its
+    dollar amounts as stacks of cash. None when it has nothing to draw (it goes on the board then)."""
+    sh, say = b.get("shot") or {}, str(b.get("say") or "")
+    facts = {f.get("id"): f for f in _dicts(research.get("facts"))}
+    mine = [facts[i] for i in _list(b.get("facts")) if i in facts]
+    text = " ".join([say] + [str(f.get("claim", "")) for f in mine])
+    urls, spoken = {f.get("url") for f in mine if f.get("url")}, _words(say)
+    # (only what the line itself says counts: its fact notes are about the whole paragraph, and a line
+    # with no number in it ("the second shelf is made of data") is not a chart)
+    numeric = bool(re.search(r"\d", say)) or bool(set(re.findall(r"[a-z]+", say.lower())) & (_AMOUNT_WORDS | set(_TENS)))
+    # a chart: a series from the research this beat is about (its fact's source, or most of its name)
+    best, score = None, 0
+    for k, se in enumerate(_dicts(research.get("series"))):
+        pts = [p for p in _list(se.get("points")) if isinstance(p, (list, tuple)) and len(p) >= 2 and _amount(p[1]) is not None]
+        if len(pts) < 3 or ("series", k) in used:
+            continue
+        if not numeric:
+            break
+        name = _words(se.get("name")) | _words(se.get("unit"))
+        said = len(name & spoken)
+        sc_ = said + (2 if se.get("url") in urls else 0)
+        if said >= 2 and sc_ > score:
+            best, score = (k, se, pts), sc_
+    if best:
+        k, se, pts = best
+        used.add(("series", k))
+        unit = str(se.get("unit") or "")
+        money = "$" in unit or "usd" in unit.lower() or "dollar" in unit.lower()
+        hit = next((str(p[0]) for p in pts if str(p[0]) in text), None)
+        out = {"kind": "chart", "title": _short(re.sub(r"\s*\(.*?\)", "", str(se.get("name") or "")), 60),
+               "style": "line" if len(pts) >= 5 else "bars", "prefix": "$" if money else "",
+               "suffix": "%" if "%" in unit else "", "points": [{"label": str(p[0]), "value": _amount(p[1])} for p in pts[:16]]}
+        if hit:
+            out["highlight"] = hit
+        return out
+    # a timeline: the dates it names, with the events either side of them
+    events = [e for e in _list(research.get("timeline")) if isinstance(e, (list, tuple)) and len(e) >= 2]
+    yrs = _spoken_years(say)
+    hits = [i for i, e in enumerate(events) if str(e[0])[:4] in yrs]
+    if hits and len(events) >= 2:
+        lo = max(0, min(hits) - 2)
+        pick = events[lo:lo + 5]
+        # (not a strip mostly of cards an earlier one showed)
+        if sum(("event", str(e[0]), str(e[1])) in used for e in pick) * 2 > len(pick):
+            hits = []
+    if hits and len(events) >= 2:
+        used.update(("event", str(e[0]), str(e[1])) for e in pick)
+        return {"kind": "timeline", "events": [{"date": str(e[0]), "text": _clip_event(e[1])} for e in pick], "focus": hits[0] - lo}
+    # stacks: two or more dollar amounts on its paper tags
+    stacks = []
+    for p in _dicts(sh.get("paper")):
+        v = _amount(p.get("value")) if p.get("type") in ("tag", "counter") else None
+        if v and v > 0 and ("$" in str(p.get("prefix", "")) + str(p.get("value"))) and _short(p.get("text"), 40):
+            stacks.append({"label": _short(p.get("text"), 40), "value": v, **{k: p[k] for k in ("on", "at") if k in p}})
+    if len(stacks) >= 2:
+        return {"kind": "stack", "stacks": stacks[:MAX_STACKS]}
+    return None
+
+
+def fewer_scenes(sc: dict, research: dict | None = None) -> dict:
     """Scenes beyond SCENE_SHARE of the narration turned into board evidence (the script asks for few
     scenes; this holds it to that). The scenes kept are the ones with the most going on, and each
     set's first scene before its second, so the variety of places stays. Returns {id(beat): [notes]}."""
@@ -735,9 +854,12 @@ def fewer_scenes(sc: dict) -> dict:
     words = lambda b: len(str(b.get("say") or "").split())
     notes = {}
 
+    used = set()
+
     def convert(b, why):
-        b["shot"] = as_board(b["shot"], b.get("say", ""))
-        notes[id(b)] = [f"3D scene -> board ({why})"]
+        g = as_graphic(b, research or {}, used)
+        b["shot"] = g or as_board(b["shot"], b.get("say", ""))
+        notes[id(b)] = [f"3D scene -> {g['kind'] if g else 'board'} ({why})"]
     total = sum(words(b) for b in beats) or 1
     scenes = [b for b in beats if _scene_set(b.get("shot")) and b.get("id") != "intro" and words(b)]
 
