@@ -958,9 +958,9 @@ function buildSplit(b, i) {
   const { layer, view } = graphicLayer(b, i);
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
-  const RW = 600, RX = b.split ? 150 : (W - RW) / 2, RY = top + 10;
+  const RW = 660, RX = b.split ? 120 : (W - RW) / 2, RY = top + 10;
   const FONT = `'Courier Prime','Courier New',monospace`;
-  const rows = (b.items ?? []).map((x, k) => `<div class="ri" data-k="${k}" style="display:flex;gap:18px;font:400 34px ${FONT};line-height:1.35"><div style="flex:1;overflow:hidden;white-space:nowrap">${esc(x.text.toUpperCase())}</div><div style="white-space:nowrap">${esc(x.amount)}</div></div>`).join("");
+  const rows = (b.items ?? []).map((x, k) => `<div class="ri" data-k="${k}" style="display:flex;gap:18px;font:400 40px ${FONT};line-height:1.35"><div style="flex:1;overflow:hidden;white-space:nowrap">${esc(x.text.toUpperCase())}</div><div style="white-space:nowrap">${esc(x.amount)}</div></div>`).join("");
   const rc = el("div", `position:absolute;left:${RX}px;top:${RY}px;width:${RW}px;box-sizing:border-box;padding:40px 40px 54px;color:${INK};filter:drop-shadow(0 14px 16px rgba(0,0,0,.42))`,
     `<div style="position:absolute;inset:0;background:#fbfaf6;clip-path:${torn(i * 7 + 3, 1.4, 30)}"></div>
      <div style="position:relative">
@@ -983,7 +983,7 @@ function buildSplit(b, i) {
   if (rt) EV.push([b.total.at, RX + RW / 2, RY + RH - 80, 1.25]);
   let box = [RX, RY, RX + RW, RY + RH];
   if (b.split) {
-    const SX = RX + RW + 110, SW = W - SX - 110, BY = top + 140, BH = 170;
+    const SX = RX + RW + 90, SW = W - SX - 90, BY = top + 140, BH = 190;
     const head = el("div", `position:absolute;left:${SX}px;top:${top + 20}px;width:${SW}px;font-family:Caveat;font-size:76px;line-height:1;color:${MARK};opacity:0`, esc(b.split.title), view);
     fit(head, 76, 40, SW, 90);
     const bill = el("div", `position:absolute;left:${SX}px;top:${BY}px;width:${SW}px;height:${BH}px;box-sizing:border-box;border-radius:10px;background:#d7e6c8;border:6px solid #6d8f5a;overflow:hidden;
@@ -994,11 +994,11 @@ function buildSplit(b, i) {
     const segs = b.split.parts.map((p, k) => {
       const x0 = acc / sum * (SW - 12), w = p.value / sum * (SW - 12); acc += p.value;
       const s = el("div", `position:absolute;left:${x0}px;top:0;width:${w}px;height:100%;background:${SPLIT_C[k % 6]};border-right:3px solid #fbfaf6;opacity:.92;transform-origin:left;transform:scaleX(0)`, "", bill);
-      const row = el("div", `position:absolute;left:${SX}px;top:${BY + BH + 50 + k * 88}px;width:${SW}px;display:flex;align-items:center;gap:22px;opacity:0`,
+      const row = el("div", `position:absolute;left:${SX}px;top:${BY + BH + 50 + k * 104}px;width:${SW}px;display:flex;align-items:center;gap:22px;opacity:0`,
         `<div style="width:46px;height:46px;border-radius:8px;background:${SPLIT_C[k % 6]};flex:none;box-shadow:0 4px 8px rgba(0,0,0,.3)"></div>
-         <div class="lb" style="flex:1;font:800 40px Inter;color:${SURF_INK};white-space:nowrap;overflow:hidden">${esc(p.label)}</div>
-         <div style="font-family:Anton;font-size:58px;color:${SURF_INK};white-space:nowrap">${esc(p.text || (+p.value).toLocaleString("en-US"))}</div>`, view);
-      return { p, s, row, y: BY + BH + 50 + k * 88 };
+         <div class="lb" style="flex:1;font:800 48px Inter;color:${SURF_INK};white-space:nowrap;overflow:hidden">${esc(p.label)}</div>
+         <div style="font-family:Anton;font-size:70px;color:${SURF_INK};white-space:nowrap">${esc(p.text || (+p.value).toLocaleString("en-US"))}</div>`, view);
+      return { p, s, row, y: BY + BH + 50 + k * 104 };
     });
     UPDATES.push(t => {
       const u = clamp((t - b.split.at) / .4);
@@ -1007,7 +1007,7 @@ function buildSplit(b, i) {
     });
     EV.push([b.split.at, SX + SW / 2, BY + BH / 2, 1.0]);
     segs.forEach(g => EV.push([g.p.at, SX + SW / 2, g.y + 20, 1.05]));
-    box = [RX, Math.min(RY, top + 20), SX + SW, Math.max(RY + RH, BY + BH + 50 + segs.length * 88)];
+    box = [RX, Math.min(RY, top + 20), SX + SW, Math.max(RY + RH, BY + BH + 50 + segs.length * 104)];
   }
   camera(b, view, EV, box, top);
 }
@@ -1202,6 +1202,8 @@ const CASH_ICONS = {
   field: `<rect x="6" y="50" width="188" height="100" fill="#4f8a4a" stroke="#f1ece0" stroke-width="4"/>${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<line x1="${6 + k * 18.8}" y1="50" x2="${6 + k * 18.8}" y2="150" stroke="#f1ece0" stroke-width="2"/>`).join("")}${Array.from({ length: 24 }, (_, k) => `<rect x="${20 + (k % 8) * 21}" y="${62 + Math.floor(k / 8) * 28}" width="14" height="14" fill="#bcd5a8" stroke="#4f7a3e" stroke-width="1.5"/>`).join("")}`,
 };
 const cashIcon = (k, size) => `<svg viewBox="0 0 200 200" width="${size}" height="${size}" style="display:block;overflow:visible">${CASH_ICONS[k] ?? ""}</svg>`;
+// "a truckload: 26 pallets", 109 -> "truckloads"
+const scaleUnit = (u, n) => { const w = u.replace(/^an? /, "").replace(/:.*/, "").replace(/^one /, ""); return n === 1 ? w : w.replace(/^(\$100 bill|bundle|briefcase|pallet|truckload)/, "$1s").replace(/^football field/, "football fields"); };
 function buildScale(b, i) {
   const rungs = b.rungs ?? [];
   if (!rungs.length || !b.amount) return captionOnly(b, i);
@@ -1232,7 +1234,7 @@ function buildScale(b, i) {
   const cnt = A.count >= 10 ? Math.round(A.count).toLocaleString("en-US") : String(A.count);
   const cap = el("div", `position:absolute;left:0;width:${SW}px;top:${Math.ceil(n / cols) * sz + 20}px;text-align:center;color:${SURF_INK}`,
     `<div style="font-family:Anton;font-size:110px;line-height:1">${esc(A.text || money(A.value, "$"))}</div>
-     <div style="font:800 46px Inter;margin-top:8px">≈ ${cnt} × ${esc(A.unit.replace(/^an? /, "").replace(/:.*/, ""))}${A.count > 60 ? " (60 shown)" : ""}</div>
+     <div style="font:800 46px Inter;margin-top:8px">≈ ${cnt} ${esc(scaleUnit(A.unit, A.count))}${A.count > 60 ? " (60 shown)" : ""}</div>
      ${A.label ? `<div style="font:600 32px Inter;opacity:.8;margin-top:6px">${esc(A.label)}</div>` : ""}`, pile);
   fit(cap.children[1], 46, 26, SW, 120);
   const pis = [...grid.querySelectorAll(".pi")];
@@ -1279,8 +1281,9 @@ function buildBlueprint(b, i) {
     const r = svgEl("path", { d: `M${x},${y} h${w} v${h} h${-w} z`, fill: "none", stroke: "#f4f8ff", "stroke-width": 4, "stroke-linejoin": "round" }, svg);
     drawOn(r, at, .8);
     const lab = el("div", `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;display:flex;align-items:center;justify-content:center;text-align:center;
-      font:700 34px 'Courier Prime',monospace;color:#f4f8ff;letter-spacing:.06em;text-transform:uppercase;line-height:1.1;padding:6px;box-sizing:border-box;opacity:0`, esc(z0.label), sheet);
-    fit(lab, 34, 16, w - 12, h - 8);
+      font:700 48px 'Courier Prime',monospace;color:#f4f8ff;letter-spacing:.06em;text-transform:uppercase;line-height:1.1;padding:6px;box-sizing:border-box;opacity:0`, esc(z0.label), sheet);
+    // monospace: every glyph is .6em plus .06em spacing, so size it by arithmetic (layout is not settled at build)
+    lab.style.fontSize = Math.max(18, Math.min(48, (h - 16) / 1.1, (w - 24) / (Math.max(1, z0.label.length) * .66))) + "px";
     UPDATES.push(t => { lab.style.opacity = clamp((t - at - .5) / .3); fill.setAttribute("opacity", clamp((t - at - .5) / .3)); });
     if (z) EV.push([at, BX + x + w / 2, BY + y + h / 2, 1.3]);
   }
@@ -1299,8 +1302,10 @@ function buildBlueprint(b, i) {
     const head = svgEl("path", { d: `M${hx - 26 * Math.cos(ang - .45)},${hy - 26 * Math.sin(ang - .45)} L${hx},${hy} L${hx - 26 * Math.cos(ang + .45)},${hy - 26 * Math.sin(ang + .45)}`, fill: "none", stroke: "#ffd23f", "stroke-width": 5, "stroke-linecap": "round", opacity: 0 }, svg);
     UPDATES.push(t => head.setAttribute("opacity", t >= a.at + .85 ? 1 : 0));
     if (a.label) {
-      const l = el("div", `position:absolute;font-family:Caveat;font-size:44px;color:#ffd23f;white-space:nowrap;opacity:0`, esc(a.label), sheet);
-      l.style.left = (mx - l.offsetWidth / 2) + "px"; l.style.top = (my - 30) + "px";
+      const l = el("div", `position:absolute;font-family:Caveat;font-size:48px;line-height:1;color:#ffd23f;white-space:nowrap;opacity:0;padding:4px 12px;background:rgba(29,79,145,.9)`, esc(a.label), sheet);
+      // beside the curve, on its outer side, never across the line
+      const side = (mx >= (s[0] + e[0]) / 2) ? 1 : -1;
+      l.style.left = Math.min(BWD - l.offsetWidth - 30, Math.max(30, side > 0 ? mx + 24 : mx - l.offsetWidth - 24)) + "px"; l.style.top = (my - l.offsetHeight / 2) + "px";
       UPDATES.push(t => l.style.opacity = clamp((t - a.at - .6) / .3));
     }
     EV.push([a.at, BX + mx, BY + my, 1.15]);
@@ -1310,13 +1315,13 @@ function buildBlueprint(b, i) {
     const right = z.x + z.w / 2 < BWD / 2;
     const l = el("div", `position:absolute;font-family:Caveat;font-size:50px;line-height:1;color:#ff8a7a;white-space:nowrap;opacity:0;padding:6px 14px;background:rgba(29,79,145,.85)`, esc(n.text), sheet);
     const lx = right ? Math.min(BWD - l.offsetWidth - 30, z.x + z.w + 20) : Math.max(30, z.x - l.offsetWidth - 20);
-    l.style.left = lx + "px"; l.style.top = Math.max(30, z.y - 40) + "px";
+    l.style.left = lx + "px"; l.style.top = Math.max(30, z.y - l.offsetHeight - 40) + "px";
     UPDATES.push(t => { const u = clamp((t - n.at) / .3); l.style.opacity = u; l.style.transform = `scale(${1 + .2 * (1 - pop(u))})`; });
     EV.push([n.at, BX + lx + l.offsetWidth / 2, BY + z.y, 1.2]);
   }
   if (b.highlight && box[b.highlight.id]) {
     const z = box[b.highlight.id];
-    const hl = svgEl("rect", { x: z.x, y: z.y, width: z.w, height: z.h, fill: "rgba(255,210,63,.3)", opacity: 0 }, svg);
+    const hl = svgEl("rect", { x: z.x, y: z.y, width: z.w, height: z.h, fill: "rgba(255,210,63,.55)", opacity: 0 }, svg);
     UPDATES.push(t => hl.setAttribute("opacity", clamp((t - b.highlight.at) / .3)));
     drawOn(svgEl("path", { d: ringPath(z.x + z.w / 2, z.y + z.h / 2, z.w / 2 + 26, z.h / 2 + 26), fill: "none", stroke: "#ff5a4a", "stroke-width": 8, "stroke-linecap": "round" }, svg), b.highlight.at, .55);
     EV.push([b.highlight.at, BX + z.x + z.w / 2, BY + z.y + z.h / 2, 1.25]);
