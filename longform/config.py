@@ -25,12 +25,12 @@ NICHE = os.getenv("NICHE", "business and money documentaries")
 # scriptwriter as what is working right now. Comma-separated in the env var.
 BREAKOUT_SEARCHES = [q.strip() for q in os.getenv("BREAKOUT_SEARCHES", "business documentary").split(",") if q.strip()]
 TARGET_MINUTES = float(os.getenv("TARGET_MINUTES", "14"))   # spoken length of an episode (12-16 is the plan)
-WORDS_PER_MINUTE = 192                                      # the narrator's pace at RATE (measured: 2,237 words in 697 s)
+WORDS_PER_MINUTE = 166                                      # the narrator's pace at RATE (Christopher at +15%: 170 a minute in one take; Brian measured 197 there and 192 in episodes)
 
 # Voice (edge = Microsoft's free read-aloud voices; azure = the same voices, official, needs a key).
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "edge")
-VOICE = os.getenv("VOICE", "en-US-BrianMultilingualNeural")
-RATE = os.getenv("TTS_RATE", "+20%")  # quicker than the voice's default pace
+VOICE = os.getenv("VOICE", "en-US-ChristopherNeural")   # chosen from samples: steadier and more authoritative than Brian
+RATE = os.getenv("TTS_RATE", "+15%")  # quicker than the voice's default pace
 BEAT_GAP = float(os.getenv("BEAT_GAP", "0.2"))        # silence after a beat voiced on its own (Azure)
 CHAPTER_GAP = float(os.getenv("CHAPTER_GAP", "0.4"))  # extra silence after a chapter card
 

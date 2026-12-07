@@ -56,7 +56,7 @@ env:
   YOUTUBE_ACCOUNT: ${{ vars.YOUTUBE_ACCOUNT }}
   CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
   TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
-  VOICE: ${{ vars.VOICE || 'en-US-BrianMultilingualNeural' }}
+  VOICE: ${{ vars.VOICE || 'en-US-ChristopherNeural' }}
   TARGET_MINUTES: ${{ inputs.minutes || vars.TARGET_MINUTES || '14' }}
   REMOTION_CONCURRENCY: "3"
   STATE_DIR: ${{ github.workspace }}/private/state

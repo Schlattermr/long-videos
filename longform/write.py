@@ -15,10 +15,9 @@ VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act i
 the investigation board (photos, handwriting, stamps, numbers), or one of the full-screen graphics,
 which sit on the same board: a money-flow diagram, a map, a timeline, a chart, a red-string web,
 cash stacks or a typed document. The board and the graphics carry the video; scenes are the
-seasoning. Use a scene only for a human moment the viewer should watch happen: a meeting, a decision,
-a confrontation, a pitch, a reaction to news. Never use a scene to show a place or a thing (a store, a
-warehouse, a port, a city, servers): a real photo on the board, a map or a graphic shows those far
-better. Put evidence on the board (real photos of real people and places, numbers, quotes), and use a
+highlights: use a scene for a moment the viewer should watch happen (a meeting, a decision, a
+confrontation, a pitch, a reaction to news, people at work in the place it happened), in the set
+that fits it, and a different set from scene to scene. Put evidence on the board (real photos of real people and places, numbers, quotes), and use a
 graphic where the story has that shape: a flow for how the money moves (who pays whom, who takes a
 cut), a map for where things are or go, a timeline for what happened when (several dates in a row),
 a chart for a number changing over time (a rise, a crash), a web for who is connected to whom, stacks
@@ -32,7 +31,7 @@ share one).
 Variety matters: 14 minutes of the same look gets dull. Vary the rhythm (a short run of graphics,
 then a long run of board evidence, a scene where people act; never a strict alternating pattern),
 mix the board's item types (not always a note beside a number) and the graphic kinds, and give each
-scene a different set and camera. Real photos make it feel like a documentary: about half the
+scene a different set and camera (many different sets across the episode). Real photos make it feel like a documentary: about half the
 board beats should carry one, around 12-20 in an episode, every one a different picture (never
 the same photo twice). Named people, buildings, products and documents first; for everyday
 things (a warehouse, a toy aisle, a factory floor, a 1950s street) a photo is good too. After a
@@ -56,23 +55,29 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
                   "laugh": {"on": "word"}}],
         "paper": [OVERLAY], "continue": true (optional: same shot continues from the previous beat, no cut),
         "detail": {"on": "word", "prop": TYPE} (optional: the insert on that word, of that prop; false: no insert)}
-  SET and its MARKs (every set also has left, center, right, back_left, back_right); only these rooms where
-  people meet, talk and decide:
-    office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), trading_floor (desk),
-    home (sofa, sofa_l, sofa_r, tv), courtroom (judge, stand, table_l, table_r), vault (table; cash stacks,
-    opts.stacks), keynote (stage, stage_l, stage_r), restaurant (table, counter, booth), bank (teller, vault),
+  SET and its MARKs (every set also has left, center, right, back_left, back_right):
+    office (desk, window), boardroom (head, screen, seat_l, seat_r, near_l, near_r), store (counter, aisle),
+    aisle (far), street, storefront (door), warehouse (forklift), factory (line), trading_floor (desk),
+    home (sofa, sofa_l, sofa_r, tv), city (aerial skyline, no people), map_room (corner; a floor of tiny stores, opts.lit),
+    courtroom (judge, stand, table_l, table_r), vault (table; cash stacks, opts.stacks), keynote (stage, stage_l, stage_r),
+    restaurant (table, counter, booth), airport (gate, window; planes take off), bank (teller, vault), car_lot (cars, office),
+    data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane),
     garage (bench, table, door; where a startup begins), newsroom (anchor, anchor_2, wall; a TV studio, opts.screen
     is the headline on the video wall, opts.ticker the crawl), press_conference (podium, podium_l, podium_r; reporters,
     flashing cameras, opts.sign on the backdrop), interrogation (suspect, detective, door, mirror; a police room),
     lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, sofa_2, piano, window, fireplace; the founder's
-    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit)
+    wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit),
+    concept (idea, left, right; a dark void over a glowing grid with one glowing idea in it, opts.motif: lock
+    (encryption, security, a breach), chip (hardware, AI, computing), network (the internet, a platform, users),
+    money (money moving, profit, a fortune), data (data, metrics, growth); opts.accent its colour. For an idea
+    with no place of its own: people can stand in it and point at it, or leave it empty)
   Seats: someone at office desk, boardroom seat_l/seat_r, home sofa/sofa_l/sofa_r, restaurant table/booth,
     courtroom judge, interrogation suspect/detective, mansion sofa/sofa_2 or any jet mark with POSE sit or sit_slump sits on the seat
     (on the seat-only marks they always sit); anyone told to sit elsewhere gets a chair.
-  Pick the room the moment happened in (or the closest of these), a different one from scene to scene.
-  opts: time (day|dusk|night), accent (brand colour hex), sign (press_conference backdrop text, 1-3 words), screen
-    (1-3 words on the wall screen: boardroom, keynote, trading_floor, newsroom), ticker (trading_floor, newsroom),
-    stacks (vault: 0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. the money draining away)
+  Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
+  opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
+    wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),
+    lit / stacks (0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. stores going dark)
   POSE: stand, walk, point, pitch (explaining, hands chopping the air), crossed, laugh, slump, arms_up (victory),
     head_in_hands, shrug, hands_hips, sit, sit_slump, phone (on a call), type, present (an open hand toward something),
     wave, think (hand to chin), shocked, handshake, clasp (hands folded in front: listening, waiting), behind_back,
@@ -82,8 +87,8 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
   A cast member can hold something: "holds": "phone" | "briefcase" | "newspaper" | "coffee" | "cash" | "folder".
   "props": [{"type": TYPE, "at": MARK, "dx": 0, "dz": 0.5, "y": 0.8 (on a table), "rot": 0, "scale": 1, "color": "#hex",
     "label": "text (newspaper headline, sign)"}] puts things in the scene that the story is about. TYPE: laptop, phone,
-    phone_old, briefcase, cash, money_bag, gold_bars, piggy_bank, newspaper, coffee, burger, dvd_stack,
-    tv, trophy, easel (label "up" or "down": a chart arrow), sign
+    phone_old, briefcase, cash, money_bag, gold_bars, piggy_bank, cart, boxes, crate, newspaper, coffee, burger, dvd_stack,
+    tv, trophy, easel (label "up" or "down": a chart arrow), servers, car, plane, sign
   camera preset: wide, medium (subject), close (subject), two_shot (subject + other), over_shoulder (subject seen over
     other's shoulder), low (subject), high; move: push (default), pull, pan_left, pan_right, orbit, crane_up, crane_down, still
   OVERLAY (paper over the 3D): {"type": "label", "text": "Dallas, Texas — 2000", "place": "bottom_left"}
@@ -500,8 +505,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "the decisive moment. Each chapter ends on an open question or a turn that pulls into the next.\n"
                 "- A compelling ending: pay off the hook's question, say what it means, and close on one striking final "
                 "image or line that stays with the viewer. No 'thanks for watching', no request to subscribe.\n"
-                "- Give each chapter its share of the words, the facts it uses, and the one or two human moments in it worth "
-                "a 3D scene (in its \"sets\", from the SETs below; most of every chapter is board evidence and graphics).\n"
+                "- Give each chapter its share of the words, the facts it uses, and the one or two moments in it worth "
+                "a 3D scene and the places they happen in (its \"sets\", from the SETs below; varied across the episode; most of "
+                "every chapter is board evidence and graphics).\n"
                 + TITLE_RULES
                 + (f"  Recent titles (don't reuse their wording): {json.dumps(recent_titles, ensure_ascii=False)}\n" if recent_titles else "")
                 + competition.brief(ep)

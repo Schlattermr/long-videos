@@ -63,15 +63,6 @@ ALIASES = {"graph": "chart", "line_chart": "chart", "bar_chart": "chart", "image
            "zoom_out": "pull", "dolly_in": "push", "dolly_out": "pull", "static": "still", "pan": "pan_right",
            "centre": "center", "middle": "center", "money": "cash", "computer": "laptop", "newspaper_stack": "newspaper"}
 BASE_MARKS = ["left", "center", "right", "back_left", "back_right"]
-# The 3D is kept for people in rooms: meetings, decisions, reactions. The places and things (a store,
-# a warehouse, a port, a city, a server room) looked basic or glitched (episode 7), and a real photo,
-# map or graphic shows them better: a scene in one of those becomes board evidence before rendering,
-# and a repair or thumbnail that asks for one gets the closest room instead.
-SCENE_SETS = ("office", "boardroom", "trading_floor", "home", "courtroom", "vault", "keynote", "restaurant", "bank",
-              "garage", "newsroom", "press_conference", "interrogation", "lab", "mansion", "jet")
-SET_SWAP = {"store": "restaurant", "aisle": "restaurant", "storefront": "restaurant", "street": "home",
-            "warehouse": "garage", "factory": "garage", "port": "garage", "car_lot": "garage", "city": "office",
-            "data_center": "lab", "map_room": "boardroom", "airport": "jet", "concept": "boardroom"}
 SCENE_SHARE = 0.2   # at most this share of the narration over 3D scenes
 
 
@@ -273,7 +264,6 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             shot.pop("opts", None)
         s = shot.get("set")
         shot["set"] = _closest(s, cat["sets"], "office")
-        shot["set"] = shot["set"] if shot["set"] in SCENE_SETS else SET_SWAP.get(shot["set"], "office")
         if shot["set"] != s:
             notes.append(f"set {s!r} -> {shot['set']!r}")
         marks = cat["sets"][shot["set"]]
@@ -735,9 +725,9 @@ def as_board(shot: dict, say: str) -> dict:
 
 
 def fewer_scenes(sc: dict) -> dict:
-    """Scenes in the retired sets, and scenes beyond SCENE_SHARE of the narration, turned into board
-    evidence (the script asks for few scenes; this holds it to that). The scenes kept are the ones
-    with the most people acting. Returns {id(beat): [notes]}."""
+    """Scenes beyond SCENE_SHARE of the narration turned into board evidence (the script asks for few
+    scenes; this holds it to that). The scenes kept are the ones with the most going on, and each
+    set's first scene before its second, so the variety of places stays. Returns {id(beat): [notes]}."""
     beats = [b for ch in sc.get("chapters") or [] for b in ch.get("beats") or [] if isinstance(b, dict)]
     words = lambda b: len(str(b.get("say") or "").split())
     notes = {}
@@ -745,18 +735,20 @@ def fewer_scenes(sc: dict) -> dict:
     def convert(b, why):
         b["shot"] = as_board(b["shot"], b.get("say", ""))
         notes[id(b)] = [f"3D scene -> board ({why})"]
-    for b in beats:
-        st = _scene_set(b.get("shot"))
-        if st and st not in SCENE_SETS and b.get("id") != "intro" and words(b):
-            convert(b, f"no more {st!r} scenes")
     total = sum(words(b) for b in beats) or 1
     scenes = [b for b in beats if _scene_set(b.get("shot")) and b.get("id") != "intro" and words(b)]
 
-    def acting(b):   # people, what they do, who they face: the more, the more it earns its 3D
-        cast = _dicts(b["shot"].get("cast"))
-        return len(cast) * 2 + sum(len(_list(a.get("then"))) + bool(a.get("walk")) + bool(a.get("face")) for a in cast)
+    def acting(b):   # people, what they do, props: the more, the more it earns its 3D
+        sh = b["shot"]
+        cast = _dicts(sh.get("cast"))
+        return len(cast) * 2 + len(_dicts(sh.get("props"))) + sum(len(_list(a.get("then"))) + bool(a.get("walk")) for a in cast)
+    seen, rank = {}, {}
+    for b in scenes:   # a set's repeats go before any set's only scene
+        st = _scene_set(b["shot"])
+        rank[id(b)] = (seen.get(st, 0), -acting(b))
+        seen[st] = seen.get(st, 0) + 1
     over = sum(words(b) for b in scenes) - SCENE_SHARE * total
-    for b in sorted(scenes, key=acting):
+    for b in sorted(scenes, key=lambda b: rank[id(b)], reverse=True):
         if over <= 0:
             break
         convert(b, f"over {SCENE_SHARE:.0%} of the episode in 3D")
