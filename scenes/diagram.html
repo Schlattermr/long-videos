@@ -1303,9 +1303,13 @@ function buildBlueprint(b, i) {
     UPDATES.push(t => head.setAttribute("opacity", t >= a.at + .85 ? 1 : 0));
     if (a.label) {
       const l = el("div", `position:absolute;font-family:Caveat;font-size:48px;line-height:1;color:#ffd23f;white-space:nowrap;opacity:0;padding:4px 12px;background:rgba(29,79,145,.9)`, esc(a.label), sheet);
-      // beside the curve, on its outer side, never across the line
-      const side = (mx >= (s[0] + e[0]) / 2) ? 1 : -1;
-      l.style.left = Math.min(BWD - l.offsetWidth - 30, Math.max(30, side > 0 ? mx + 24 : mx - l.offsetWidth - 24)) + "px"; l.style.top = (my - l.offsetHeight / 2) + "px";
+      // beside the curve if that is clear of every zone, else just outside the zone it starts from
+      const lw = l.offsetWidth, lh = l.offsetHeight, fz = box[a.from];
+      const tries = [[mx + 24, my - lh / 2], [mx - lw - 24, my - lh / 2], [s[0] - lw / 2, fz.y + fz.h + 12], [s[0] - lw / 2, fz.y - lh - 12], [mx + 24, my - lh / 2]];
+      const inside = ([x, y]) => x >= 26 && y >= 26 && x + lw <= BWD - 26 && y + lh <= BHT - 26;
+      const clear = ([x, y]) => Object.values(box).every(z => !overlaps({ x, y, w: lw, h: lh }, z, 4));
+      const [lx, ly] = tries.find(p => inside(p) && clear(p)) ?? tries.find(inside) ?? tries[0];
+      l.style.left = lx + "px"; l.style.top = ly + "px";
       UPDATES.push(t => l.style.opacity = clamp((t - a.at - .6) / .3));
     }
     EV.push([a.at, BX + mx, BY + my, 1.15]);
