@@ -514,9 +514,15 @@ function camera(b, view, EV, box, top) {
     }
     return c;
   };
+  const hits = EV.map(e => e[0]);
   UPDATES.push(t => {
-    const c = at(t), z = c.z * (1 + .008 * Math.sin(t * .7));
-    view.style.transform = `translate(${W / 2}px,${CY}px) scale(${z}) translate(${-c.x}px,${-c.y}px)`;
+    const c = at(t);
+    // never still: a slow push through the beat, and a small kick each time something lands
+    const push = 1 + .035 * ease(clamp((t - b.start) / Math.max(1, b.end - b.start)));
+    let kick = 0, rot = 0;
+    for (const h of hits) if (t >= h && t < h + .6) { const d = t - h; kick += .022 * Math.exp(-d * 8); rot += .5 * Math.exp(-d * 9) * Math.sin(d * 34); }
+    const z = c.z * push * (1 + kick) * (1 + .008 * Math.sin(t * .7));
+    view.style.transform = `translate(${W / 2}px,${CY}px) rotate(${rot}deg) scale(${z}) translate(${-c.x + 14 * Math.sin(t * .23)}px,${-c.y + 8 * Math.cos(t * .19)}px)`;
   });
 }
 const titleTop = (b, i, layer) => Math.max(150, titleFor(b, i, layer) + 30);
@@ -1132,7 +1138,7 @@ function buildFineprint(b, i) {
   const PH = page.offsetHeight, cl = page.querySelector(".cl");
   const cy = PY + (cl ? cl.offsetTop + cl.offsetHeight / 2 + 60 : PH / 2), cx = PX + PW / 2;
   // the glass finds the clause: it settles on the clause's first words, magnified, then lifts off
-  const R = 380, Z = 1.8, LIFT = b.clause_at + 1.0;
+  const R = 300, Z = 1.8, LIFT = b.clause_at + 1.1;
   const span = cl && cl.querySelector(".cs");
   const sx = PX + 90 + (span ? span.offsetLeft : 0);   // where the clause starts on the page
   const lens = el("div", `position:absolute;width:${R}px;height:${R}px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 10px #2b2b30, 0 0 0 14px #8a8f99, 0 26px 40px rgba(0,0,0,.55);opacity:0;background:#f1ece0`, "", view);
@@ -1152,7 +1158,9 @@ function buildFineprint(b, i) {
   const readFor = Math.max(1.5, Math.min(nWords * .3, b.end - LIFT - .6));   // the highlight keeps pace with the voice
   UPDATES.push(t => {
     const u = ease(clamp((t - b.lens_at) / .9)), off = ease(clamp((t - LIFT) / .45));
-    const lx = lerp(PX + PW + 300, sx + R * .42, u) + Math.sin(t * 1.3) * 4, ly = lerp(PY + PH + 200, cy, u) + Math.cos(t * 1.1) * 3 + off * 260;
+    // it sweeps along the clause as the highlight runs (never parked on the words), then lifts off
+    const sw = ease(clamp((t - b.clause_at + .3) / 1.3)), x0 = sx + R * .3, x1 = PX + PW - 90 - R * .3;
+    const lx = lerp(PX + PW + 300, lerp(x0, x1, sw), u) + off * 200, ly = lerp(PY + PH + 200, cy, u) + off * 320;
     const vis = t >= b.lens_at ? 1 - off : 0;
     lens.style.opacity = vis; handle.style.opacity = vis;
     lens.style.left = (lx - R / 2) + "px"; lens.style.top = (ly - R / 2) + "px";
@@ -1167,7 +1175,7 @@ function buildFineprint(b, i) {
     const r = (t - LIFT - .2) / readFor * nWords;   // word by word, in reading order across the lines
     cws.forEach((w, k) => { w.style.background = `linear-gradient(transparent 12%, ${HL} 12%, ${HL} 88%, transparent 88%) no-repeat`; w.style.backgroundSize = `${clamp(r - k) * 100}% 100%`; });
   });
-  camera(b, view, [[b.lens_at + .2, cx, (PY + cy) / 2, 1.0], [b.clause_at - .2, sx + R * .42 + 200, cy, 1.3], [LIFT - .1, W / 2, cardY + ch / 2, 1.0]], [PX, PY, PX + PW, PY + PH], top);
+  camera(b, view, [[b.lens_at + .2, cx, (PY + cy) / 2, 1.0], [b.clause_at - .2, cx, cy, 1.15], [LIFT - .1, W / 2, cardY + ch / 2, 1.0]], [PX, PY, PX + PW, PY + PH], top);
 }
 
 // ---------------------------------------------------------------- versus: the claim against the record
@@ -1193,7 +1201,7 @@ function buildVersus(b, i) {
     pane.querySelectorAll(".vp").forEach((e, k) => {
       const x = mine.get(side + "|" + items[k].text), at = x ? x.at : b.start - 5;
       UPDATES.push(t => { const u = clamp((t - at) / .35); e.style.opacity = u; e.style.transform = `translateX(${(1 - pop(u)) * (s ? 40 : -40)}px)`; });
-      if (x) EV.push([at, W / 2 + (s ? 30 : -30), PY + e.offsetTop + 60, 1.05]);   // lean toward the side speaking, both titles still whole
+      if (x) EV.push([at, W / 2 + (s ? 30 : -30), PY + e.offsetTop + 60, 1.0]);   // lean toward the side speaking, both titles still whole
     });
   });
   // VS between them
@@ -1559,6 +1567,37 @@ DATA.beats.forEach((b, i) => {
     UPDATES.push(tt => { const s = shown(b, i, tt); layer.style.opacity = s; layer.style.visibility = s > 0 ? "visible" : "hidden"; });
   }
 });
+// the short lines that land a turn, stamped big over the graphic while they are said
+DATA.beats.forEach((b, i) => (b.punches ?? []).forEach((p, k) => {
+  const wrap = el("div", "position:absolute;inset:0;pointer-events:none;visibility:hidden");
+  const dim = el("div", "position:absolute;inset:0;background:radial-gradient(ellipse at center, rgba(8,10,12,.78), rgba(0,0,0,.92));backdrop-filter:blur(7px)", "", wrap);
+  const box = el("div", `position:absolute;left:50%;top:50%;max-width:1500px;text-align:center;font-family:Anton;font-size:150px;line-height:1.02;color:#fff;
+    text-transform:uppercase;letter-spacing:.01em;text-shadow:0 8px 30px rgba(0,0,0,.6)`, "", wrap);
+  const words = p.text.replace(/[.!?]+$/, "").split(/\s+/);
+  box.innerHTML = words.map(w => `<span style="display:inline-block;margin:0 .14em;opacity:0">${esc(w)}</span>`).join(" ");
+  fit(box, 150, 80, 1500, 520);
+  const spans = [...box.children], bar = el("div", `position:absolute;left:0;right:0;bottom:-26px;height:20px;background:${HL};transform-origin:0 50%`, "", box);
+  const bw = box.offsetWidth, bh = box.offsetHeight;
+  box.style.marginLeft = -bw / 2 + "px"; box.style.marginTop = -bh / 2 + "px";
+  const tilt = (k % 2 ? 1.6 : -1.6), per = Math.min(.16, Math.max(.06, (p.until - p.at - .6) / Math.max(1, words.length) * .5));
+  UPDATES.push(t => {
+    const on = t >= p.at - .05 && t < p.until + .25;
+    wrap.style.visibility = on ? "visible" : "hidden";
+    if (!on) return;
+    const out = clamp((t - p.until) / .25);
+    dim.style.opacity = clamp((t - p.at + .05) / .15) * (1 - out);
+    spans.forEach((sp, j) => {   // word by word, each slammed down
+      const u = clamp((t - p.at - j * per) / .16);
+      sp.style.opacity = u * (1 - out);
+      sp.style.transform = `scale(${1 + 1.2 * (1 - pop(u))}) translateY(${(1 - u) * -30}px)`;
+    });
+    const land = p.at + (words.length - 1) * per + .16, d = t - land;
+    const shake = d > 0 && d < .4 ? 10 * Math.exp(-d * 10) * Math.sin(d * 60) : 0;
+    box.style.transform = `rotate(${tilt}deg) translate(${shake}px,${shake * .6}px) scale(${1 + .04 * clamp((t - p.at) / (p.until - p.at)) + .08 * out})`;
+    bar.style.transform = `scaleX(${ease(clamp((t - land) / .3))})`;
+    bar.style.opacity = 1 - out;
+  });
+}));
 // the same vignette the boards and scenes have, over everything
 el("div", `position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center, transparent 50%, ${DATA.vignette || "rgba(0,0,0,.5)"} 100%)`);
 const clock = { t: 0 };

@@ -664,6 +664,7 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             b.update(places=places, routes=routes, countries=countries)
         if prev and prev.get("kind") == b["kind"] and prev["title"] and prev["title"] == b["title"]:
             b["title_at"] = round(clk.start - 5, 3)   # the same caption stays up
+        b["punches"] = punches(beat.get("say", ""), timing.get(bid, {}).get("words") or [], shot, clk)
         beats.append(b)
         prev = b
     data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats,
@@ -671,6 +672,79 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             "grade": look.get("grade", ""), "vignette": look.get("vignette", ""),
             "rotate": map_centre(lons), "files": files}
     return data
+
+
+_FILLER = {"the", "a", "an", "and", "but", "so", "of", "to", "in", "on", "it", "is", "that", "this", "its", "it's", "for", "with"}
+
+
+_NUMBER_KINDS = {"split", "sheet", "scale", "chart", "stack", "timeline"}
+_NUMBER_WORDS = set("one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy "
+                    "eighty ninety hundred thousand million billion trillion percent dollars dollar cents".split())
+_TURN = ("but", "not", "nobody", "no", "never", "every", "from", "thats", "its", "and", "nothing", "none", "until", "then", "only", "still", "yet")
+_SETUP = ("here", "now", "so", "say", "lets", "picture", "imagine", "first", "next", "well", "okay", "this")
+
+
+def punches(say: str, words: list, shot: dict, clk) -> list:
+    """The short lines that land a turn ("Nobody would say.", "From you. Every year.") as big type over the
+    graphic while they are spoken. Short sentences next to each other go up together; setup lines ("So do
+    the maths.") and lines that only read out what is on screen don't. The best one a beat (two in a long
+    beat), a few seconds apart. [{text, at, until}] in segment seconds."""
+    if not words:
+        return []
+    shown = {w for x in _strings(shot) for w in (_norm(t) for t in str(x).split()) if w}
+    spoken = [_norm(w) for w, _ in words]
+    sents, cur = [], 0
+    for sent in re.findall(r"[^.!?]+[.!?]+['\"\u201d\u2019]?", str(say)):
+        toks = [w for w in sent.split() if _norm(w)]
+        if not toks:
+            continue
+        try:
+            i = spoken.index(_norm(toks[0]), cur)
+        except ValueError:
+            continue
+        j = next((k for k in range(i + max(0, len(toks) - 3), min(len(spoken), i + len(toks) + 4)) if spoken[k] == _norm(toks[-1])),
+                 min(len(spoken) - 1, i + len(toks) - 1))
+        cur = j + 1
+        sents.append({"text": sent.strip(), "toks": toks, "i": i, "j": j})
+    # short neighbours join ("From you." + "Every year.")
+    groups = []
+    for x in sents:
+        g = groups[-1] if groups else None
+        if g and len(x["toks"]) <= 4 and len(g["toks"]) <= 5 and len(g["toks"]) + len(x["toks"]) <= 7 \
+                and words[x["i"]][1] - words[g["j"]][1] < 1.4 and g["short"]:
+            g.update(text=g["text"] + " " + x["text"], toks=g["toks"] + x["toks"], j=x["j"])
+        else:
+            groups.append(dict(x, short=len(x["toks"]) <= 4))
+    scored = []
+    for n, g in enumerate(groups):
+        toks = [_norm(w) for w in g["toks"]]
+        content = [w for w in toks if w not in _FILLER and len(w) > 2]
+        if not 2 <= len(toks) <= 7 or not content or all(w in shown for w in content):
+            continue
+        if shot.get("kind") in _NUMBER_KINDS and any(w in _NUMBER_WORDS or w.isdigit() for w in toks):
+            continue   # the graphic already shows its numbers
+        score = 7 - len(toks) + (2 if n == len(groups) - 1 else 0) + (2 if toks[0] in _TURN else 0) - (6 if toks[0] in _SETUP else 0)
+        if score >= 4:
+            scored.append((score, g))
+    out = []
+    for score, g in sorted(scored, key=lambda x: -x[0]):
+        at = round(clk.start + words[g["i"]][1], 3)
+        if len(out) >= (2 if clk.n > 15 else 1) or any(abs(at - o["at"]) < 4 for o in out):
+            continue
+        end = words[g["j"] + 1][1] if g["j"] + 1 < len(words) else clk.n
+        out.append({"text": g["text"], "at": at, "until": round(min(clk.end - .15, clk.start + end + .55), 3)})
+    return sorted(out, key=lambda o: o["at"])
+
+
+def _strings(x):
+    if isinstance(x, dict):
+        for v in x.values():
+            yield from _strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _strings(v)
+    elif isinstance(x, str):
+        yield x
 
 
 def _carry(b: dict, prev: dict | None, key: str, ident, start: float) -> None:
@@ -1025,6 +1099,8 @@ def sound_events(ep: Episode) -> list:
                 ev.append((t0 - .2, "whoosh"))
         elif seg["kind"] == "diagram":
             for b in diagram_data(ep, seg)["beats"]:
+                for p_ in b.get("punches", []):
+                    ev.append((t0 + p_["at"], "impact"))
                 mark = len(ev)
                 for n in b.get("nodes", []):
                     ev.append((t0 + n["at"], "pin" if b["kind"] == "web" else "click"))
