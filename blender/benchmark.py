@@ -6,8 +6,9 @@ Run it from a Command Prompt (Blender stays closed; nothing of yours is touched)
 
 (use your own Blender folder and version in the path). It renders one 1920x1080 test frame
 (a desk with papers, text, key/rim/fill lights, haze and depth of field) five ways and prints
-the seconds each took, then a summary to paste back. The frames are saved next to this file in
-benchmark_frames/ so the looks can be compared. Takes about 2-10 minutes on a GPU.
+the seconds each took, then a summary to paste back. It also renders a 30-frame
+camera move in EEVEE (and 10 frames in Cycles if your GPU works with it) for the real time a frame. The frames are saved next to this file in
+benchmark_frames/ so the looks can be compared. Takes about 5-15 minutes.
 
 Optional: add "-- 25" at the end to render at 25% size, a quick check that it runs at all.
 """
@@ -31,12 +32,16 @@ def eevee_engine() -> str:
     return "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in ids else "BLENDER_EEVEE"
 
 
+SEEN = []   # every device Cycles reported, for the summary
+
+
 def gpu_setup() -> str:
     """Turn on the best GPU backend Cycles has here; '' if there is none (CPU only)."""
     try:
         prefs = bpy.context.preferences.addons["cycles"].preferences
     except KeyError:
         return ""
+    found = ""
     for backend in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
         try:
             prefs.compute_device_type = backend
@@ -44,11 +49,25 @@ def gpu_setup() -> str:
             continue
         prefs.refresh_devices() if hasattr(prefs, "refresh_devices") else prefs.get_devices()
         gpus = [d for d in prefs.devices if d.type == backend]
-        if gpus:
-            for d in prefs.devices:
-                d.use = d.type == backend
-            return f"{backend}: " + ", ".join(d.name for d in gpus)
-    return ""
+        SEEN.extend(f"{backend}:{d.name}" for d in gpus)
+        if gpus and not found:
+            found = f"{backend}: " + ", ".join(d.name for d in gpus)
+            chosen = backend
+    if found:
+        prefs.compute_device_type = chosen
+        prefs.refresh_devices() if hasattr(prefs, "refresh_devices") else prefs.get_devices()
+        for d in prefs.devices:
+            d.use = d.type == chosen
+    return found
+
+
+def opengl_name() -> str:
+    """The graphics card EEVEE draws with (it can use cards Cycles can't)."""
+    try:
+        import gpu
+        return f"{gpu.platform.vendor_get()} {gpu.platform.renderer_get()} ({gpu.platform.backend_type_get()})"
+    except Exception as e:
+        return f"unknown ({e})"
 
 
 def material(name, colour, rough, bump, scale):
@@ -69,7 +88,7 @@ def material(name, colour, rough, bump, scale):
 
 
 def build(haze: bool):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)   # keeps preferences (the GPU choice)
     s = bpy.context.scene
     s.render.resolution_x, s.render.resolution_y = 1920, 1080
     s.render.resolution_percentage = PCT
@@ -129,11 +148,20 @@ def build(haze: bool):
     s.collection.objects.link(ob)
     s.camera = ob
     ob.location = (0.6, -1.9, 1.6)
-    ob.rotation_euler = (Vector((0, 0, 0)) - ob.location).to_track_quat("-Z", "Y").to_euler()
+    con = ob.constraints.new("TRACK_TO")
+    target = bpy.data.objects.new("target", None)
+    s.collection.objects.link(target)
+    con.target, con.track_axis, con.up_axis = target, "TRACK_NEGATIVE_Z", "UP_Y"
+    s.render.fps, s.frame_start, s.frame_end = 30, 1, 1
+    ob.keyframe_insert("location", frame=1)
+    ob.location = (0.2, -1.5, 1.35)          # a slow push-in, as the shots will have
+    ob.keyframe_insert("location", frame=120)
+    s.frame_set(1)
     return s
 
 
-def render(label, engine, samples, haze, gpu=""):
+def render(label, engine, samples, haze, gpu="", frames=0):
+    """One still, or with frames > 0 an animation of that many frames (time per frame reported)."""
     s = build(haze)
     s.render.engine = engine
     if engine == "CYCLES":
@@ -146,11 +174,17 @@ def render(label, engine, samples, haze, gpu=""):
         s.eevee.taa_render_samples = samples
         if hasattr(s.eevee, "use_volumetric_shadows"):
             s.eevee.use_volumetric_shadows = True
-    s.render.filepath = os.path.join(OUT, label + ".png")
     t0 = time.time()
-    bpy.ops.render.render(write_still=True)
-    seconds = time.time() - t0
-    print(f"BENCH {label}: {seconds:.1f} s", flush=True)
+    if frames:
+        s.frame_end = frames
+        s.render.filepath = os.path.join(OUT, label, "frame_####")
+        bpy.ops.render.render(animation=True)
+        seconds = (time.time() - t0) / frames
+    else:
+        s.render.filepath = os.path.join(OUT, label + ".png")
+        bpy.ops.render.render(write_still=True)
+        seconds = time.time() - t0
+    print(f"BENCH {label}: {seconds:.1f} s{' a frame' if frames else ''}", flush=True)
     return seconds
 
 
@@ -160,22 +194,30 @@ def main():
     eevee = eevee_engine()
     runs = [("cycles_64_nohaze", "CYCLES", 64, False), ("cycles_64_haze", "CYCLES", 64, True),
             ("cycles_128_haze", "CYCLES", 128, True), ("eevee_32_haze", eevee, 32, True),
-            ("eevee_64_haze", eevee, 64, True)]
+            ("eevee_64_haze", eevee, 64, True),
+            # a 30-frame camera move: the real cost a frame once a shot is under way
+            ("eevee_64_seq30", eevee, 64, True, 30)]
+    if gpu:   # Cycles on the GPU: a short sequence too (on the CPU it would take an hour)
+        runs.append(("cycles_64_seq10", "CYCLES", 64, True, 10))
     results = []
     # A first, unmeasured EEVEE render compiles its shaders, so the timed ones are like frame 2 onward.
     render("warmup", eevee, 1, True, gpu)
-    for label, engine, samples, haze in runs:
+    card = opengl_name()
+    for label, engine, samples, haze, *frames in runs:
         try:
-            results.append((label, render(label, engine, samples, haze, gpu)))
+            results.append((label, render(label, engine, samples, haze, gpu, frames[0] if frames else 0)))
         except Exception as e:  # keep going: one failed mode still leaves the others
             results.append((label, None))
             print(f"BENCH {label}: failed: {e}", flush=True)
     print("\n===== paste everything below this line back to Claude =====")
     print(f"Blender {bpy.app.version_string} | {platform.system()} {platform.release()} | "
           f"{platform.processor() or platform.machine()} | {os.cpu_count()} threads | "
-          f"GPU {gpu or 'none found: Cycles ran on the CPU'} | size {PCT}%")
+          f"size {PCT}%")
+    print(f"EEVEE card: {card}")
+    print(f"Cycles GPU: {gpu or 'none it can use: Cycles ran on the CPU'} | devices seen: {', '.join(SEEN) or 'none'}")
     for label, seconds in results:
-        print(f"{label:18s} {'failed' if seconds is None else f'{seconds:6.1f} s'}")
+        unit = " a frame" if "seq" in label else ""
+        print(f"{label:18s} {'failed' if seconds is None else f'{seconds:6.1f} s{unit}'}")
 
 
 main()
