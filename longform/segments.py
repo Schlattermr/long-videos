@@ -889,8 +889,9 @@ def _sheet_data(ep, bid, shot, b, clk, late, prev, files):
 
 def _headlines_data(ep, bid, shot, b, clk, late, prev, files):
     b["items"], last = [], clk.start - 1
-    for x in shot.get("items") or []:
-        last = max(last + .5, late(x["_at"], 1.0))
+    for k, x in enumerate(shot.get("items") or []):
+        # the first clipping is up as the beat begins (an empty wall waiting for its name looks frozen)
+        last = clk.start + .25 if k == 0 and not prev else max(last + .5, late(x["_at"], 1.0))
         b["items"].append({"outlet": x["outlet"], "text": x["text"], "date": str(x.get("date") or ""), "at": round(last, 3)})
     _carry(b, prev, "items", lambda x: (x["outlet"], x["text"]), clk.start)
 

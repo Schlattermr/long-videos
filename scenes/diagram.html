@@ -1294,7 +1294,12 @@ function buildScale(b, i) {
       if (x.m) { x.m.style.opacity = on ? clamp((t - x.r.at - .3) / .3) : 0; }
     });
     pile.style.opacity = end ? 1 : 0;
-    pis.forEach((p, k) => p.style.opacity = t >= A.at + k * Math.min(.03, 1.2 / n) ? 1 : 0);
+    const full = A.at + n * Math.min(.03, 1.2 / n) + .4;
+    pis.forEach((p, k) => {   // dropped in one by one, then a wave keeps rolling through the pile
+      p.style.opacity = t >= A.at + k * Math.min(.03, 1.2 / n) ? 1 : 0;
+      const w = clamp((t - full) / .5) * Math.max(0, Math.sin(t * 5 - (k % cols) * .45 - Math.floor(k / cols) * .3));
+      p.style.transform = `translateY(${-14 * w}px) scale(${1 + .1 * w})`;
+    });
     cap.style.opacity = clamp((t - A.at - .4) / .4);
   });
   const EV = rungs.map(r => [r.at, CX, SY + 300, 1.0]);
