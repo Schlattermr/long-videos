@@ -1084,6 +1084,7 @@ def sound_events(ep: Episode) -> list:
         for bid, beat, t in seg["beats"]:   # a tape rewinding
             if (beat.get("edit") or {}).get("transition") == "rewind":
                 ev.append((t["start"], "whoosh"))
+                ev.append((t["start"] + REWIND - .3, "click"))   # PLAY
         if seg["kind"] == "scene":
             props = scene_props(ep, seg)
             for p in props["paper"]:
@@ -1223,15 +1224,23 @@ def shards(ep: Episode, n: int) -> list:
     return groups
 
 
-REWIND = 1.1   # seconds of tape rewinding at the start of a beat that jumps back in time
+REWIND = 1.3   # seconds of the rewind screen at the start of a beat that jumps back in time
+_SYMBOLS = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")   # has the tape-deck triangles
+
+
+def _ff(p: Path) -> str:
+    return p.as_posix().replace(":", "\\:")
 
 
 def rewind_filter(seg: dict) -> str:
-    """The ffmpeg filters for each beat in the segment whose edit is a "rewind": for its first second
-    the picture judders like a tape rewinding (noise, colour bleed, tracking bands, washed out) and a
-    counter in the corner rolls the year back from today's to the one the story goes back to."""
+    """The ffmpeg filters for each beat in the segment whose edit is a "rewind": its first REWIND seconds
+    become a screen of their own, like a VCR rewinding (the picture gone under dark tape static, tracking
+    bars rolling through, "REWIND" blinking at the top) with the year spinning back huge in the middle from
+    today's to the one the story goes to; then PLAY and a white flash into the beat."""
     import datetime
-    font = (SCENES / "assets" / "fonts" / "BebasNeue-Regular.ttf").as_posix().replace(":", "\\:")
+    bebas = _ff(SCENES / "assets" / "fonts" / "BebasNeue-Regular.ttf")
+    sym = _ff(_SYMBOLS) if _SYMBOLS.exists() else bebas
+    rew, play = ("\u25c0\u25c0", "\u25b6") if _SYMBOLS.exists() else ("<<", ">")
     out = ""
     for bid, beat, t in seg["beats"]:
         edit = beat.get("edit") or {}
@@ -1245,15 +1254,26 @@ def rewind_filter(seg: dict) -> str:
             to = yrs[0] if yrs else ""
         now = datetime.date.today().year
         a = round(t["start"] - seg["start"], 3)
+        spin = round(a + REWIND - .3, 3)   # the counter rolls back, then PLAY
         b = round(a + REWIND, 3)
-        on = f"enable='between(t,{a},{b})'"
-        out += (f",rgbashift=rh=-9:bh=9:{on},noise=alls=38:allf=t:{on},eq=saturation=.55:contrast=1.18:brightness=.03:{on}"
-                f",drawbox=x=0:y='mod((t-{a})*2600\\,1080)':w=iw:h=70:color=white@0.22:t=fill:{on}"
-                f",drawbox=x=0:y='mod((t-{a})*1700+500\\,1080)':w=iw:h=26:color=black@0.35:t=fill:{on}"
-                f",drawtext=fontfile='{font}':text='<< REW':x=80:y=60:fontsize=84:fontcolor=white:shadowx=4:shadowy=4:{on}")
+        on, rolling, playing = (f"enable='between(t,{a},{b})'", f"enable='between(t,{a},{spin})'", f"enable='between(t,{spin},{b})'")
+        blink = f"enable='between(t,{a},{spin})*lt(mod((t-{a})*3\\,1)\\,.62)'"
+        out += (f",drawbox=x=0:y=0:w=iw:h=ih:color=0x0d1016@1:t=fill:{on}"            # the picture gone
+                f",noise=alls=55:allf=t:{on}"                                           # tape static
+                f",drawbox=x=0:y='mod((t-{a})*2900\\,1080)-60':w=iw:h=120:color=white@0.16:t=fill:{rolling}"
+                f",drawbox=x=0:y='mod((t-{a})*1900+520\\,1080)':w=iw:h=34:color=black@0.55:t=fill:{rolling}"
+                f",drawbox=x=0:y='mod((t-{a})*3700+260\\,1080)':w=iw:h=8:color=white@0.35:t=fill:{rolling}"
+                f",drawtext=fontfile='{sym}':text='{rew}':x=(w/2)-345:y=118:fontsize=92:fontcolor=white:{blink}"
+                f",drawtext=fontfile='{bebas}':text='REWIND':x=(w/2)-170:y=110:fontsize=120:fontcolor=white:{blink}")
         if to and int(to) < now:
-            out += (f",drawtext=fontfile='{font}':text='%{{eif\\:{now}-({now}-{to})*min(1\\,(t-{a})/{REWIND * .8:.2f})\\:d}}'"
-                    f":x=w-tw-90:y=60:fontsize=110:fontcolor=white:shadowx=4:shadowy=4:{on}")
+            # eased: fast through the recent years, slowing onto the one it stops at
+            u = f"min(1\\,(t-{a})/{max(.3, spin - a - .1):.2f})"
+            out += (f",drawtext=fontfile='{bebas}':text='%{{eif\\:{to}+({now}-{to})*pow(1-{u}\\,2.2)\\:d}}'"
+                    f":x=(w-tw)/2:y=(h-th)/2+40:fontsize=380:fontcolor=white:shadowx=0:shadowy=0:{on}")
+        out += (f",drawtext=fontfile='{bebas}':text='PLAY':x=(w/2)-120:y=110:fontsize=120:fontcolor=white:{playing}"
+                f",drawtext=fontfile='{sym}':text='{play}':x=(w/2)+75:y=124:fontsize=92:fontcolor=white:{playing}"
+                f",rgbashift=rh=-7:bh=7:{on}"                                           # colour bleed, VHS
+                f",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.75:t=fill:enable='between(t,{round(b - .07, 3)},{b})'")
     return out
 
 
