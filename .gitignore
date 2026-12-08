@@ -5,3 +5,4 @@ episodes/
 .env
 remotion/node_modules/
 private/
+blender/benchmark_frames/
