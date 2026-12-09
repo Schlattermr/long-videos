@@ -1,0 +1,507 @@
+"""The toolkit every Blender shot is built with: how a shot is built, never what is in it.
+
+A shot's build.py (written fresh for each shot by Claude, see longform/cinema.py) starts with
+kit.start() and ends with kit.done(...). In between it makes its own set, lights, camera move and
+text with these helpers, or with plain bpy where they don't fit. The helpers carry the lessons
+of the cinema skill, so a fresh script doesn't repeat its mistakes: low grain, a lit backdrop
+and haze instead of a 3D demo on black, thin rims instead of flat glows, eased moves that never
+stop, labels square to the camera and kept inside the frame.
+
+Run by `python -m longform.cinema still|render <shot folder>`, which sets:
+  CINEMA_MODE    still (one frame), render (the whole animation) or check (the in-frame check only)
+  CINEMA_FRAMES  the shot's length in frames (30 fps)
+  CINEMA_FRAME   the frame for a still
+  CINEMA_OUT     the still's PNG, or the frame pattern for a render (…/frame_####)
+  CINEMA_SAMPLES EEVEE samples (32 by default)
+  CINEMA_SCALE   resolution percentage (100; lower only for quick tests)
+Units: 1 Blender unit = 1 metre. Frames count from 1.
+"""
+import json
+import math
+import os
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+ROOT = Path(__file__).resolve().parent.parent
+FONT_DIR, OLD_FONTS = ROOT / "blender" / "fonts", ROOT / "scenes" / "assets" / "fonts"
+FONTS = {   # role -> file (see blender/fonts/README.md)
+    "title": FONT_DIR / "InstrumentSerif-Regular.ttf",   # titles: a condensed serif
+    "serif": FONT_DIR / "Newsreader-Light.ttf",          # light serif sub-lines, quotes, body text
+    "ui": OLD_FONTS / "Inter-Variable.ttf",              # interface text, labels
+    "display": OLD_FONTS / "Anton-Regular.ttf",          # bold condensed sans, headlines
+    "heavy": OLD_FONTS / "ArchivoBlack-Regular.ttf",     # bold sans, label first lines, stamps
+    "tall": OLD_FONTS / "BebasNeue-Regular.ttf",         # tall caps, numbers
+    "hand": FONT_DIR / "Caveat-Bold.ttf",                # handwriting: anything handwritten
+    "type": FONT_DIR / "CourierPrime-Regular.ttf",       # typewriter, documents
+}
+FPS, W, H = 30, 1920, 1080
+MODE = os.getenv("CINEMA_MODE", "still")
+FRAMES = int(os.getenv("CINEMA_FRAMES", "240"))
+SHOT_DIR = Path(os.getenv("CINEMA_SHOT", "."))
+_labels = []   # objects check_frame() looks at
+
+
+# ------------------------------------------------------------------ scene
+
+def start(samples: int | None = None) -> bpy.types.Scene:
+    """An empty scene set up for the shot: 1920x1080, 30 fps, EEVEE, frames 1..CINEMA_FRAMES, AgX
+    colour, soft volumetric shadows. Call first."""
+    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+    s = bpy.context.scene
+    s.render.engine = "BLENDER_EEVEE"
+    s.render.resolution_x, s.render.resolution_y = W, H
+    s.render.resolution_percentage = int(os.getenv("CINEMA_SCALE", "100"))   # lower only for quick tests
+    s.render.fps, s.frame_start, s.frame_end = FPS, 1, FRAMES
+    s.eevee.taa_render_samples = samples or int(os.getenv("CINEMA_SAMPLES", "32"))
+    s.eevee.use_volumetric_shadows = True
+    s.eevee.volumetric_tile_size = "8"   # world()/haze_box() refine this when there is haze
+    s.eevee.volumetric_samples = 64
+    s.eevee.use_shadows = True
+    s.view_settings.view_transform = "AgX"
+    s.view_settings.look = "AgX - Medium High Contrast"
+    s.render.film_transparent = False
+    s.render.image_settings.file_format = "PNG"
+    world()
+    return s
+
+
+def world(colour=(0.02, 0.022, 0.026), strength: float = 1.0, haze: float = 0.0, haze_colour=(1, 1, 1)):
+    """The world: a dim background light (never pure black) and, with haze > 0, haze filling the
+    whole scene so light beams show as cones (0.005-0.03 reads; more greys the frame out)."""
+    s = bpy.context.scene
+    w = s.world or bpy.data.worlds.new("world")
+    s.world = w
+    nt = w.node_tree
+    nt.nodes.clear()
+    bg, out = nt.nodes.new("ShaderNodeBackground"), nt.nodes.new("ShaderNodeOutputWorld")
+    bg.inputs["Color"].default_value = (*colour, 1)
+    bg.inputs["Strength"].default_value = strength
+    nt.links.new(bg.outputs[0], out.inputs["Surface"])
+    if haze > 0:
+        _clean_haze()
+        v = nt.nodes.new("ShaderNodeVolumePrincipled")
+        v.inputs["Density"].default_value = haze
+        v.inputs["Color"].default_value = (*haze_colour, 1)
+        v.inputs["Anisotropy"].default_value = 0.3   # light scatters forward: beams read
+        nt.links.new(v.outputs[0], out.inputs["Volume"])
+    return w
+
+
+def _clean_haze():
+    """Haze needs finer volume tiles and 64+ samples, or it renders with a dotted pattern."""
+    e = bpy.context.scene.eevee
+    e.volumetric_tile_size = "4"
+    e.taa_render_samples = max(e.taa_render_samples, 64)
+
+
+def haze_box(size=(10, 10, 4), at=(0, 0, 2), density: float = 0.02, floor_heavy: bool = False):
+    """Haze in a box only (mist over a floor or a model, light shafts in one place). With
+    floor_heavy, densest at the bottom and gone at the top, for mist lying on a surface."""
+    _clean_haze()
+    bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+    box = bpy.context.object
+    box.scale = size
+    box.name = "haze"
+    m = bpy.data.materials.new("haze")
+    nt = m.node_tree
+    nt.nodes.remove(nt.nodes["Principled BSDF"])
+    v = nt.nodes.new("ShaderNodeVolumePrincipled")
+    v.inputs["Anisotropy"].default_value = 0.3
+    if floor_heavy:   # density falls with height inside the box
+        tc, sep = nt.nodes.new("ShaderNodeTexCoord"), nt.nodes.new("ShaderNodeSeparateXYZ")
+        ramp = nt.nodes.new("ShaderNodeMapRange")
+        ramp.inputs["From Min"].default_value, ramp.inputs["From Max"].default_value = 0.0, 0.6
+        ramp.inputs["To Min"].default_value, ramp.inputs["To Max"].default_value = density, 0.0
+        nt.links.new(tc.outputs["Generated"], sep.inputs[0])
+        nt.links.new(sep.outputs["Z"], ramp.inputs["Value"])
+        nt.links.new(ramp.outputs[0], v.inputs["Density"])
+    else:
+        v.inputs["Density"].default_value = density
+    nt.links.new(v.outputs[0], nt.nodes["Material Output"].inputs["Volume"])
+    box.data.materials.append(m)
+    return box
+
+
+# ------------------------------------------------------------------ materials
+
+def material(name: str, colour=(0.8, 0.8, 0.8), rough: float = 0.5, metal: float = 0.0, bump: float = 0.0,
+             bump_scale: float = 60.0, emit: float = 0.0, emit_colour=None, alpha: float = 1.0, transmission: float = 0.0):
+    """A Principled material. bump > 0 adds fine noise to the surface (paper fibres at ~0.05 and
+    scale 300, wood ~0.2 and 8, worn metal ~0.1 and 40): flat surfaces read as fake, so most
+    things want a little. emit > 0 makes it glow (screens, bulbs, neon) in emit_colour."""
+    m = bpy.data.materials.new(name)
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (*colour[:3], 1)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metal
+    b.inputs["Transmission Weight"].default_value = transmission
+    if emit:
+        b.inputs["Emission Color"].default_value = (*(emit_colour or colour)[:3], 1)
+        b.inputs["Emission Strength"].default_value = emit
+    if alpha < 1:
+        b.inputs["Alpha"].default_value = alpha
+    if bump:
+        n, bm = nt.nodes.new("ShaderNodeTexNoise"), nt.nodes.new("ShaderNodeBump")
+        n.inputs["Scale"].default_value, n.inputs["Detail"].default_value = bump_scale, 8
+        bm.inputs["Strength"].default_value = bump
+        nt.links.new(n.outputs["Fac"], bm.inputs["Height"])
+        nt.links.new(bm.outputs["Normal"], b.inputs["Normal"])
+        # the same noise varies the roughness a little: smudges, wear
+        mr = nt.nodes.new("ShaderNodeMapRange")
+        mr.inputs["To Min"].default_value, mr.inputs["To Max"].default_value = max(0, rough - .15), min(1, rough + .15)
+        nt.links.new(n.outputs["Fac"], mr.inputs["Value"])
+        nt.links.new(mr.outputs[0], b.inputs["Roughness"])
+    return m
+
+
+PAPER = dict(colour=(0.86, 0.83, 0.76), rough=0.85, bump=0.05, bump_scale=300)
+OLD_PAPER = dict(colour=(0.78, 0.70, 0.55), rough=0.9, bump=0.08, bump_scale=250)
+WOOD = dict(colour=(0.16, 0.08, 0.035), rough=0.45, bump=0.2, bump_scale=8)
+METAL = dict(colour=(0.6, 0.6, 0.62), rough=0.3, metal=1.0, bump=0.08, bump_scale=40)
+BRASS = dict(colour=(0.75, 0.55, 0.25), rough=0.3, metal=1.0, bump=0.06, bump_scale=40)
+CONCRETE = dict(colour=(0.35, 0.34, 0.32), rough=0.9, bump=0.3, bump_scale=20)
+GLASS = dict(colour=(0.95, 0.97, 1.0), rough=0.05, transmission=1.0)
+
+
+def image_material(path, name: str = "image", rough: float = 0.6, emit: float = 0.0):
+    """A material showing an image (a photo, a printed page, a screen when emit > 0)."""
+    m = bpy.data.materials.new(name)
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(str(path))
+    nt.links.new(tex.outputs["Color"], b.inputs["Base Color"])
+    b.inputs["Roughness"].default_value = rough
+    if emit:
+        nt.links.new(tex.outputs["Color"], b.inputs["Emission Color"])
+        b.inputs["Emission Strength"].default_value = emit
+    return m
+
+
+def paint(obj, mat):
+    """Give obj the material (a material, or a dict like kit.PAPER)."""
+    if isinstance(mat, dict):
+        mat = material(obj.name + "_mat", **mat)
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+    return obj
+
+
+# ------------------------------------------------------------------ objects
+
+def box(size=(1, 1, 1), at=(0, 0, 0), mat=None, bevel: float = 0.0, name: str = "box"):
+    """A box of size (x, y, z) metres centred at `at`. bevel rounds the edges a little so they
+    catch light (0.003-0.02): sharp CG edges look fake."""
+    bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+    o = bpy.context.object
+    o.name, o.scale = name, size
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if bevel:
+        mod = o.modifiers.new("bevel", "BEVEL")
+        mod.width, mod.segments = bevel, 3
+    if mat is not None:
+        paint(o, mat)
+    return o
+
+
+def plane(size=(1, 1), at=(0, 0, 0), rot=(0, 0, 0), mat=None, name: str = "plane"):
+    """A flat rectangle (w, h) lying on the ground; rot in degrees (90, 0, 0 stands it up facing -Y)."""
+    bpy.ops.mesh.primitive_plane_add(size=1, location=at, rotation=[math.radians(r) for r in rot])
+    o = bpy.context.object
+    o.name, o.scale = name, (*size, 1)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if mat is not None:
+        paint(o, mat)
+    return o
+
+
+def sheet(size=(0.21, 0.297), at=(0, 0, 0), rot_z: float = 0.0, mat=None, curl: float = 0.004, image=None, name="sheet"):
+    """A sheet of paper with a little thickness and curl, so it catches light (A4 by default).
+    image puts a picture or printed page on it."""
+    o = plane(size, at, (0, 0, rot_z), name=name)
+    o.modifiers.new("thick", "SOLIDIFY").thickness = 0.0006
+    sub = o.modifiers.new("sub", "SUBSURF")   # simple: more vertices to bend, corners stay square
+    sub.subdivision_type, sub.levels, sub.render_levels = "SIMPLE", 4, 4
+    if curl:   # a gentle waviness, as real paper never lies flat
+        tex = bpy.data.textures.new(name + "_wave", "CLOUDS")
+        tex.noise_scale = 0.15
+        d = o.modifiers.new("wave", "DISPLACE")
+        d.texture, d.strength, d.mid_level = tex, curl, 0.5
+    paint(o, image_material(image, name + "_img", rough=0.85) if image else (mat or PAPER))
+    return o
+
+
+def image_plane(path, width: float = 1.0, at=(0, 0, 0), rot=(90, 0, 0), emit: float = 0.0, name="picture"):
+    """A plane showing an image at its own aspect ratio, `width` metres wide (a photo, a
+    poster, a screen with emit ~2-6). Standing up and facing -Y by default."""
+    img = bpy.data.images.load(str(path))
+    w, h = img.size
+    o = plane((width, width * h / max(w, 1)), at, rot, name=name)
+    paint(o, image_material(path, name, emit=emit))
+    return o
+
+
+def text(body: str, size: float = 0.1, at=(0, 0, 0), rot=(90, 0, 0), font: str = "ui", colour=(0.95, 0.95, 0.95),
+         emit: float = 0.0, align: str = "LEFT", depth: float = 0.0, width: float = 0.0, name: str = "text"):
+    """Real text in the scene. font is a role from kit.FONTS (title, serif, ui, display, heavy,
+    tall, hand, type). Standing up facing the camera at -Y by default; rot (0, 0, z) lays it on a
+    desk. emit > 0 for glowing interface text (1-4). width > 0 wraps lines to that many metres.
+    Every text is checked by check_frame()."""
+    c = bpy.data.curves.new(name, "FONT")
+    c.body, c.size, c.align_x, c.extrude = body, size, align, depth
+    c.font = bpy.data.fonts.load(str(FONTS.get(font, font)), check_existing=True)
+    if width:
+        c.text_boxes[0].width = width
+    o = bpy.data.objects.new(name, c)
+    bpy.context.scene.collection.objects.link(o)
+    o.location, o.rotation_euler = at, [math.radians(r) for r in rot]
+    o.data.materials.append(material(name + "_ink", colour, rough=0.5, emit=emit))
+    _labels.append(o)
+    return o
+
+
+def line(points, width: float = 0.003, colour=(1, 1, 1), emit: float = 3.0, name: str = "line"):
+    """A thin glowing line through the points (a callout leader, a route on a map, a thread).
+    draw_on() animates it drawing itself."""
+    c = bpy.data.curves.new(name, "CURVE")
+    c.dimensions, c.bevel_depth, c.bevel_resolution = "3D", width, 2
+    sp = c.splines.new("POLY")
+    sp.points.add(len(points) - 1)
+    for p, xyz in zip(sp.points, points):
+        p.co = (*xyz, 1)
+    o = bpy.data.objects.new(name, c)
+    bpy.context.scene.collection.objects.link(o)
+    o.data.materials.append(material(name + "_glow", colour, emit=emit))
+    return o
+
+
+def callout(point, label_at, title: str, sub: str = "", frame: int = 1, size: float = 0.06, colour=(1, 1, 1)):
+    """A documentary callout: a small marker on the subject at `point`, a thin white leader line
+    drawing out to `label_at`, and a label there (a bold first line, a lighter sub-line beneath),
+    kept square to the camera. Appears from `frame`. Returns the objects."""
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=size * 0.12, location=point)
+    dot = bpy.context.object
+    paint(dot, material("dot", colour, emit=4))
+    ln = line([point, label_at], width=size * 0.02, colour=colour, emit=2.5)
+    draw_on(ln, frame, frame + 12)
+    t1 = text(title, size, Vector(label_at) + Vector((0.02, 0, size * 0.25)), font="heavy", colour=colour, emit=1.2)
+    t2 = text(sub, size * 0.6, Vector(label_at) + Vector((0.02, 0, -size * 0.6)), font="ui", colour=(.8, .8, .8), emit=.8) if sub else None
+    for o in (dot, t1, t2):
+        if o:
+            pop(o, frame + (0 if o is dot else 8))
+            if o is not dot:
+                face_camera(o)
+    return [o for o in (dot, ln, t1, t2) if o]
+
+
+# ------------------------------------------------------------------ light
+
+def light(kind: str = "AREA", at=(3, -3, 4), aim=(0, 0, 0), power: float = 500, colour=(1, 1, 1), size: float = 1.0,
+          spot_deg: float = 45, name: str = ""):
+    """A light at `at` pointed at `aim`. kind AREA (soft, size in metres), SPOT (a beam, shows as a
+    cone in haze), POINT (a bulb) or SUN (power is then strength ~2-6). Power in watts."""
+    li = bpy.data.lights.new(name or kind.lower(), kind)
+    li.energy, li.color = power, colour
+    if kind == "AREA":
+        li.size = size
+    elif kind == "SPOT":
+        li.spot_size, li.spot_blend, li.shadow_soft_size = math.radians(spot_deg), 0.3, size * 0.2
+    elif kind == "POINT":
+        li.shadow_soft_size = size * 0.1
+    o = bpy.data.objects.new(li.name, li)
+    bpy.context.scene.collection.objects.link(o)
+    o.location = at
+    aim_at(o, aim)
+    return o
+
+
+def rig(target=(0, 0, 0), key=600, rim=400, fill=60, warm=(1, .85, .7), cool=(.6, .75, 1), spread: float = 4.0):
+    """The house lighting: a warm key from the front side and above, a cool rim from behind on
+    the other side (the thin bright edge that separates subject from background) and a little
+    fill. Returns (key, rim, fill); move or recolour them to suit the shot."""
+    t = Vector(target)
+    k = light("AREA", t + Vector((spread * .6, -spread * .7, spread * .8)), t, key, warm, size=1.2, name="key")
+    r = light("SPOT", t + Vector((-spread * .7, spread * .8, spread * .5)), t, rim, cool, size=.4, spot_deg=35, name="rim")
+    f = light("AREA", t + Vector((-spread * .3, -spread, spread * .3)), t, fill, (1, 1, 1), size=3, name="fill")
+    return k, r, f
+
+
+def flicker(obj, frame: int, prop: str = "energy"):
+    """A light (or an emissive text's strength) stutters on at `frame` and stays on: off, on,
+    off, on, hold. obj is a light object (energy) or any object with a material (emission)."""
+    target, path = (obj.data, prop) if obj.type == "LIGHT" else \
+        (obj.active_material.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"], "default_value")
+    full = getattr(target, path)
+    for f, on in ((frame - 1, 0), (frame, 1), (frame + 2, 0), (frame + 3, 1), (frame + 5, .3), (frame + 6, 1)):
+        setattr(target, path, full * on)
+        target.keyframe_insert(path, frame=f)
+    _constant(target)
+
+
+# ------------------------------------------------------------------ camera and motion
+
+def camera(at=(0, -6, 2), aim=(0, 0, 1), lens: float = 50, fstop: float = 2.8, focus=None):
+    """The shot camera at `at` looking at `aim`, with depth of field focused on `focus` (an
+    object or a point; the aim point by default). Lower fstop = shallower focus (1.4-4). The
+    camera tracks an empty named "aim", so moving or animating that empty re-aims it."""
+    cam = bpy.data.cameras.new("camera")
+    cam.lens, cam.dof.use_dof, cam.dof.aperture_fstop = lens, True, fstop
+    o = bpy.data.objects.new("camera", cam)
+    bpy.context.scene.collection.objects.link(o)
+    bpy.context.scene.camera = o
+    o.location = at
+    target = empty("aim", aim)
+    con = o.constraints.new("TRACK_TO")
+    con.target, con.track_axis, con.up_axis = target, "TRACK_NEGATIVE_Z", "UP_Y"
+    cam.dof.focus_object = focus if isinstance(focus, bpy.types.Object) else empty("focus", focus or aim)
+    return o
+
+
+def empty(name: str = "empty", at=(0, 0, 0)):
+    o = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(o)
+    o.location = at
+    return o
+
+
+def aim_at(obj, point):
+    obj.rotation_euler = (Vector(point) - obj.location).to_track_quat("-Z", "Y").to_euler()
+
+
+def move(obj, prop: str, keys: dict, ease: str = "EASE_IN_OUT"):
+    """Keyframes {frame: value} on obj.<prop> ("location", "rotation_euler" in radians, "scale",
+    or a data path like 'data.energy'), eased. The house rule: the camera always moves."""
+    target, attr = obj, prop
+    if "." in prop:
+        *path, attr = prop.split(".")
+        for p in path:
+            target = getattr(target, p)
+    for f, v in sorted(keys.items()):
+        setattr(target, attr, v)
+        target.keyframe_insert(attr, frame=f)
+    _ease(target, ease)
+
+
+def push(cam, to, start: int = 1, end: int | None = None):
+    """A slow push-in (or any glide) of the camera from where it is to `to` over the shot."""
+    move(cam, "location", {start: tuple(cam.location), end or FRAMES: tuple(to)})
+
+
+def orbit(cam, degrees: float = 20, centre=None, start: int = 1, end: int | None = None):
+    """Swing the camera around `centre` (the aim point by default) by `degrees` over the shot:
+    10-40 degrees reads as cinema, more as a turntable. Labels stay square with face_camera()."""
+    centre = Vector(centre or bpy.data.objects["aim"].location)
+    pivot = empty("orbit", centre)
+    world = cam.matrix_world.copy()
+    cam.parent = pivot
+    cam.matrix_world = world
+    move(pivot, "rotation_euler", {start: (0, 0, 0), end or FRAMES: (0, 0, math.radians(degrees))})
+    return pivot
+
+
+def drift(obj, amount=(0.02, 0.02, 0.01), period: int = 90, offset: int = 0):
+    """A small slow wander (hands, floating panels, a hanging lamp): never perfectly still."""
+    base = Vector(obj.location)
+    keys = {}
+    for i, f in enumerate(range(1 + offset, FRAMES + period, period // 2)):
+        s = 1 if i % 2 else -1
+        keys[f] = tuple(base + Vector((amount[0] * s, amount[1] * -s * .6, amount[2] * s * .8)))
+    move(obj, "location", keys)
+
+
+def pop(obj, frame: int, overshoot: float = 1.12, out: int | None = None):
+    """Pop in at `frame` (scale 0, past full size, settle over half a second); with `out`,
+    shrink away over the last quarter second before that frame."""
+    full = tuple(obj.scale)
+    keys = {frame: (0, 0, 0), frame + 9: tuple(v * overshoot for v in full), frame + 15: full}
+    if frame > 1:
+        keys[frame - 1] = (0, 0, 0)
+    if out:
+        keys[out - 8], keys[out] = full, (0, 0, 0)
+    move(obj, "scale", keys, ease="EASE_OUT")
+
+
+def draw_on(curve_obj, start: int, end: int):
+    """A line draws itself from its first point to its last between the two frames."""
+    move(curve_obj, "data.bevel_factor_end", {start: 0.0, end: 1.0})
+    curve_obj.data.bevel_factor_mapping_end = "SPLINE"
+
+
+def face_camera(obj):
+    """Keep obj square to the camera during any move (labels, cards, floating panels)."""
+    con = obj.constraints.new("COPY_ROTATION")
+    con.target = bpy.context.scene.camera
+    return con
+
+
+def _fcurves(idblock):
+    ad = getattr(idblock, "animation_data", None)
+    act = ad and ad.action
+    if not act:
+        return []
+    if hasattr(act, "fcurves"):   # Blender 4.3 and older
+        return list(act.fcurves)
+    from bpy_extras import anim_utils   # 4.4+: layered actions
+    bag = anim_utils.action_get_channelbag_for_slot(act, ad.action_slot)
+    return list(bag.fcurves) if bag else []
+
+
+def _ease(idblock, ease: str):
+    owner = getattr(idblock, "id_data", idblock)
+    for fc in _fcurves(owner):
+        for k in fc.keyframe_points:
+            k.interpolation, k.easing = "BEZIER", ease
+            k.handle_left_type = k.handle_right_type = "AUTO_CLAMPED"
+
+
+def _constant(idblock):
+    owner = getattr(idblock, "id_data", idblock)
+    for fc in _fcurves(owner):
+        for k in fc.keyframe_points:
+            k.interpolation = "CONSTANT"
+
+
+# ------------------------------------------------------------------ checking and finishing
+
+def check_frame(objs=None, margin: float = 0.04) -> list:
+    """Every text (and any objects given) fully inside the frame, in front of the camera, at the
+    first, middle and last frame. Prints and returns the problems ([] = all good)."""
+    from bpy_extras.object_utils import world_to_camera_view
+    s = bpy.context.scene
+    problems = []
+    for f in (1, FRAMES // 2, FRAMES):
+        s.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+        for o in (objs or []) + _labels:
+            if o.name not in bpy.data.objects or not any(o.evaluated_get(dg).scale):
+                continue
+            ev = o.evaluated_get(dg)
+            for corner in ev.bound_box:
+                x, y, z = world_to_camera_view(s, s.camera, ev.matrix_world @ Vector(corner))
+                if not (margin < x < 1 - margin and margin < y < 1 - margin and z > 0):
+                    problems.append({"object": o.name, "frame": f, "x": round(x, 2), "y": round(y, 2)})
+                    break
+    s.frame_set(1)
+    print("IN_FRAME_CHECK", json.dumps(problems) if problems else "all inside the frame", flush=True)
+    return problems
+
+
+def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth: float = 0.0):
+    """End of build.py. Saves the finish (applied after rendering: bloom on bright parts 0-1,
+    film grain 0-0.06 and keep it low, vignette 0-1, warmth -1 cool to +1 warm), runs the
+    in-frame check, saves the .blend and renders what CINEMA_MODE asks for."""
+    (SHOT_DIR / "finish.json").write_text(json.dumps(
+        {"bloom": bloom, "grain": min(grain, 0.06), "vignette": vignette, "warmth": warmth}))
+    check_frame()
+    s = bpy.context.scene
+    bpy.ops.wm.save_as_mainfile(filepath=str(SHOT_DIR / "shot.blend"))
+    if MODE == "still":
+        s.frame_set(int(os.getenv("CINEMA_FRAME", str(FRAMES // 2))))
+        s.render.filepath = os.environ.get("CINEMA_OUT", str(SHOT_DIR / "still.png"))
+        bpy.ops.render.render(write_still=True)
+    elif MODE == "render":
+        s.render.filepath = os.environ["CINEMA_OUT"]
+        bpy.ops.render.render(animation=True)
