@@ -363,7 +363,8 @@ def finish_filter(shot_dir: Path) -> str:
     f = json.loads((shot_dir / "finish.json").read_text()) if (shot_dir / "finish.json").exists() else {}
     bloom, grain = max(0.0, min(float(f.get("bloom", .25)), 1.0)), max(0.0, min(float(f.get("grain", .02)), .06))
     vig, warm = max(0.0, min(float(f.get("vignette", .3)), 1.0)), max(-1.0, min(float(f.get("warmth", 0)), 1.0))
-    chain = f"colortemperature=temperature={6500 - warm * 1500:.0f}" if warm else "null"
+    # in RGB: blending YUV planes would shift the colours (a pink cast)
+    chain = "format=gbrp" + (f",colortemperature=temperature={6500 - warm * 1500:.0f}" if warm else "")
     if bloom:
         chain += (f",split[a][b];[b]curves=all='0/0 0.72/0 1/1',gblur=sigma=24[g];"
                   f"[a][g]blend=all_mode=screen:all_opacity={bloom * .6:.2f}")
