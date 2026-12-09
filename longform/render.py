@@ -11,7 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import segments, sound
+from . import cinema, segments, sound
 from .config import CHAPTER_GAP, FPS, MUSIC, MUSIC_VOLUME, TARGET_LUFS
 from .episode import Episode, beat_id, num
 
@@ -133,7 +133,9 @@ def mix(ep: Episode, voice: Path, total: float) -> tuple:
     under it all (a track per chapter, music_bed), ducked whenever the narrator speaks and faded at both ends;
     the whole mix normalised to YouTube's loudness (-14 LUFS)."""
     bed, credits = music_bed(ep, total)
-    sfx = sound.sfx_track(segments.sound_events(ep), total, ep.path("build", "sfx.wav"))
+    gone = cinema.covered(ep)   # a 3D shot replaced the picture there: its stamps and slaps go too
+    events = [e for e in segments.sound_events(ep) if not any(a <= e[0] < b for a, b in gone)]
+    sfx = sound.sfx_track(events, total, ep.path("build", "sfx.wav"))
     # The script's music cues: "drop" cuts the music out under a beat, "swell" lifts it (0.3 s ramps).
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     cues = []
@@ -239,7 +241,7 @@ def captions(ep: Episode, timeline: list) -> Path:
 
 def _join(ep: Episode, audio: Path) -> Path:
     """The segments (only the changed ones are rendered again) joined and put with the mix."""
-    parts = segments.render_all(ep)
+    parts = cinema.splice(ep, segments.render_all(ep))   # the 3D shots over their beats
     lst = ep.path("build", "segments.txt")
     lst.write_text("".join(f"file '{p}'\n" for p in parts))
     video = ep.path("build", "video.mp4")

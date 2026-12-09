@@ -59,6 +59,9 @@ env:
   VOICE: ${{ vars.VOICE || 'en-US-ChristopherNeural' }}
   TARGET_MINUTES: ${{ inputs.minutes || vars.TARGET_MINUTES || '14' }}
   REMOTION_CONCURRENCY: "3"
+  # 3D shots built in Blender on your PC (longform/cinema.py): 0 = off. Turn on once the self-hosted
+  # runner (label "blender") is installed: see blender/README.md.
+  CINEMA_SHOTS: ${{ vars.CINEMA_SHOTS || '0' }}
   STATE_DIR: ${{ github.workspace }}/private/state
 
 jobs:
@@ -69,6 +72,7 @@ jobs:
       slug: ${{ steps.prep.outputs.slug }}
       shards: ${{ steps.prep.outputs.shards }}
       go: ${{ steps.prep.outputs.go }}
+      cinema: ${{ steps.prep.outputs.cinema }}
     steps:
       - uses: actions/checkout@v4
       - name: Check the private repository token
@@ -131,6 +135,9 @@ jobs:
             python -u -m longform prepare --slug "$SLUG" --topic "$TOPIC" --shards "$MACHINES"
             echo "shards=$(python -c "import json;print(json.dumps(list(range(len(json.load(open('episodes/$SLUG/shards.json')))))))")" >> "$GITHUB_OUTPUT"
             echo "go=true" >> "$GITHUB_OUTPUT"
+            # 3D shots planned: the "blender" job on your PC builds them
+            python -c "import json,sys;sys.exit(0 if json.load(open('episodes/$SLUG/cinema/plan.json'))['shots'] else 1)" 2>/dev/null \
+              && echo "cinema=true" >> "$GITHUB_OUTPUT" || echo "cinema=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v4
         if: steps.prep.outputs.go == 'true'
@@ -192,9 +199,51 @@ jobs:
             episodes/*/repairs/
           retention-days: 3
 
+  # The 3D shots, on your own PC (a self-hosted runner labelled "blender", with Blender, Python,
+  # ffmpeg, Git and Claude Code installed: see blender/README.md). Claude Code builds each shot on your
+  # subscription and Blender renders it on the GPU. It runs beside the render machines; the finish
+  # waits for it and lays the shots over their beats. If it fails, or the PC stays offline (GitHub
+  # drops a queued job after 24 hours), the episode is finished with the beats' normal visuals.
+  blender:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true' && needs.prepare.outputs.cinema == 'true'
+    runs-on: [self-hosted, blender]
+    timeout-minutes: 4320   # up to 3 days: a Claude usage limit is waited out, not failed on
+    defaults:
+      run: {shell: powershell}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}-private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+          sparse-checkout: skills
+      - uses: actions/download-artifact@v4
+        with: {name: prepared, path: episodes}
+      - name: Build and render the 3D shots
+        env:
+          BLENDER_EXE: ${{ vars.BLENDER_EXE }}
+          CINEMA_MODEL: ${{ vars.CINEMA_MODEL || 'sonnet' }}
+          CINEMA_FIX_ROUNDS: ${{ vars.CINEMA_FIX_ROUNDS || '2' }}
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install -q --disable-pip-version-check requests pillow
+          python -u -m longform.cinema build "${{ needs.prepare.outputs.slug }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinema
+          path: |
+            episodes/*/cinema/*/clip.mp4
+            episodes/*/cinema/results.json
+          retention-days: 3
+          if-no-files-found: ignore
+
   finish:
-    needs: [prepare, render]
-    if: needs.prepare.outputs.go == 'true'
+    needs: [prepare, render, blender]
+    # always(): the 3D shots are optional; the render machines are not
+    if: always() && needs.prepare.outputs.go == 'true' && needs.render.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -220,6 +269,10 @@ jobs:
       - uses: actions/download-artifact@v4
         # Uploaded from episodes/*/segments/, so stored as <slug>/segments/...: extract into episodes/.
         with: {pattern: "segments-*", path: episodes, merge-multiple: true}
+      - uses: actions/download-artifact@v4
+        if: needs.blender.result != 'skipped'
+        continue-on-error: true   # no shots delivered: the beats keep their normal visuals
+        with: {name: cinema, path: episodes}
       - name: Check the rendered segments arrived
         run: |
           n=$(ls episodes/${{ needs.prepare.outputs.slug }}/segments/*.mp4 2>/dev/null | wc -l)

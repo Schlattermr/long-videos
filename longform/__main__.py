@@ -16,7 +16,7 @@ import sys
 import time
 from datetime import date
 
-from . import channel_stats, competition, humanize, looks, shots, visual_check, voice_check, media, package, render, scenes, voice, write
+from . import channel_stats, cinema, competition, humanize, looks, shots, visual_check, voice_check, media, package, render, scenes, voice, write
 from .config import STATE
 from .episode import Episode, slugify
 
@@ -31,6 +31,7 @@ def record(ep: Episode, meta: dict):
          "seconds": meta["seconds"], "look": looks.look_for(ep.slug, ep.load("script.json"))["name"],
          "structure": ep.load("script.json").get("structure", "")}]
     p.write_text(json.dumps(done, indent=1, ensure_ascii=False))
+    cinema.remember(ep)   # the 3D shots it used, so later episodes design different ones
     # The narration with its times, kept privately (STATE is committed to the private repository),
     # so the channel's retention can be read against what was being said (channel_stats.brief).
     from .episode import beat_id
@@ -172,6 +173,12 @@ def main(argv=None):
         voice_check.check(ep)
         media.gather(ep)
         render.plan(ep)
+        if cinema.enabled():   # the 3D shots your PC builds (longform/cinema.py); never stops the episode
+            try:
+                cinema.plan(ep)
+                cinema.references(ep)
+            except Exception as e:
+                print(f"Cinema shots skipped: {str(e)[:300]}", flush=True)
         save_usage(ep)
         groups = segments.shards(ep, a.shards)
         ep.save("shards.json", groups)
