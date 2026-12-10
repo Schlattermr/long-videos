@@ -254,6 +254,24 @@ class AudioTagTests(unittest.TestCase):
         self.assertFalse(delivery._ok(plain, "[laughs] Blockbuster said no. Then the board changed its mind about everything that mattered that year."), "only the allowed tags")
         self.assertFalse(delivery._ok(plain, "[pause] Blockbuster [pause] said [pause] no. [pause] Then the board changed its mind about everything that mattered that year."), "too many")
 
+    def test_sound_effect_tags_are_allowed_but_capped_and_switchable(self):
+        plain = "The phone rang at dawn."
+        self.assertTrue(delivery._ok(plain, "The [phone ringing] phone rang at dawn."))
+        self.assertTrue(delivery._ok(plain, "[scoffing] The phone rang at dawn."), "a narrator's wry beat")
+        self.assertFalse(delivery._ok(plain, "[witch voice] The phone rang at dawn."), "character voices stay out")
+        with mock.patch.object(delivery, "DELIVERY_SFX", False):
+            self.assertFalse(delivery._ok(plain, "The [phone ringing] phone rang at dawn."))
+        ep = make_episode("sfxcap", [["The phone rang.", "The bell rang.", "The drum rolled."]])
+        mock.patch.object(delivery.llm, "ask_json", return_value={"lines": [
+            {"line": 0, "say": "The [phone ringing] phone rang."}, {"line": 1, "say": "The [bell ringing] bell rang."},
+            {"line": 2, "say": "The [drum roll] drum rolled."}]}).start()
+        calls = Calls()
+        self.run_episode(ep, calls)
+        sent = calls.posts[0]["json"]["text"]
+        self.assertIn("[phone ringing]", sent)
+        self.assertIn("[bell ringing]", sent)
+        self.assertNotIn("[drum roll]", sent, "two sounds a chapter, then plain")
+
     def test_tagged_text_is_sent_while_beats_stay_plain_and_are_cut_on_the_script_words(self):
         ep = make_episode("tags", [["Hello there friend.", "This is beat two."]])
         ask = mock.patch.object(delivery.llm, "ask_json", return_value={"lines": [

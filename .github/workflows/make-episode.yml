@@ -51,6 +51,7 @@ env:
   ELEVENLABS_SPEED: ${{ vars.ELEVENLABS_SPEED }}
   ELEVENLABS_STABILITY: ${{ vars.ELEVENLABS_STABILITY }}
   DELIVERY_TAGS: ${{ vars.DELIVERY_TAGS }}     # audio tags in the narration (eleven_v4/v3): blank = on, 0 = off
+  DELIVERY_SFX: ${{ vars.DELIVERY_SFX }}     # sound-effect tags ([phone ringing]) where the script names the sound: blank = on, 0 = off
   WORDS_PER_MINUTE: ${{ vars.WORDS_PER_MINUTE }}     # script length per minute; blank = the provider's default
   OPENVERSE_CLIENT_ID: ${{ secrets.OPENVERSE_CLIENT_ID }}
   OPENVERSE_CLIENT_SECRET: ${{ secrets.OPENVERSE_CLIENT_SECRET }}

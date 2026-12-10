@@ -15,28 +15,46 @@ import json
 import re
 
 from . import llm
+from .config import DELIVERY_SFX
 
 TAG = re.compile(r"\s*\[[^\[\]]{1,40}\]\s*")
-# Narration, not acting: pauses and a few shades of tone. No laughs, sighs or sound effects, which a
-# documentary narrator doesn't do (and the narration check would hear as extra words).
-ALLOWED = {"short pause", "pause", "long pause", "slowly", "softly", "curious", "serious", "warmly",
-           "dramatically", "surprised", "cautiously", "thoughtful"}
+# From ElevenLabs' own tag picker. Left out: character voices (witch, drunken, sleepy), humming, singing, yawning,
+# sniffling, coughing, panting, gasping, weak, bored, angry: they don't fit a documentary narrator.
+TONE = {"short pause", "pause", "long pause", "slowly", "softly", "whispering", "curious", "serious", "warmly",
+        "dramatically", "surprised", "cautiously", "thoughtful", "excited", "tired", "playful", "menacing"}
+VOCAL = {"clears throat", "sighing", "chuckling", "scoffing", "sharp exhale"}   # a narrator's small human moments
+SFX = {"keyboard typing", "echoing", "knocking on door", "bell ringing", "phone ringing", "dog barking",
+       "crowd cheering", "applause", "rain falling", "drum roll", "heartbeat", "engine starting"}
+MAX_SFX_PER_CHAPTER = 2   # sounds are baked into the voice track, so they stay rare
 MAX_PER_WORDS = 25
 MODELS = ("eleven_v4", "eleven_v3")
 
-SYSTEM = """You direct the delivery of a faceless YouTube business documentary read aloud by one narrator
+
+def allowed() -> set:
+    return TONE | VOCAL | (SFX if DELIVERY_SFX else set())
+
+
+def _system() -> str:
+    sfx = ("""
+- Sound effects ([""" + "], [".join(sorted(SFX)) + """]): only where the narration itself names that sound
+  ("the phone rang" gets [phone ringing] right before it, the opening bell gets [bell ringing]). Never as
+  decoration. At most """ + str(MAX_SFX_PER_CHAPTER) + """ in a chapter, and most chapters get none.""") if DELIVERY_SFX else ""
+    return """You direct the delivery of a faceless YouTube business documentary read aloud by one narrator
 (ElevenLabs). You add audio tags to the narration and change nothing else.
 
 A tag is a word or two in square brackets placed right before the words it colours, and it holds until the
-next tag. Allowed tags only: """ + ", ".join(f"[{t}]" for t in sorted(ALLOWED)) + """.
+next tag. Allowed tags only:
+- Pauses and tone: """ + ", ".join(f"[{t}]" for t in sorted(TONE)) + """.
+- Small human moments, very rarely (a wry beat, not a laugh track): """ + ", ".join(f"[{t}]" for t in sorted(VOCAL)) + "." + sfx + """
 
 Rules:
 - Keep every word, number and punctuation mark exactly as given. Only insert tags.
 - Be sparing: documentary narration is calm and steady. At most one tag for every """ + str(MAX_PER_WORDS) + """ words,
   and most lines get none. Use a tag where a real narrator would change delivery: a [short pause] before a
   turn or a reveal ("But then..."), [pause] before the line that lands a chapter, [slowly] or [softly] for a
-  heavy fact, [curious] for a question. Don't tag every sentence and don't stack tags.
-- Never put a tag inside a quote, or at the very start of the first line of the episode unless it is a tone.
+  heavy fact, [curious] for a question, [scoffing] for a claim the story is about to knock down. Don't tag
+  every sentence and don't stack tags.
+- Never put a tag inside a quote.
 - Reply with JSON only."""
 
 
@@ -45,9 +63,13 @@ def strip(text: str) -> str:
     return re.sub(r"\s{2,}", " ", TAG.sub(" ", text)).strip()
 
 
+def _sfx_count(tagged: str) -> int:
+    return sum(t.strip().lower() in SFX for t in re.findall(r"\[([^\[\]]{1,40})\]", tagged))
+
+
 def _ok(plain: str, tagged: str) -> bool:
     tags = re.findall(r"\[([^\[\]]{1,40})\]", tagged)
-    if any(t.strip().lower() not in ALLOWED for t in tags):
+    if any(t.strip().lower() not in allowed() for t in tags):
         return False
     if "[" in strip(tagged) or "]" in strip(tagged):
         return False
@@ -68,16 +90,22 @@ def tag_chapters(ep, chapters: dict) -> dict:
         if todo:
             payload = [{"line": i, "say": t} for i, (_, t) in enumerate(items)]
             try:
-                ans = llm.ask_json(SYSTEM, f"Chapter {ci}, one line per beat:\n" + json.dumps(payload, ensure_ascii=False, indent=1)
+                ans = llm.ask_json(_system(), f"Chapter {ci}, one line per beat:\n" + json.dumps(payload, ensure_ascii=False, indent=1)
                                    + '\n\nReply: {"lines":[{"line":0,"say":"the line with tags inserted"}]}', light=True)
                 new = {int(x["line"]): str(x.get("say") or "").strip() for x in ans.get("lines") or []
                        if isinstance(x, dict) and re.fullmatch(r"\s*\d+\s*", str(x.get("line")))}
             except Exception as e:
                 print(f"  delivery: chapter {ci} voiced plain ({str(e)[:100]})", flush=True)
                 new = {}
+            sfx = 0
             for i, (b, t) in enumerate(items):
                 cand = new.get(i, "")
-                saved[b] = {"plain": t, "tagged": cand if cand and cand != t and _ok(t, cand) else ""}
+                good = bool(cand) and cand != t and _ok(t, cand)
+                n = _sfx_count(cand) if good else 0
+                if good and sfx + n > MAX_SFX_PER_CHAPTER:
+                    good = False
+                sfx += n if good else 0
+                saved[b] = {"plain": t, "tagged": cand if good else ""}
             dirty = True
         for b, t in items:
             if saved.get(b, {}).get("tagged"):
