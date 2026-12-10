@@ -34,7 +34,10 @@ app = modal.App(APP, image=image)
 SKIP = {".blend", ".blend1"}   # the saved scene is only for opening by hand: not worth the transfer
 
 
-@app.function(gpu=GPU, timeout=3600, cpu=4, memory=16384, retries=modal.Retries(max_retries=1))
+# scaledown_window: Modal bills a machine until it shuts down, and keeps it 60 s by default in case another
+# run comes. None does in time here (a shot's next test follows Claude's review, minutes later), so it
+# shuts down 2 s after its run. Blender needs the GPU, not many cores: 2 cores and 8 GB are plenty.
+@app.function(gpu=GPU, timeout=3600, cpu=2, memory=8192, scaledown_window=2, retries=modal.Retries(max_retries=1))
 def blender(files: dict, script: str, cwd: str, env: dict, timeout: int) -> dict:
     """Writes the files (absolute path -> bytes), runs `python script` in cwd with env, and returns
     {"returncode", "stdout", "stderr", "timeout", "outputs": {path: bytes}} with every file the run

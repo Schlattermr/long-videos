@@ -36,7 +36,7 @@ Nothing else: each run deploys the renderer to Modal itself.
 
 ## How it runs
 
-Claude builds `CINEMA_BUILDERS` shots at once. Each Blender run (a shot's test frames, or 45 frames of
+Claude builds `CINEMA_BUILDERS` shots at once. Each Blender run (a shot's test frames, or 90 frames of
 its final render) goes to its own L4 GPU at Modal, up to `CINEMA_GPUS` at once; the Claude calls and
 ffmpeg stay on GitHub's machine. Measured: 1.1 s a 1080p frame (the old PC's RX 580: 3.8 s).
 

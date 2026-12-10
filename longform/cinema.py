@@ -52,8 +52,8 @@ SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
 MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
 SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
-RENDER_CHUNK = 45   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
-                    # and each one's PNGs come back from Modal in one piece
+RENDER_CHUNK = 90   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
+                    # and each one's PNGs come back from Modal in one piece; fewer, longer runs pay fewer start-ups
 BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
 STARTED = time.time()
