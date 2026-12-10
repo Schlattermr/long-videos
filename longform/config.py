@@ -25,15 +25,25 @@ NICHE = os.getenv("NICHE", "business and money documentaries")
 # scriptwriter as what is working right now. Comma-separated in the env var.
 BREAKOUT_SEARCHES = [q.strip() for q in os.getenv("BREAKOUT_SEARCHES", "business documentary").split(",") if q.strip()]
 TARGET_MINUTES = float(os.getenv("TARGET_MINUTES", "14"))   # spoken length of an episode (12-16 is the plan)
-WORDS_PER_MINUTE = 190                                      # the narrator's pace at RATE with pauses capped at MAX_PAUSE (Christopher at +15%: 163 a minute with Edge's own pauses, 196 capped)
+# The narrator's pace, which sets how many words a script gets. Edge: Christopher at +15% is 163 a minute with Edge's own
+# pauses, 196 capped at MAX_PAUSE. ElevenLabs reads at a natural pace, slower: 160 is an estimate until a real episode
+# is timed (set WORDS_PER_MINUTE to the measured figure: episode minutes = words / this).
+WORDS_PER_MINUTE = int(os.getenv("WORDS_PER_MINUTE") or (160 if os.getenv("TTS_PROVIDER") == "elevenlabs" else 190))
 
-# Voice (edge = Microsoft's free read-aloud voices; azure = the same voices, official, needs a key).
+# Voice (edge = Microsoft's free read-aloud voices; azure = the same voices, official, needs a key;
+# elevenlabs = ElevenLabs' API, a far more natural voice: needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID).
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "edge")
 VOICE = os.getenv("VOICE", "en-US-ChristopherNeural")   # chosen from samples: steadier and more authoritative than Brian
 RATE = os.getenv("TTS_RATE", "+15%")  # quicker than the voice's default pace
 BEAT_GAP = float(os.getenv("BEAT_GAP", "0.2"))        # silence after a beat voiced on its own (Azure)
 CHAPTER_GAP = float(os.getenv("CHAPTER_GAP", "0.4"))  # extra silence after a chapter card
-MAX_PAUSE = float(os.getenv("MAX_PAUSE", "0.42"))   # the longest silence left between sentences (Edge leaves ~0.8 s)
+MAX_PAUSE = float(os.getenv("MAX_PAUSE", "0.7" if TTS_PROVIDER == "elevenlabs" else "0.42"))   # the longest silence left between sentences (Edge leaves ~0.8 s; ElevenLabs' pauses are natural, so less is cut)
+
+# ElevenLabs. The voice ID is under elevenlabs.io > Voices (a library voice must be added to your voices first).
+ELEVENLABS_VOICE_ID = (os.getenv("ELEVENLABS_VOICE_ID") or "").strip()
+ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL") or "eleven_v4"   # eleven_v3 (5,000 characters a request) or eleven_multilingual_v2 also work
+ELEVENLABS_SPEED = float(os.getenv("ELEVENLABS_SPEED") or 1.0)        # 0.7 - 1.2
+ELEVENLABS_STABILITY = float(os.getenv("ELEVENLABS_STABILITY") or 0.5)  # lower = more expressive, higher = steadier (eleven_v3 takes 0, 0.5 or 1)
 
 # Video.
 FPS = 30   # the video is 1920x1080

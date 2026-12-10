@@ -6,13 +6,22 @@ cut to the voice with no alignment step, and a failed or re-written beat is re-v
 Providers: edge (Microsoft's free read-aloud voices) and azure (the same voices through
 Microsoft's official service; AZURE_SPEECH_KEY + AZURE_SPEECH_REGION, 0.5M characters a
 month free). Each is the other's fallback, so a run doesn't die on one outage.
+
+elevenlabs (TTS_PROVIDER=elevenlabs; ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID) is the realistic
+voice. It is paid by the character (the Starter plan includes 75,000 a month), so it is used
+sparingly: each chapter is one request, a beat that is already voiced is never voiced again, the
+characters left are checked before an episode starts, and there is no fallback to another voice
+(a different voice halfway through an episode is worse than stopping). It returns when each word
+is spoken, so pictures still land on words exactly as with Edge.
 """
 import asyncio
+import base64
 import hashlib
 import json
 import os
 import re
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,7 +29,8 @@ from xml.sax.saxutils import escape
 
 import requests
 
-from .config import BEAT_GAP, MAX_PAUSE, RATE, TTS_PROVIDER, VOICE
+from .config import (BEAT_GAP, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY, ELEVENLABS_VOICE_ID,
+                     MAX_PAUSE, RATE, TTS_PROVIDER, VOICE)
 from .episode import Episode, beat_id
 
 
@@ -53,11 +63,128 @@ def _azure(text: str, out: Path, voice: str, rate: str):
     out.write_bytes(r.content)
 
 
-PROVIDERS = {"edge": _edge, "azure": _azure}
+class TTSFatal(RuntimeError):
+    """A failure that trying again can't fix (a bad key, no characters left, text too long for the
+    model). The run stops at once: no retries to spend, and no other voice stepped in."""
+
+
+ELEVEN_API = os.getenv("ELEVENLABS_API_URL", "https://api.elevenlabs.io")
+ELEVEN_MAX_TEXT = {"eleven_v4": 100000, "eleven_v3": 5000, "eleven_multilingual_v2": 10000}   # characters a request
+_used = {"characters": 0}   # sent to ElevenLabs by this run (what the plan bills)
+_used_lock = threading.Lock()
+
+
+def _alignment_words(alignment: dict) -> list:
+    """ElevenLabs' per-character times as [(word, start_seconds)]: one entry for each run of non-space
+    characters, as the script's own words split, so the beats line up word for word."""
+    words, cur, t0 = [], [], 0.0
+    for ch, start in zip(alignment.get("characters") or [], alignment.get("character_start_times_seconds") or []):
+        if ch.isspace():
+            if cur:
+                words.append(("".join(cur), t0))
+                cur = []
+        else:
+            if not cur:
+                t0 = start
+            cur.append(ch)
+    if cur:
+        words.append(("".join(cur), t0))
+    return [(w, round(t, 3)) for w, t in words if _norm(w)]
+
+
+def _eleven_problem(r) -> tuple:
+    """(code, message) from an ElevenLabs error reply."""
+    try:
+        d = r.json().get("detail")
+    except (ValueError, AttributeError):
+        d = None
+    if isinstance(d, dict):
+        return str(d.get("status") or d.get("code") or r.status_code), str(d.get("message") or d)
+    if isinstance(d, list):
+        return "validation", "; ".join(str(x.get("msg", x)) if isinstance(x, dict) else str(x) for x in d)
+    return str(r.status_code), (r.text or "")[:200]
+
+
+def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text: str = "") -> tuple:
+    """One ElevenLabs request: (mp3 bytes, [(word, start_seconds)]). previous_text and next_text are the
+    narration just before and after, which the voice uses to carry its tone across a cut."""
+    key = os.getenv("ELEVENLABS_API_KEY")
+    voice = voice or ELEVENLABS_VOICE_ID
+    if not key:
+        raise TTSFatal("ELEVENLABS_API_KEY is not set")
+    if not voice:
+        raise TTSFatal("ELEVENLABS_VOICE_ID is not set (elevenlabs.io > Voices > the voice's ID)")
+    cap = ELEVEN_MAX_TEXT.get(ELEVENLABS_MODEL)
+    if cap and len(text) > cap:
+        raise TTSFatal(f"{len(text):,} characters is over {ELEVENLABS_MODEL}'s {cap:,} a request")
+    body = {"text": text, "model_id": ELEVENLABS_MODEL,
+            "voice_settings": {"stability": ELEVENLABS_STABILITY, "speed": ELEVENLABS_SPEED}}
+    context = {k: v for k, v in (("previous_text", previous_text), ("next_text", next_text)) if v}
+    last = ""
+    for attempt in range(4):
+        wait = 3 * (attempt + 1) ** 2
+        try:
+            r = requests.post(f"{ELEVEN_API}/v1/text-to-speech/{voice}/with-timestamps",
+                              params={"output_format": "mp3_44100_128"}, headers={"xi-api-key": key},
+                              json=body | context, timeout=300)
+        except requests.RequestException as e:
+            last = str(e)[:160]
+        else:
+            if r.ok:
+                data = r.json()
+                with _used_lock:
+                    _used["characters"] += len(text)
+                return (base64.b64decode(data["audio_base64"]),
+                        _alignment_words(data.get("alignment") or data.get("normalized_alignment") or {}))
+            code, msg = _eleven_problem(r)
+            last = f"{r.status_code} {code}: {msg}"[:240]
+            if context and r.status_code in (400, 422) and re.search(r"previous_text|next_text", msg):
+                context = {}   # this model doesn't take them: the same request without
+                continue
+            if r.status_code not in (429, 500, 502, 503, 504):
+                raise TTSFatal(f"ElevenLabs refused the request ({last})")
+            if r.status_code == 429:   # too many at once, or too fast
+                try:
+                    wait = max(wait, float(r.headers.get("Retry-After") or 0))
+                except ValueError:
+                    pass
+        time.sleep(wait)
+    raise RuntimeError(f"ElevenLabs failed after retries ({last})")
+
+
+def eleven_remaining():
+    """(characters left this billing period, whether going over is allowed), or None when the key
+    can't read the subscription (a key limited to speech only): then there is no check."""
+    try:
+        r = requests.get(f"{ELEVEN_API}/v1/user/subscription", headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]},
+                         timeout=30)
+        d = r.json() if r.ok else {}
+        return d["character_limit"] - d["character_count"], d.get("max_credit_limit_extension") not in (0, None)
+    except Exception:
+        return None
+
+
+def _eleven_words(text: str, out: Path, voice: str, before: str = "", after: str = "") -> list:
+    """One take with ElevenLabs saved to out, returning each spoken word's start: [(word, start)]."""
+    audio, words = eleven_speech(text, voice, before, after)
+    out.write_bytes(audio)
+    if not words:
+        raise RuntimeError("ElevenLabs returned no word times")
+    return words
+
+
+def _eleven(text: str, out: Path, voice: str, rate: str):
+    """One beat (the fallback when a chapter can't be voiced in one take); rate is Edge's, unused here."""
+    out.write_bytes(eleven_speech(text, voice)[0])
+
+
+PROVIDERS = {"edge": _edge, "azure": _azure, "elevenlabs": _eleven}
+# Who steps in when a provider is down. ElevenLabs has none: a different voice partway through is worse than stopping.
+FALLBACK = {"edge": ["azure"], "azure": ["edge"], "elevenlabs": []}
 
 
 def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE, rate: str = RATE) -> Path:
-    order = [provider] + [p for p in PROVIDERS if p != provider]
+    order = [provider] + FALLBACK.get(provider, [])
     errors = []
     for name in order:
         if name == "azure" and not os.getenv("AZURE_SPEECH_KEY"):
@@ -75,8 +202,12 @@ def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE
                                 "-ar", "48000", "-ac", "1", str(out)], check=True)
                 tmp.unlink(missing_ok=True)
                 return out
+            except TTSFatal:
+                raise
             except Exception as e:
                 errors.append(f"{name}: {e}")
+                if name == "elevenlabs":
+                    break   # eleven_speech has already retried what can be retried
                 time.sleep(3 * (attempt + 1) ** 2)
     raise RuntimeError("; ".join(errors[-4:]))
 
@@ -102,6 +233,13 @@ def _edge_words(text: str, out: Path, voice: str, rate: str) -> list:
 
 def _norm(w: str) -> str:
     return re.sub(r"[^a-z0-9]", "", w.lower())
+
+
+def _take_words(text: str, out: Path, voice: str, before: str = "", after: str = "") -> list:
+    """One take of a chapter with the chosen provider, returning [(word, start_seconds)]."""
+    if TTS_PROVIDER == "elevenlabs":
+        return _eleven_words(text, out, voice, before, after)
+    return _edge_words(text, out, voice, RATE)
 
 
 def _beat_starts(beat_texts: list, words: list) -> list:
@@ -174,17 +312,20 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
     return wav, [(w, round(moved(t), 3)) for w, t in words]
 
 
-def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take") -> list:
+def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
+                  before: str = "", after: str = "") -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
     start of each beat's first word into one file per beat. Returns each beat's length and its
     words with their times from the start of the beat (so pictures can land on a word)."""
     take = folder / f"{name}.mp3"   # one file per chapter, so chapters can be voiced at the same time
     words = []
-    for attempt in range(4):
+    for attempt in range(1 if TTS_PROVIDER == "elevenlabs" else 4):   # ElevenLabs bills each request: no blind retries
         try:
-            words = _edge_words(" ".join(texts), take, voice, RATE)
+            words = _take_words(" ".join(texts), take, voice, before, after)
             if take.stat().st_size > 1000 and words:
                 break
+        except TTSFatal:
+            raise
         except Exception as e:
             print(f"  chapter take failed ({str(e)[:120]}); retrying", flush=True)
         time.sleep(3 * (attempt + 1) ** 2)
@@ -211,13 +352,17 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
 def voice_episode(ep: Episode, workers: int = 2) -> dict:
     """audio/<beat>.wav for every beat, and audio/timing.json: each beat's spoken length.
 
-    Edge (the default): each chapter in one take, cut per beat at the word boundaries, so the
-    narration flows like one read with no stitched-in pauses. Azure: one file per beat."""
+    Edge (the default) and ElevenLabs: each chapter in one take, cut per beat at the word
+    boundaries, so the narration flows like one read with no stitched-in pauses. Azure: one file per beat."""
     timing_path = "audio/timing.json"
     timing = ep.load(timing_path) if ep.has(timing_path) else {}
     script = ep.load("script.json")
-    voice = script.get("voice") or VOICE
-    tag = f"{voice} {RATE} take pause{MAX_PAUSE}"
+    eleven = TTS_PROVIDER == "elevenlabs"
+    voice = ELEVENLABS_VOICE_ID if eleven else (script.get("voice") or VOICE)   # a script's own voice names an Edge voice
+    # What a voiced beat is stamped with: change the voice, model or settings and the episode is voiced again.
+    tag = (f"eleven {voice} {ELEVENLABS_MODEL} speed{ELEVENLABS_SPEED} stability{ELEVENLABS_STABILITY} take pause{MAX_PAUSE}"
+           if eleven else f"{voice} {RATE} take pause{MAX_PAUSE}")
+    beat_tag = f"eleven {voice} {ELEVENLABS_MODEL}" if eleven else f"{voice} {RATE}"
     chapters = {}
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)
@@ -226,14 +371,28 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             timing[bid] = {"seconds": 0.0, "text": ""}
         else:
             chapters.setdefault(ci, []).append((bid, text))
-    if TTS_PROVIDER == "edge":
+    if TTS_PROVIDER in ("edge", "elevenlabs"):
+        order, fatal = list(chapters), []
+
+        def around(ci):   # the narration either side of a chapter, so ElevenLabs keeps its tone across the cut
+            i = order.index(ci)
+            return ((chapters[order[i - 1]][-1][1][-300:] if i else ""),
+                    (chapters[order[i + 1]][0][1][:300] if i + 1 < len(order) else ""))
+
         def take(job):
             ci, items, key = job
-            print(f"Voicing chapter {ci} ({len(items)} beats) in one take with {voice} at {RATE}", flush=True)
+            if fatal:   # another chapter hit a failure that retrying can't fix: don't spend more on this one
+                return ci, items, key, None
+            print(f"Voicing chapter {ci} ({len(items)} beats) in one take with {voice}"
+                  + ("" if eleven else f" at {RATE}"), flush=True)
             try:
+                before, after = around(ci) if eleven else ("", "")
                 secs = voice_chapter([t for _, t in items], [ep.path("audio", b + ".wav") for b, _ in items], voice,
-                                     ep.dir / "audio", name=f"take-{ci:02d}")
+                                     ep.dir / "audio", name=f"take-{ci:02d}", before=before, after=after)
                 return ci, items, key, secs
+            except TTSFatal as e:
+                fatal.append(e)
+                return ci, items, key, None
             except Exception as e:
                 print(f"  chapter {ci}: one-take voicing failed ({str(e)[:160]}); voicing it beat by beat", flush=True)
                 return ci, items, key, None
@@ -242,6 +401,16 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             key = hashlib.sha1(json.dumps([tag, items]).encode()).hexdigest()[:12]
             if not all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
                 jobs.append((ci, items, key))
+        if eleven and jobs:
+            need = sum(len(" ".join(t for _, t in items)) for _, items, _ in jobs)
+            left = eleven_remaining()
+            print(f"ElevenLabs: {need:,} characters to voice" + (f", {left[0]:,} left this month" if left else ""), flush=True)
+            if left and need > left[0]:
+                if not left[1]:
+                    raise TTSFatal(f"this episode needs {need:,} ElevenLabs characters and only {left[0]:,} are left "
+                                   "this month (and going over is switched off): upgrade the plan, enable usage-based "
+                                   "billing, or wait for the reset")
+                print(f"  that is {need - left[0]:,} over the plan: the extra is billed as usage (about $0.08 per 1,000)", flush=True)
         # Chapters are independent takes: CHAPTER_WORKERS at once (the same audio, a few minutes sooner).
         with ThreadPoolExecutor(max_workers=max(1, int(os.getenv("CHAPTER_WORKERS", "3")))) as pool:
             for ci, items, key, secs in pool.map(take, jobs):
@@ -249,20 +418,39 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
                     for (b, t), (sec, ws) in zip(items, secs):
                         timing[b] = {"seconds": sec, "text": t, "voice": tag, "take": key, "words": ws}
                     ep.save(timing_path, timing)
+        if fatal:   # what was voiced is saved; stop before the beat-by-beat path spends more
+            _report_usage(ep, eleven)
+            raise fatal[0]
     todo = [(b, t, ep.path("audio", b + ".wav")) for items in chapters.values() for b, t in items
-            if not (timing.get(b, {}).get("text") == t and timing[b].get("voice") in (tag, f"{voice} {RATE}")
+            if not (timing.get(b, {}).get("text") == t and timing[b].get("voice") in (tag, beat_tag)
                     and ep.path("audio", b + ".wav").exists())]
 
     def one(job):
         bid, text, wav = job
         speak(text, wav, voice=voice)
-        return bid, {"seconds": round(duration(wav), 3) + BEAT_GAP, "text": text, "voice": f"{voice} {RATE}"}
+        return bid, {"seconds": round(duration(wav), 3) + BEAT_GAP, "text": text, "voice": beat_tag}
 
     if todo:
         print(f"Voicing {len(todo)} beats one by one with {voice}", flush=True)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for bid, info in pool.map(one, todo):
-            timing[bid] = info
-            ep.save(timing_path, timing)
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for bid, info in pool.map(one, todo):
+                timing[bid] = info
+                ep.save(timing_path, timing)
+    finally:
+        _report_usage(ep, eleven)
     ep.save(timing_path, timing)
     return timing
+
+
+def _report_usage(ep: Episode, eleven: bool):
+    """Print the characters this run sent to ElevenLabs and add them to audio/tts-usage.json (the episode's
+    running total, retakes included), so the month's allowance can be followed."""
+    with _used_lock:
+        n, _used["characters"] = _used["characters"], 0
+    if not eleven or not n:
+        return
+    usage = ep.load("audio/tts-usage.json") if ep.has("audio/tts-usage.json") else {"characters": 0}
+    usage["characters"] += n
+    ep.save("audio/tts-usage.json", usage)
+    print(f"ElevenLabs: {n:,} characters this run ({usage['characters']:,} for this episode so far)", flush=True)
