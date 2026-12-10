@@ -1,7 +1,7 @@
 """How the channel's own videos are doing, fed back into topic picking, packaging and the
 outline so the channel learns from its own results.
 
-Read through Zernio (the same ZERNIO_API_KEY that posts; YOUTUBE_ACCOUNT picks the channel when
+Read through Zernio's API v2 (the same ZERNIO_API_KEY that posts; YOUTUBE_ACCOUNT picks the channel when
 the Zernio account has several): the channel's YouTube posts with their views, and for the newest
 ones the retention curve, from which come the average share watched, the hook (share still
 watching at 30 seconds), the biggest drop and how retention compares with similar videos.
@@ -35,36 +35,52 @@ def refresh() -> dict:
     key = os.environ["ZERNIO_API_KEY"]
     account = z.youtube_account(key, (os.getenv("YOUTUBE_ACCOUNT") or "").strip())
     start, end = (date.today() - timedelta(days=365)).isoformat(), date.today().isoformat()
-    listing = z._call("GET", "/analytics", key, params={"platform": "youtube", "accountId": account["_id"],
-                                                         "fromDate": start, "toDate": end, "limit": 50,
-                                                         "sortBy": "date", "order": "desc"})
-    if listing.get("hasAnalyticsAccess") is False:
-        print("  Zernio: analytics aren't included on this plan; skipping", flush=True)
-        return {}
+    try:   # Zernio API v2: the stored metrics of the channel's posts, newest first
+        rows = list(z._pages("/metrics/posts", key, {"accountId": account["id"], "fromDate": start, "toDate": end,
+                                                     "sort": "published-desc", "include": "post", "limit": 50},
+                             most=50))
+    except z.ZernioError as e:
+        if e.status in (402, 403):
+            print(f"  Zernio: analytics aren't included on this plan; skipping ({str(e)[:120]})", flush=True)
+            return {}
+        raise
     videos = []
-    for p in listing.get("posts") or []:
-        vid = _video_id(p.get("platformPostUrl") or "")
+    for p in rows:
+        vid = p.get("platformPostId") or _video_id(p.get("platformPostUrl") or "")
         if not vid:
             continue
-        a = p.get("analytics") or {}
-        # the listing's own title (or the post text's first line), so older videos without a
-        # retention call still match their saved script and its title format
-        title = str(p.get("title") or (p.get("content") or "").strip().split("\n")[0])[:150]
+        a, post = p.get("metrics") or {}, p.get("post") or {}
+        # the post text's first line, so older videos without a retention call still match their
+        # saved script and its title format (the retention call below gives the real title)
+        title = str(post.get("title") or (post.get("content") or "").strip().split("\n")[0])[:150]
         videos.append({"id": vid, "title": title, "published": (p.get("publishedAt") or "")[:10], "seconds": 0,
                        "views": int(a.get("views") or 0), "likes": int(a.get("likes") or 0),
                        "comments": int(a.get("comments") or 0), "impressions": a.get("impressions"),
                        "avg_view_pct": None, "ctr": None})
     for v in videos[:DETAIL_VIDEOS]:
         try:
-            r = z._call("GET", "/analytics/youtube/video-retention", key,
-                        params={"videoId": v["id"], "accountId": account["_id"], "fromDate": start})
+            r = z._call("GET", "/metrics/insights", key,
+                        params={"accountId": account["id"], "platformPostId": v["id"], "groupBy": "retention"})
         except Exception as e:
             print(f"  retention for {v['id']} skipped ({str(e)[:120]})", flush=True)
             continue
-        v["title"], v["seconds"] = r.get("title") or v["title"], int(r.get("durationSeconds") or 0)
-        pts = [(float(c.get("elapsedVideoTimeRatio") or 0), float(c.get("audienceWatchRatio") or 0),
-                c.get("relativeRetentionPerformance")) for c in r.get("retentionCurve") or []]
+        info = (r.get("meta") or {}).get("video") or {}
+        v["title"], v["seconds"] = info.get("title") or v["title"], int(info.get("durationSeconds") or 0)
+        pts = []
+        for row in r.get("data") or []:
+            m = row.get("metrics") or {}
+            try:
+                x = float(row.get("dimension") if row.get("dimension") is not None else m.get("elapsedVideoTimeRatio"))
+            except (TypeError, ValueError):
+                continue
+            watch = m.get("audienceWatchRatio")
+            if watch is None:
+                continue
+            pts.append((x, float(watch), m.get("relativeRetentionPerformance")))
+        pts.sort()
         if not pts:
+            keys = sorted({k for row in r.get("data") or [] for k in (row.get("metrics") or {})})
+            print(f"  retention for {v['id']}: no usable curve (metrics seen: {keys})", flush=True)
             continue
         v["avg_view_pct"] = round(100 * sum(p[1] for p in pts) / len(pts), 1)
         rel = [p[2] for p in pts if p[2] is not None]

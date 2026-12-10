@@ -2,9 +2,10 @@
 
     python -m longform.zernio_post            (EPISODE_DIR = the episode's final/ folder)
 
-Uploads the video, the thumbnail and the captions to Zernio's storage, then creates one YouTube
-post: the title, the description (with chapters and sources), the custom thumbnail, English
-captions, the Education category and YouTube's "altered or synthetic content" box ticked.
+Uses Zernio's API v2 (api.zernio.com/v2). Uploads the video, the thumbnail and the captions to
+Zernio's storage, then creates one YouTube post: the title, the description (with chapters and
+sources), the tags, the custom thumbnail, English captions, the Education category and YouTube's
+"altered or synthetic content" box ticked.
 
 By default it is scheduled, not posted at once, so there is time to watch it and cancel it in
 Zernio's dashboard (Zernio keeps its own copy of the files).
@@ -32,44 +33,79 @@ import hashlib
 import json
 import os
 import sys
+import time
 from datetime import datetime, time as dtime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import requests
 
-API = "https://zernio.com/api/v1"
+API = "https://api.zernio.com/v2"
 
 
 class ZernioError(RuntimeError):
-    pass
+    def __init__(self, message: str, status: int = 0, code: str = "", param: str = ""):
+        super().__init__(message)
+        self.status, self.code, self.param = status, code, param
 
 
-def _call(method: str, path: str, key: str, **kw) -> dict:
-    r = requests.request(method, f"{API}{path}", headers={"Authorization": f"Bearer {key}", **kw.pop("headers", {})},
-                         timeout=120, **kw)
-    try:
-        data = r.json()
-    except ValueError:
-        data = {}
-    if r.status_code >= 400:
-        raise ZernioError(f"{method} {path}: {r.status_code} {data.get('error') or data.get('message') or r.text[:300]}")
-    return data
+def _call(method: str, path: str, key: str, tries: int = 4, full: bool = False, **kw):
+    """One v2 request. Retries only what v2 marks retryable (429, 503...), waiting Retry-After.
+    With full=True returns (status, headers, body)."""
+    headers = {"Authorization": f"Bearer {key}", **kw.pop("headers", {})}
+    for attempt in range(tries):
+        r = requests.request(method, f"{API}{path}", headers=headers, timeout=120, **kw)
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        if r.status_code < 400:
+            return (r.status_code, r.headers, data) if full else data
+        err = data.get("error") if isinstance(data.get("error"), dict) else {}
+        if err.get("retryable") and attempt < tries - 1:
+            try:
+                wait = float(r.headers.get("Retry-After") or 0)
+            except ValueError:
+                wait = 0
+            time.sleep(min(max(wait, 5 * 2 ** attempt), 300))
+            continue
+        msg = err.get("message") or data.get("error") or data.get("message") or r.text[:300]
+        extra = f" [{err.get('code')}" + (f", {err.get('param')}" if err.get("param") else "") + \
+            (f", request {err.get('requestId')}" if err.get("requestId") else "") + "]" if err.get("code") else ""
+        raise ZernioError(f"{method} {path}: {r.status_code} {msg}{extra}", r.status_code,
+                          err.get("code") or "", err.get("param") or "")
+
+
+def _pages(path: str, key: str, params: dict = None, most: int = 1000):
+    """Every row of a v2 cursor list."""
+    params, n = dict(params or {}), 0
+    while True:
+        page = _call("GET", path, key, params=params)
+        for row in page.get("data") or []:
+            yield row
+            n += 1
+            if n >= most:
+                return
+        nxt = (page.get("pagination") or {})
+        if not nxt.get("hasMore") or not nxt.get("nextCursor"):
+            return
+        params["cursor"] = nxt["nextCursor"]
 
 
 def youtube_account(key: str, wanted: str = "") -> dict:
     """The connected YouTube channel to post to. With several and no YOUTUBE_ACCOUNT, stop rather
     than guess (a long documentary on the Shorts channel would be hard to undo)."""
-    accs = [a for a in _call("GET", "/accounts", key).get("accounts", [])
-            if a.get("platform") == "youtube" and a.get("isActive", True) is not False]
+    accs = [a for a in _pages("/accounts", key, {"platform": "youtube", "limit": 100})
+            if a.get("platform") == "youtube" and a.get("status", "connected") == "connected"]
     if not accs:
-        raise ZernioError("No YouTube channel is connected in this Zernio account (see the setup notes)")
+        raise ZernioError("No connected YouTube channel in this Zernio account (see the setup notes; a channel "
+                          "that shows as disconnected in Zernio has to be reconnected)")
     def label(a):
-        return f"{a.get('displayName') or a.get('name') or '?'} (@{a.get('username') or '?'}, id {a.get('_id')})"
+        return f"{a.get('displayName') or '?'} (@{a.get('username') or '?'}, id {a.get('id')})"
     if wanted:
         w = wanted.lower()
-        hits = [a for a in accs if w == str(a.get("_id", "")).lower()
-                or w in str(a.get("username") or "").lower() or w in str(a.get("displayName") or a.get("name") or "").lower()]
+        hits = [a for a in accs if w == str(a.get("id", "")).lower()
+                or w in str(a.get("username") or "").lower() or w in str(a.get("displayName") or "").lower()]
         if len(hits) != 1:
             raise ZernioError(f"YOUTUBE_ACCOUNT={wanted!r} matches {len(hits)} channels; connected: "
                               + "; ".join(label(a) for a in accs))
@@ -81,14 +117,17 @@ def youtube_account(key: str, wanted: str = "") -> dict:
 
 
 def upload(path: Path, content_type: str, key: str) -> str:
-    """Upload to Zernio's storage (presigned PUT, up to 5 GB). Returns the public URL."""
-    target = _call("POST", "/media/presign", key,
-                   json={"filename": path.name, "contentType": content_type, "size": path.stat().st_size})
+    """Upload to Zernio's storage (presigned PUT, up to 5 GB), then confirm it. Returns the public URL."""
+    size = path.stat().st_size
+    idem = hashlib.sha256(f"upload|{path.name}|{size}|{path.stat().st_mtime_ns}".encode()).hexdigest()[:40]
+    target = _call("POST", "/media/uploads", key, headers={"Idempotency-Key": idem},
+                   json={"filename": path.name, "contentType": content_type, "size": size})
     with open(path, "rb") as f:
         r = requests.put(target["uploadUrl"], data=f, headers={"Content-Type": content_type}, timeout=3600)
     if r.status_code >= 400:
         raise ZernioError(f"upload of {path.name} failed: {r.status_code} {r.text[:200]}")
-    return target["publicUrl"]
+    _call("POST", f"/media/uploads/{target['id']}/complete", key, headers={"Idempotency-Key": idem + "-done"})
+    return target["url"]
 
 
 YOUTUBE_THUMB_LIMIT = 2 * 1024 * 1024   # YouTube refuses custom thumbnails over 2 MB
@@ -135,19 +174,39 @@ def when(post_at: str, tz: ZoneInfo, review_hours: float, now: datetime = None, 
         date += timedelta(days=1)
 
 
-def build_post(meta: dict, description: str, urls: dict, account_id: str, at, tz: ZoneInfo, opts: dict) -> dict:
+def youtube_tags(tags) -> list:
+    """YouTube's limits: 100 characters a tag, 500 in all (counted as YouTube does, with separators)."""
+    out, total = [], 0
+    for t in tags or []:
+        t = str(t).replace("<", "").replace(">", "").replace(",", " ").strip()[:100]
+        t = " ".join(t.split())
+        if not t or t in out:
+            continue
+        cost = len(t) + (2 if " " in t else 0) + (1 if out else 0)
+        if total + cost > 500:
+            break
+        out.append(t)
+        total += cost
+    return out
+
+
+def build_post(meta: dict, description: str, urls: dict, account_id: str, at, tz: ZoneInfo, opts: dict,
+               captions: bool = True) -> dict:
     video = {"type": "video", "url": urls["video"]}
-    if urls.get("thumbnail"):
-        video["thumbnail"] = urls["thumbnail"]
-    if urls.get("captions"):
+    if captions and urls.get("captions"):
         video["subtitles"] = [{"url": urls["captions"], "language": "en"}]
     yt = {"title": meta["title"].replace("<", "").replace(">", "")[:100], "visibility": opts["visibility"],
           "madeForKids": False, "containsSyntheticMedia": opts["synthetic"], "categoryId": opts["category"],
           "defaultLanguage": "en", "defaultAudioLanguage": "en"}
+    if urls.get("thumbnail"):
+        yt["thumbnailUrl"] = urls["thumbnail"]
     if opts.get("playlist"):
         yt["playlistId"] = opts["playlist"]
+    tags = youtube_tags(meta.get("tags"))
+    if tags:
+        yt["tags"] = tags
     body = {"content": description.replace("<", "").replace(">", "")[:5000], "mediaItems": [video],
-            "platforms": [{"platform": "youtube", "accountId": account_id, "platformSpecificData": yt}]}
+            "platforms": [{"platform": "youtube", "accountId": account_id, "platformOptions": yt}]}
     if at is None:
         body["publishNow"] = True
     else:
@@ -192,15 +251,62 @@ def main() -> int:
         urls["captions"] = upload(folder / "captions.srt", "application/x-subrip", key)
     desc_file = folder / "description.txt"
     description = desc_file.read_text() if desc_file.exists() else meta.get("description", "")
-    body = build_post(meta, description, urls, account["_id"], at, tz, opts)
     idem = hashlib.sha256(f"longform|{meta['title']}|{meta.get('seconds')}".encode()).hexdigest()[:32]
-    post = _call("POST", "/posts", key, json=body, headers={"Idempotency-Key": idem}).get("post") or {}
-    record = {"postId": post.get("_id"), "scheduledFor": at.isoformat() if at else "now",
-              "channel": account.get("displayName") or account.get("username"), "title": meta["title"]}
+    post_id, job = create_post(key, lambda captions: build_post(meta, description, urls, account["id"], at, tz,
+                                                                  opts, captions), idem)
+    record = {"postId": post_id, "scheduledFor": at.isoformat() if at else "now",
+              "channel": account.get("displayName") or account.get("username"), "title": meta["title"],
+              "api": "v2"}
     record_path.write_text(json.dumps(record, indent=2))
-    print(f"  {'Sent' if at is None else 'Scheduled'} (Zernio post {post.get('_id')}). "
+    if job:
+        status = wait_for_job(key, job)
+        record["publish"] = status
+        record_path.write_text(json.dumps(record, indent=2))
+        if status == "failed":
+            return 1
+    print(f"  {'Sent' if at is None else 'Scheduled'} (Zernio post {post_id}). "
           "Cancel or move it in Zernio's dashboard before then if needed.", flush=True)
     return 0
+
+
+def create_post(key: str, body_for, idem: str):
+    """POST /posts. Returns (post id, job id or None). A post due now answers 202 with a publish job.
+    If Zernio refuses the captions field, posts once more without captions (and says so)."""
+    try:
+        status, headers, data = _call("POST", "/posts", key, json=body_for(True),
+                                      headers={"Idempotency-Key": idem}, full=True)
+    except ZernioError as e:
+        if not (e.code in ("unknown_field", "invalid_field_value") and "subtitle" in (e.param + str(e)).lower()):
+            raise
+        print(f"::warning::Zernio refused the captions ({e}); posting without them. "
+              "Upload captions.srt in YouTube Studio.", flush=True)
+        status, headers, data = _call("POST", "/posts", key, json=body_for(False),
+                                      headers={"Idempotency-Key": idem + "-nocaptions"}, full=True)
+    loc = headers.get("Location") or ""
+    if status == 202:
+        job = loc.rsplit("/", 1)[-1] or data.get("id")
+        post_id = data.get("postId") or (job[len("job_post_"):] if job.startswith("job_post_") else None)
+        return post_id, job
+    return data.get("id") or loc.rsplit("/", 1)[-1], None
+
+
+def wait_for_job(key: str, job: str, minutes: float = 20) -> str:
+    """Follow a v2 job until it ends (or stop waiting; the upload carries on at Zernio)."""
+    end = time.time() + minutes * 60
+    while True:
+        j = _call("GET", f"/jobs/{job}", key)
+        status = j.get("status")
+        if status == "succeeded":
+            print("  Published.", flush=True)
+            return status
+        if status == "failed":
+            print(f"::error::Zernio could not publish: {json.dumps(j.get('errors'))[:800]}", flush=True)
+            return status
+        if time.time() > end:
+            print(f"  Still {status} after {minutes:.0f} minutes; Zernio finishes it on its own "
+                  "(check its dashboard).", flush=True)
+            return status or "unknown"
+        time.sleep(30)
 
 
 if __name__ == "__main__":

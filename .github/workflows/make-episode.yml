@@ -303,7 +303,7 @@ jobs:
             echo; echo "**Thumbnails:** thumbnail.png is posted with the video. thumbnail-2.png and thumbnail-3.png are the runners-up: in YouTube Studio open the video, click the thumbnail, choose **Test & Compare**, and add them, so YouTube shows each to viewers and keeps the one with the most watch time."
             echo; echo "**Other thumbnail ideas** (not rendered):"; python -c "import json;m=json.load(open('$D/meta.json'));print('\n'.join('- '+t for t in m.get('thumbnail_options', [])) or '- none')"
             echo; echo "**Description** (paste into YouTube):"; echo '```'; cat "$D/description.txt"; echo '```'
-            # Zernio can't set YouTube tags: copy this line into YouTube Studio → the video → Details → Tags (max 500 characters).
+            # Posting through Zernio sets these tags; for a manual upload, paste them into YouTube Studio (max 500 characters).
             echo; echo "**Tags** (YouTube Studio → the video → Details → Show more → Tags, paste this line):"; echo '```'
             python -c "import json;t=json.load(open('$D/meta.json')).get('tags',[]);print(', '.join(x for i,x in enumerate(t) if len(', '.join(t[:i+1]))<=480))"; echo '```'
             echo; echo "Upload captions.srt as English subtitles, and tick 'Altered or synthetic content' (AI voice)."
