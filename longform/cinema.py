@@ -5,11 +5,12 @@
              a shot and writes each one's brief; cinema/plan.json
   references (prepare, in the cloud) a Cloudflare reference frame per shot, within a budget;
              cinema/<shot>/reference.png
-  build      (the "blender" job, on the self-hosted runner with the GPU) per shot, a lean Claude
-             Code session writes cinema/<shot>/build.py with blender/kit.py, renders test frames
-             with `python -m longform.cinema still`, compares them with the reference and fixes
-             (at most CINEMA_FIX_ROUNDS times); then the shot is rendered and finished here into
-             cinema/<shot>/clip.mp4. cinema/results.json keeps what each shot cost.
+  build      (the "blender" job, on the self-hosted runner with the GPU) per shot, short one-turn
+             Claude calls driven from here (no long agent session, so nothing re-reads a growing
+             transcript): one writes cinema/<shot>/build.py with blender/kit.py; this code renders
+             frames 1, middle and last; one call looks at them (and the reference) and answers OK or
+             small SEARCH/REPLACE edits (at most CINEMA_FIX_ROUNDS times); then the shot is rendered
+             and finished here into cinema/<shot>/clip.mp4. cinema/results.json keeps what each cost.
   splice     (finish) each delivered clip replaces its beats' picture in the rendered segments,
              so a shot that failed or never arrived keeps the beat's normal visuals.
 
@@ -19,8 +20,7 @@ Settings (environment / repository variables):
   CINEMA_IMAGES      Cloudflare images per episode at most (default 12: about 1,200 of the free
                      plan's 10,000 neurons a day)
   CINEMA_MODEL       the model that builds the shots (default sonnet)
-  CINEMA_MAX_TURNS   Claude Code turns per shot at most (default 40)
-  CINEMA_FIX_ROUNDS  test frames after the first (default 2)
+  CINEMA_FIX_ROUNDS  fix rounds after the first test (default 2)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
   BLENDER_EXE        Blender (blender.exe), or a Python with the bpy module
   CINEMA_SKILL_DIR   the cinema skill's copy (default private/skills/cinema-skill), for its recipes
@@ -43,7 +43,6 @@ SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
 MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
 IMAGES = int(os.getenv("CINEMA_IMAGES", "12"))
 MODEL = os.getenv("CINEMA_MODEL", "sonnet")
-MAX_TURNS = int(os.getenv("CINEMA_MAX_TURNS", "40"))
 FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS", "2"))
 HISTORY = STATE / "cinema_history.json"
 
@@ -239,49 +238,95 @@ def _kit_api() -> str:
     return "\n".join(lines)
 
 
-SYSTEM = """You build one cinematic 3D shot in Blender by writing a Python script, working alone in this
-folder. Be economical: no exploring, no reading other files, no long explanations. Write the script,
-test it, look, fix, finish."""
+def _system() -> str:
+    """The part of every call that never changes (rules and toolkit), first and identical each time, so
+    every call after the first reads it from the prompt cache."""
+    return f"""You write and repair Blender 5 Python scripts (build.py) that build one cinematic 3D shot each,
+rendered with EEVEE. Answer only in the format asked, with no explanation around it.
+
+A build.py starts:
+    import os, sys; sys.path.insert(0, os.environ["CINEMA_KIT"]); import kit
+    s = kit.start()
+and ends with kit.done(bloom=..., grain=..., vignette=..., warmth=...). In between it builds the set, lights,
+camera move and text, with the toolkit where it fits and plain bpy where it doesn't. Under ~250 lines.
+kit.FRAMES is the shot's length; every move is on keyframes. Never render in the script: kit.done does it.
+
+HOUSE RULES
+{RULES}
+
+TOOLKIT (blender/kit.py)
+{_kit_api()}
+Font roles for kit.text(font=...): title, serif, ui, display, heavy, tall, hand, type."""
 
 
-def _prompt(ep: Episode, s: dict, recipe: str) -> str:
-    ref = (ep.dir / "cinema" / s["id"] / "reference.png").exists()
+def _brief(ep: Episode, s: dict, recipe: str) -> str:
     frames = s["frames"]
-    return f"""Build this shot. It runs {frames} frames ({frames / FPS:.1f} s) at 30 fps, under this narration:
+    ref = ep.dir / "cinema" / s["id"] / "reference.png"
+    return f"""SHOT: {frames} frames ({frames / FPS:.1f} s) at 30 fps, under this narration:
 "{s['say']}"
 
 BRIEF
 {s['brief']}
 
-{"reference.png in this folder is the agreed look (made by an image model, so it has no text): match its composition, light and palette, and add the brief's text yourself." if ref else "There is no reference image: build to the brief."}
+{f"REFERENCE: {ref} is the agreed look (made by an image model, so it has no text). Read it, then match its composition, light and palette, and add the brief's text yourself." if ref.exists() else "No reference image: build to the brief."}
+{f"PHOTOS: the episode's photos are in {ep.dir / 'media'}, if the brief needs a real photo on a print or screen (kit.image_plane / kit.sheet(image=...))." if (ep.dir / 'media').exists() else ""}
+{"RECIPE IT BORROWS FROM (written for Cycles and 4K: take its structure and its warnings, not its render settings)" + chr(10) + recipe if recipe else ""}"""
 
-HOUSE RULES
-{RULES}
 
-HOW
-1. Write build.py here. It must start:
-     import os, sys; sys.path.insert(0, os.environ["CINEMA_KIT"]); import kit
-     s = kit.start()
-   and end with kit.done(bloom=..., grain=..., vignette=..., warmth=...). In between, build the set, lights,
-   camera move and text, with the toolkit below where it fits and plain bpy (Blender 5) where it doesn't.
-   Keep it under ~250 lines. Use kit.FRAMES for the shot's length. Put every move on keyframes.
-2. Test: run  python -m longform.cinema still . <frame>  (the hero moment; it prints the render time,
-   the in-frame check and the path of a small preview JPEG). Read the preview and compare it with
-   {"reference.png and " if ref else ""}the brief: layout, every word spelled right and readable, light direction,
-   haze, nothing missing, nothing lost in black. Also look at frame 1 and the last frame once, as the
-   camera move can push things out of shot.
-3. Fix and test again. You have {FIX_ROUNDS + 1} test runs in all; the command tells you how many are left.
-4. Finish by replying with one line of JSON: {{"ok": true, "notes": "..."}} when the shot is right, or
-   {{"ok": false, "notes": "why"}} if it can't be made to work (the beat then keeps its normal visuals).
-Do not render the animation yourself: that happens after you finish.
-The episode's photos are in {ep.dir / 'media'} if the brief needs a real photo on a print or screen
-(kit.image_plane / kit.sheet(image=...)).
+WRITE = """Write build.py for this shot. Reply with the whole script in one ```python block and nothing else."""
 
-TOOLKIT (blender/kit.py)
-{_kit_api()}
-Font roles for kit.text(font=...): title, serif, ui, display, heavy, tall, hand, type.
+REVIEW = """Here is build.py and its test: {sheet} shows the hero frame {mid} on top, and frames 1 and {last}
+below.{refline} In-frame check: {check}
 
-{"RECIPE IT BORROWS FROM (a proven shot from the cinema skill, written for Cycles and 4K: take its structure and its warnings, not its render settings)" + chr(10) + recipe if recipe else ""}"""
+Compare with the brief: layout, every word spelled right and readable, light direction, haze, nothing missing,
+nothing lost in black, nothing pushed out of shot by the camera move.
+- If the shot is right, reply with exactly: OK
+- Otherwise reply with edits to build.py, as one or more blocks of
+<<<<<<< SEARCH
+(lines copied exactly from build.py)
+=======
+(their replacement)
+>>>>>>> REPLACE
+  and nothing else. Change only what is wrong.{last_round}
+
+build.py:
+```python
+{script}
+```"""
+
+FIX = """build.py failed in Blender:
+{error}
+
+Reply with edits to build.py that fix it, as one or more blocks of
+<<<<<<< SEARCH
+(lines copied exactly from build.py)
+=======
+(their replacement)
+>>>>>>> REPLACE
+and nothing else.
+
+build.py:
+```python
+{script}
+```"""
+
+
+def _code(text: str) -> str:
+    m = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
+    return max(m, key=len).strip() + "\n" if m else ""
+
+
+def _apply_edits(script: str, text: str) -> str | None:
+    """Apply SEARCH/REPLACE blocks; None if a block's SEARCH text isn't in the script exactly once
+    (a full script in a code block is taken as a rewrite)."""
+    blocks = re.findall(r"<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n?>>>>>>> REPLACE", text, re.S)
+    if not blocks:
+        return _code(text) or None
+    for old, new in blocks:
+        if script.count(old) != 1:
+            return None
+        script = script.replace(old, new)
+    return script
 
 
 def blender_cmd(script: Path) -> list:
@@ -299,45 +344,61 @@ def run_blender(shot_dir: Path, mode: str, out: str, frame: int = 0, timeout: in
                           text=True, timeout=timeout)
 
 
-def still(shot_dir: Path, frame: int | None):
-    """A test frame (the command Claude runs): renders, prints the time, the in-frame check and a
-    small preview to look at, and counts the test runs."""
-    shot_dir = shot_dir.resolve()
-    meta = json.loads((shot_dir / "shot.json").read_text())
-    used = meta.get("tests", 0)
-    if used > FIX_ROUNDS:
-        print("No test runs left. Finish now with your JSON line.")
-        return
-    frame = frame or meta["frames"] // 2
-    out = shot_dir / "tests" / f"t{used + 1}_f{frame:04d}.png"
-    out.parent.mkdir(exist_ok=True)
-    t0 = time.time()
+def _test_frame(shot_dir: Path, frame: int, out: Path) -> tuple:
+    """One frame: (ok, in-frame check, error text)."""
     r = run_blender(shot_dir, "still", str(out), frame, timeout=900)
-    secs = time.time() - t0
-    meta["tests"] = used + 1
-    (shot_dir / "shot.json").write_text(json.dumps(meta, indent=1))
     log = r.stdout + r.stderr
     check = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("IN_FRAME_CHECK")), "not run")
     if r.returncode or not out.exists():
-        err = "\n".join(ln for ln in log.splitlines() if "Error" in ln or "Traceback" in ln or ln.startswith("  "))[-2500:]
-        print(f"build.py failed (exit {r.returncode}):\n{err or log[-2500:]}")
-    else:
-        prev = out.with_suffix(".jpg")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-vf", "scale=960:-2", "-q:v", "4", str(prev)], check=False)
-        print(f"Frame {frame} rendered in {secs:.0f}s (Blender start-up included).\nIn-frame check: {check}\nPreview: {prev}")
-    print(f"Test runs left: {FIX_ROUNDS + 1 - meta['tests']}")
+        err = "\n".join(ln for ln in log.splitlines() if "Error" in ln or "Traceback" in ln or ln.startswith("  "))
+        return False, check, (err or log)[-2500:]
+    return True, check, ""
 
 
-def _claude(prompt: str, cwd: Path) -> dict:
-    """One shot's Claude Code session on the subscription (never the API key): lean system prompt,
-    four tools, a turn cap. Returns the result event."""
+def test(shot_dir: Path, frames: int, n: int) -> dict:
+    """Test round n: frames 1, the middle and the last, and one small contact sheet of them to look at
+    (the middle one large, so text can be read)."""
+    shot_dir = shot_dir.resolve()
+    tdir = shot_dir / "tests"
+    tdir.mkdir(exist_ok=True)
+    mid, last = frames // 2, frames
+    pngs = {}
+    for f in (mid, 1, last):
+        out = tdir / f"t{n}_f{f:04d}.png"
+        ok, check, err = _test_frame(shot_dir, f, out)
+        if not ok:
+            return {"ok": False, "error": err}
+        pngs[f] = out
+        if f == mid:
+            hero_check = check
+    sheet = tdir / f"t{n}_sheet.jpg"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(pngs[mid]), "-i", str(pngs[1]), "-i", str(pngs[last]),
+                    "-filter_complex", "[0]scale=960:540[m];[1]scale=480:270[a];[2]scale=480:270[b];"
+                                       "[a][b]hstack[r];[m][r]vstack", "-q:v", "4", str(sheet)], check=True)
+    return {"ok": True, "check": hero_check, "sheet": sheet, "mid": mid, "last": last}
+
+
+def still(shot_dir: Path, frame: int | None):
+    """By hand: one test frame of a shot folder, with its in-frame check."""
+    shot_dir = shot_dir.resolve()
+    meta = json.loads((shot_dir / "shot.json").read_text())
+    frame = frame or meta["frames"] // 2
+    out = shot_dir / "tests" / f"manual_f{frame:04d}.png"
+    out.parent.mkdir(exist_ok=True)
+    ok, check, err = _test_frame(shot_dir, frame, out)
+    print(f"{out}\nIn-frame check: {check}" if ok else f"build.py failed:\n{err}")
+
+
+def _ask(prompt: str, cwd: Path, images: bool) -> dict:
+    """One short Claude Code call on the subscription (never the API key): a fresh, small context each
+    time, the fixed system prompt first (so it's cached across calls), and only the Read tool, to look
+    at images. Returns the result event."""
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
-    env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
-    tools = "Bash,Read,Write,Edit"
+    tools = ["--tools", "Read", "--allowedTools", "Read"] if images else ["--tools", ""]
     cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json", "--model", MODEL,
-           "--system-prompt", SYSTEM, "--tools", tools, "--allowedTools", tools,
-           "--max-turns", str(MAX_TURNS), "--no-session-persistence", "--strict-mcp-config"]
-    r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=3600,
+           "--system-prompt", _system(), *tools, "--max-turns", "4" if images else "1",
+           "--no-session-persistence", "--strict-mcp-config"]
+    r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=1800,
                        encoding="utf-8", errors="replace")
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
@@ -348,14 +409,6 @@ def _claude(prompt: str, cwd: Path) -> dict:
 def _limited(res: dict) -> bool:
     text = str(res.get("result", "")) + str(res.get("errors", ""))
     return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|resets? at", text, re.I))
-
-
-def _verdict(res: dict) -> dict:
-    m = re.findall(r"\{[^{}]*\"ok\"[^{}]*\}", str(res.get("result", "")))
-    try:
-        return json.loads(m[-1]) if m else {"ok": False, "notes": "no verdict"}
-    except ValueError:
-        return {"ok": False, "notes": "unreadable verdict"}
 
 
 def finish_filter(shot_dir: Path) -> str:
@@ -398,9 +451,82 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
     return clip
 
 
+class _Usage:
+    """Adds up the calls of one shot."""
+    KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+
+    def __init__(self):
+        self.calls, self.cost, self.tokens = 0, 0.0, dict.fromkeys(self.KEYS, 0)
+
+    def add(self, res: dict):
+        self.calls += 1
+        self.cost += res.get("total_cost_usd") or 0
+        for k in self.KEYS:
+            self.tokens[k] += (res.get("usage") or {}).get(k) or 0
+
+
+def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: bool) -> str | None:
+    """A call, waiting out usage limits (checked every 30 minutes). The reply text, or None."""
+    while True:
+        res = _ask(prompt, cwd, images)
+        usage.add(res)
+        if _limited(res) and wait_for_limits:
+            print(f"  usage limit reached ({str(res.get('result', ''))[:160]}); waiting 30 minutes", flush=True)
+            time.sleep(1800)
+            continue
+        if res.get("is_error"):
+            print(f"  Claude call failed: {str(res.get('result', ''))[:300]}", flush=True)
+            return None
+        return str(res.get("result") or "")
+
+
+def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage, wait: bool) -> tuple:
+    """Write, test, review/fix, up to FIX_ROUNDS fixes. Returns (ok, notes, test rounds)."""
+    brief = _brief(ep, s, recipe)
+    ref = shot_dir / "reference.png"
+    reply = _call(f"{brief}\n\n{WRITE}", shot_dir, ref.exists(), usage, wait)
+    script = _code(reply or "")
+    if not script:
+        return False, "no script written", 0
+    for n in range(1, FIX_ROUNDS + 2):
+        (shot_dir / "build.py").write_text(script, encoding="utf-8")
+        t = test(shot_dir, s["frames"], n)
+        last_round = n > FIX_ROUNDS
+        if not t["ok"]:
+            if last_round:
+                return False, "still fails in Blender: " + t["error"][-200:], n
+            reply = _call(f"{brief}\n\n" + FIX.format(error=t["error"], script=script), shot_dir, False, usage, wait)
+        else:
+            refline = f" {ref} is the reference." if ref.exists() else ""
+            reply = _call(f"{brief}\n\n" + REVIEW.format(
+                sheet=t["sheet"], mid=t["mid"], last=t["last"], refline=refline, check=t["check"], script=script,
+                last_round=("\nThis is the last look: reply OK only if it is good enough to air; otherwise reply "
+                            "with one line starting NO: and the reason." if last_round else "")),
+                shot_dir, True, usage, wait)
+            if reply is None:
+                return False, "review failed", n
+            if reply.strip().upper().startswith("OK"):
+                return True, "", n
+            if last_round or reply.strip().upper().startswith("NO"):
+                return False, reply.strip()[:300], n
+        if reply is None:
+            return False, "fix failed", n
+        fixed = _apply_edits(script, reply)
+        if fixed is None:   # edits that don't apply: ask once for the whole script instead
+            reply = _call(f"{brief}\n\nYour edits did not match build.py. Reply with the whole corrected script "
+                          f"in one ```python block.\n\nYour edits:\n{reply}\n\nbuild.py:\n```python\n{script}```",
+                          shot_dir, False, usage, wait)
+            fixed = _code(reply or "")
+            if not fixed:
+                return False, "edits could not be applied", n
+        script = fixed
+    return False, "out of rounds", FIX_ROUNDS + 1
+
+
 def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
-    """Every planned shot that has no clip yet: Claude builds and tests it, then it is rendered.
-    A usage limit pauses here until it resets (checked every 30 minutes), rather than failing."""
+    """Every planned shot that has no clip yet: Claude writes it, the code tests it and shows Claude the
+    frames, Claude approves or sends edits; then it is rendered. Each Claude call is short and starts fresh,
+    so no call re-reads a long session."""
     plan_ = ep.load("cinema/plan.json")
     recipes = {r[0].lower(): r[3] for r in _recipes()}
     results = ep.load("cinema/results.json") if ep.has("cinema/results.json") else {}
@@ -410,31 +536,20 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         shot_dir = ep.path("cinema", s["id"], "shot.json").parent
         if (shot_dir / "clip.mp4").exists() or results.get(s["id"], {}).get("ok") is False:
             continue
-        (shot_dir / "shot.json").write_text(json.dumps({"frames": s["frames"], "tests": 0}, indent=1))
-        prompt = _prompt(ep, s, recipes.get(s.get("recipe", "").lower(), ""))
+        (shot_dir / "shot.json").write_text(json.dumps({"frames": s["frames"]}, indent=1))
         print(f"== {s['id']} {s['title']} ({s['frames'] / FPS:.1f}s)", flush=True)
-        while True:
-            t0 = time.time()
-            res = _claude(prompt, shot_dir)
-            if _limited(res) and wait_for_limits:
-                print(f"  usage limit reached ({str(res.get('result', ''))[:160]}); waiting 30 minutes", flush=True)
-                time.sleep(1800)
-                (shot_dir / "shot.json").write_text(json.dumps({"frames": s["frames"], "tests": 0}, indent=1))
-                continue
-            break
-        verdict = _verdict(res)
-        usage = res.get("usage") or {}
-        entry = {"title": s["title"], "ok": bool(verdict.get("ok")), "notes": str(verdict.get("notes", ""))[:400],
-                 "turns": res.get("num_turns"), "minutes": round((time.time() - t0) / 60, 1),
-                 "cost_usd_equivalent": res.get("total_cost_usd"),
-                 "tokens": {k: usage.get(k) for k in ("input_tokens", "cache_read_input_tokens",
-                                                      "cache_creation_input_tokens", "output_tokens")},
-                 "tests": json.loads((shot_dir / "shot.json").read_text()).get("tests", 0)}
-        print(f"  Claude: {entry['ok']} in {entry['turns']} turns, {entry['minutes']} min, {entry['tests']} test runs, "
-              f"~${entry['cost_usd_equivalent'] or 0:.2f} API-equivalent: {entry['notes'][:200]}", flush=True)
-        if entry["ok"] and (shot_dir / "build.py").exists():
-            clip = render_shot(ep, s)
-            entry["ok"] = bool(clip)
+        t0, usage = time.time(), _Usage()
+        ok, notes, rounds = _build_one(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(),
+                                       usage, wait_for_limits)
+        entry = {"title": s["title"], "ok": ok, "notes": notes, "calls": usage.calls, "tests": rounds,
+                 "minutes": round((time.time() - t0) / 60, 1), "cost_usd_equivalent": round(usage.cost, 3),
+                 "tokens": usage.tokens}
+        print(f"  Claude: {ok} after {rounds} test rounds, {usage.calls} calls, {entry['minutes']} min, "
+              f"{usage.tokens['input_tokens'] + usage.tokens['cache_read_input_tokens'] + usage.tokens['cache_creation_input_tokens']} "
+              f"tokens read, {usage.tokens['output_tokens']} written, ~${usage.cost:.2f} API-equivalent"
+              + (f": {notes[:200]}" if notes else ""), flush=True)
+        if ok:
+            entry["ok"] = bool(render_shot(ep, s))
         results[s["id"]] = entry
         ep.save("cinema/results.json", results)
     done = [k for k, v in results.items() if v.get("ok")]

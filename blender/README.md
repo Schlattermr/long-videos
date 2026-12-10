@@ -7,8 +7,9 @@ PC (a GitHub self-hosted runner), because GitHub's machines have no GPU.
 ```
 prepare (cloud)     one Claude call picks the stretches of narration that get a shot and writes their
                     briefs; Cloudflare paints a reference frame for each  → cinema/plan.json
-blender (your PC)   per shot, a short Claude Code session writes build.py with kit.py, renders test
-                    frames, compares them with the reference, fixes (at most 2 rounds); then Blender
+blender (your PC)   per shot, one short Claude call writes build.py with kit.py; the code renders test
+                    frames; another short call checks them against the reference and answers OK or
+                    small edits (at most 2 rounds); then Blender
                     renders it on the GPU (EEVEE) → cinema/<shot>/clip.mp4
 render (cloud)      the 12 machines render every beat as before, the shots' beats included
 finish (cloud)      each delivered shot replaces its beats' picture; a missing or failed shot simply
@@ -43,15 +44,16 @@ times a PC.
 |---|---|---|
 | `CINEMA_SHOTS` | 0 in the workflow (off) | shots per episode |
 | `CINEMA_MODEL` | sonnet | the model that builds shots |
-| `CINEMA_FIX_ROUNDS` | 2 | test frames after the first |
+| `CINEMA_FIX_ROUNDS` | 2 | fix rounds after the first test |
 | `CINEMA_MIN_S` / `CINEMA_MAX_S` | 6 / 12 | a shot's length in seconds |
 | `CINEMA_IMAGES` | 12 | Cloudflare reference frames per episode at most (~1,200 of the free 10,000 daily neurons) |
-| `CINEMA_MAX_TURNS` | 40 | Claude Code turns per shot at most |
 
 ## What it costs
 
-Each shot's Claude session is logged in `cinema/results.json` and the job's log: turns, minutes,
-test frames, tokens and the API-equivalent cost. The sessions run on your subscription
+Each shot is about 3-5 short Claude calls, each starting fresh with a small prompt (the fixed rules and
+toolkit list come first, so later calls read them from the cache). Nothing re-reads a long session.
+Each shot is logged in `cinema/results.json` and the job's log: calls, test rounds, minutes, tokens
+and the API-equivalent cost. The calls run on your subscription
 (`CLAUDE_CODE_OAUTH_TOKEN`), never your API key; if a usage limit is reached the job waits for it to
 reset (up to 3 days) instead of failing. claude.ai → Settings → Usage shows the effect on your plan.
 
