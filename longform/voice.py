@@ -29,7 +29,8 @@ from xml.sax.saxutils import escape
 
 import requests
 
-from .config import (BEAT_GAP, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY, ELEVENLABS_VOICE_ID,
+from . import delivery
+from .config import (BEAT_GAP, DELIVERY_TAGS, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY, ELEVENLABS_VOICE_ID,
                      MAX_PAUSE, RATE, TTS_PROVIDER, VOICE)
 from .episode import Episode, beat_id
 
@@ -77,8 +78,14 @@ _used_lock = threading.Lock()
 def _alignment_words(alignment: dict) -> list:
     """ElevenLabs' per-character times as [(word, start_seconds)]: one entry for each run of non-space
     characters, as the script's own words split, so the beats line up word for word."""
-    words, cur, t0 = [], [], 0.0
+    words, cur, t0, depth = [], [], 0.0, 0
     for ch, start in zip(alignment.get("characters") or [], alignment.get("character_start_times_seconds") or []):
+        if ch == "[" or depth:   # an audio tag ([short pause]) is performed, not spoken: no word, whether or not the alignment lists it
+            if cur:
+                words.append(("".join(cur), t0))
+                cur = []
+            depth = max(0, depth + (ch == "[") - (ch == "]"))
+            continue
         if ch.isspace():
             if cur:
                 words.append(("".join(cur), t0))
@@ -313,7 +320,7 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
 
 
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
-                  before: str = "", after: str = "") -> list:
+                  before: str = "", after: str = "", spoken: list = None) -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
     start of each beat's first word into one file per beat. Returns each beat's length and its
     words with their times from the start of the beat (so pictures can land on a word)."""
@@ -321,7 +328,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     words = []
     for attempt in range(1 if TTS_PROVIDER == "elevenlabs" else 4):   # ElevenLabs bills each request: no blind retries
         try:
-            words = _take_words(" ".join(texts), take, voice, before, after)
+            words = _take_words(" ".join(spoken or texts), take, voice, before, after)   # spoken: the same beats with audio tags
             if take.stat().st_size > 1000 and words:
                 break
         except TTSFatal:
@@ -360,7 +367,9 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     eleven = TTS_PROVIDER == "elevenlabs"
     voice = ELEVENLABS_VOICE_ID if eleven else (script.get("voice") or VOICE)   # a script's own voice names an Edge voice
     # What a voiced beat is stamped with: change the voice, model or settings and the episode is voiced again.
+    tags_on = eleven and DELIVERY_TAGS and ELEVENLABS_MODEL in delivery.MODELS
     tag = (f"eleven {voice} {ELEVENLABS_MODEL} speed{ELEVENLABS_SPEED} stability{ELEVENLABS_STABILITY} take pause{MAX_PAUSE}"
+           + (" tags" if tags_on else "")
            if eleven else f"{voice} {RATE} take pause{MAX_PAUSE}")
     beat_tag = f"eleven {voice} {ELEVENLABS_MODEL}" if eleven else f"{voice} {RATE}"
     chapters = {}
@@ -373,6 +382,7 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             chapters.setdefault(ci, []).append((bid, text))
     if TTS_PROVIDER in ("edge", "elevenlabs"):
         order, fatal = list(chapters), []
+        tagged = delivery.tag_chapters(ep, chapters) if tags_on else {}   # {beat id: its text with audio tags}
 
         def around(ci):   # the narration either side of a chapter, so ElevenLabs keeps its tone across the cut
             i = order.index(ci)
@@ -388,7 +398,8 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             try:
                 before, after = around(ci) if eleven else ("", "")
                 secs = voice_chapter([t for _, t in items], [ep.path("audio", b + ".wav") for b, _ in items], voice,
-                                     ep.dir / "audio", name=f"take-{ci:02d}", before=before, after=after)
+                                     ep.dir / "audio", name=f"take-{ci:02d}", before=before, after=after,
+                                     spoken=[tagged.get(b, t) for b, t in items])
                 return ci, items, key, secs
             except TTSFatal as e:
                 fatal.append(e)
@@ -398,11 +409,11 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
                 return ci, items, key, None
         jobs = []
         for ci, items in chapters.items():
-            key = hashlib.sha1(json.dumps([tag, items]).encode()).hexdigest()[:12]
+            key = hashlib.sha1(json.dumps([tag, items, [tagged.get(b) for b, _ in items]]).encode()).hexdigest()[:12]
             if not all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
                 jobs.append((ci, items, key))
         if eleven and jobs:
-            need = sum(len(" ".join(t for _, t in items)) for _, items, _ in jobs)
+            need = sum(len(" ".join(tagged.get(b, t) for b, t in items)) for _, items, _ in jobs)
             left = eleven_remaining()
             print(f"ElevenLabs: {need:,} characters to voice" + (f", {left[0]:,} left this month" if left else ""), flush=True)
             if left and need > left[0]:

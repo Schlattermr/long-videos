@@ -15,8 +15,9 @@ from unittest import mock
 os.environ.update(TTS_PROVIDER="elevenlabs", ELEVENLABS_API_KEY="test-key", ELEVENLABS_VOICE_ID="voiceX",
                   ELEVENLABS_MODEL="eleven_v4", EPISODES_DIR=tempfile.mkdtemp(prefix="eps-"))
 os.environ.pop("MAX_PAUSE", None)
+os.environ["DELIVERY_TAGS"] = "0"   # the tag tests below switch them on; the rest must never reach for Claude
 
-from longform import voice  # noqa: E402
+from longform import delivery, voice  # noqa: E402
 from longform.episode import Episode  # noqa: E402
 
 
@@ -135,7 +136,7 @@ class ElevenLabsTests(unittest.TestCase):
         words = ep.load("audio/timing.json")["c00b000"]["words"]
         gap = words[3][1] - words[2][1]
         self.assertAlmostEqual(gap, 0.3 + voice.MAX_PAUSE, delta=0.2)   # the 1.5 s silence is cut to MAX_PAUSE
-        self.assertLess(gap, 1.2)
+        self.assertLess(gap, 1.5)   # uncut it would be 1.8
 
     def test_chapters_carry_context_across_the_cut(self):
         ep = make_episode("ctx", [["First chapter ends here."], ["Second chapter starts."]])
@@ -228,6 +229,70 @@ class ElevenLabsTests(unittest.TestCase):
             self.run_episode(ep, calls)
         self.assertEqual(len(calls.posts), 2)
         self.assertEqual(calls.posts[1]["json"]["voice_settings"]["speed"], 1.1)
+
+
+class AudioTagTests(unittest.TestCase):
+    def setUp(self):
+        self.sleep = mock.patch.object(voice.time, "sleep").start()
+        mock.patch.object(voice, "DELIVERY_TAGS", True).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def run_episode(self, ep, calls):
+        with mock.patch.object(voice.requests, "post", calls.post), mock.patch.object(voice.requests, "get", calls.get):
+            return voice.voice_episode(ep)
+
+    def test_tags_are_never_word_timings_whether_or_not_the_alignment_lists_them(self):
+        listed = voice._alignment_words(alignment("Hello [short pause] there friend.", [0, .1, .2, .3, .4, .5]))
+        self.assertEqual([w for w, _ in listed], ["Hello", "there", "friend."])
+        unlisted = voice._alignment_words(alignment("Hello there friend.", [0, .3, .6]))
+        self.assertEqual([w for w, _ in unlisted], ["Hello", "there", "friend."])
+
+    def test_only_a_faithful_sparse_allowed_tagging_is_kept(self):
+        plain = "Blockbuster said no. Then the board changed its mind about everything that mattered that year."
+        self.assertTrue(delivery._ok(plain, "Blockbuster said no. [short pause] Then the board changed its mind about everything that mattered that year."))
+        self.assertFalse(delivery._ok(plain, "Blockbuster said no. [short pause] Then the board changed its mind."), "words must not change")
+        self.assertFalse(delivery._ok(plain, "[laughs] Blockbuster said no. Then the board changed its mind about everything that mattered that year."), "only the allowed tags")
+        self.assertFalse(delivery._ok(plain, "[pause] Blockbuster [pause] said [pause] no. [pause] Then the board changed its mind about everything that mattered that year."), "too many")
+
+    def test_tagged_text_is_sent_while_beats_stay_plain_and_are_cut_on_the_script_words(self):
+        ep = make_episode("tags", [["Hello there friend.", "This is beat two."]])
+        ask = mock.patch.object(delivery.llm, "ask_json", return_value={"lines": [
+            {"line": 0, "say": "Hello there friend."}, {"line": 1, "say": "[short pause] This is beat two."}]}).start()
+        calls = Calls()
+        timing = self.run_episode(ep, calls)
+        self.assertEqual(calls.posts[0]["json"]["text"], "Hello there friend. [short pause] This is beat two.")
+        self.assertEqual(timing["c00b001"]["text"], "This is beat two.", "captions and descriptions read the plain line")
+        self.assertEqual([w for w, _ in timing["c00b001"]["words"]], ["This", "is", "beat", "two."])
+        self.assertEqual(ep.load("script.json")["chapters"][0]["beats"][1]["say"], "This is beat two.")
+        self.run_episode(ep, calls)
+        self.assertEqual((len(calls.posts), ask.call_count), (1, 1), "voiced once, and Claude asked once")
+        ask.return_value = {"lines": []}
+        ep.save("audio/timing.json", {})   # voice it all again: the saved tags are reused, not asked for again
+        self.run_episode(ep, calls)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(calls.posts[1]["json"]["text"], calls.posts[0]["json"]["text"])
+
+    def test_a_failed_or_unfaithful_tagging_voices_the_line_plain(self):
+        ep = make_episode("tagsfail", [["Hello there friend.", "This is beat two."]])
+        mock.patch.object(delivery.llm, "ask_json", return_value={"lines": [
+            {"line": 0, "say": "[laughs] Hello there friend."}, {"line": 1, "say": "This was beat two."}]}).start()
+        calls = Calls()
+        self.run_episode(ep, calls)
+        self.assertEqual(calls.posts[0]["json"]["text"], "Hello there friend. This is beat two.")
+        ep2 = make_episode("tagsdown", [["Hello there friend."]])
+        mock.patch.object(delivery.llm, "ask_json", side_effect=RuntimeError("no Claude")).start()
+        calls2 = Calls()
+        self.run_episode(ep2, calls2)
+        self.assertEqual(calls2.posts[0]["json"]["text"], "Hello there friend.")
+
+    def test_models_without_tags_never_get_them(self):
+        ep = make_episode("tagsold", [["Hello there friend."]])
+        ask = mock.patch.object(delivery.llm, "ask_json").start()
+        calls = Calls()
+        with mock.patch.object(voice, "ELEVENLABS_MODEL", "eleven_multilingual_v2"):
+            self.run_episode(ep, calls)
+        ask.assert_not_called()
+        self.assertEqual(calls.posts[0]["json"]["text"], "Hello there friend.")
 
 
 if __name__ == "__main__":

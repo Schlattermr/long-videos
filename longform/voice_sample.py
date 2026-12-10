@@ -9,6 +9,9 @@ conversion as the pipeline's own narration, so two providers compare fairly:
   TTS_PROVIDER=edge        python -m longform.voice_sample --file para.txt --out edge.wav
   TTS_PROVIDER=elevenlabs  ELEVENLABS_API_KEY=... ELEVENLABS_VOICE_ID=... python -m longform.voice_sample --file para.txt --out eleven.wav
 
+Audio tags work here too, written by hand: "[short pause] But then the board said no." (eleven_v4 / eleven_v3
+only; the pipeline adds its own tags at voicing time, see longform/delivery.py).
+
 With ElevenLabs, a paragraph of ~1,000 characters is a minute of audio and costs 1,000 of the plan's
 75,000 a month; try eleven_v4 against eleven_v3 (ELEVENLABS_MODEL) and a few stability values
 (ELEVENLABS_STABILITY) on the same paragraph before picking one.

@@ -37,7 +37,9 @@ VOICE = os.getenv("VOICE", "en-US-ChristopherNeural")   # chosen from samples: s
 RATE = os.getenv("TTS_RATE", "+15%")  # quicker than the voice's default pace
 BEAT_GAP = float(os.getenv("BEAT_GAP", "0.2"))        # silence after a beat voiced on its own (Azure)
 CHAPTER_GAP = float(os.getenv("CHAPTER_GAP", "0.4"))  # extra silence after a chapter card
-MAX_PAUSE = float(os.getenv("MAX_PAUSE", "0.7" if TTS_PROVIDER == "elevenlabs" else "0.42"))   # the longest silence left between sentences (Edge leaves ~0.8 s; ElevenLabs' pauses are natural, so less is cut)
+MAX_PAUSE = float(os.getenv("MAX_PAUSE", "1.0" if TTS_PROVIDER == "elevenlabs" else "0.42"))   # the longest silence left between sentences (Edge leaves ~0.8 s; ElevenLabs' pauses are natural, and 1.0 leaves room for a deliberate [pause] tag)
+
+DELIVERY_TAGS = (os.getenv("DELIVERY_TAGS") or "1").lower() not in ("0", "false", "no", "off")   # audio tags in the narration (eleven_v4 / eleven_v3)
 
 # ElevenLabs. The voice ID is under elevenlabs.io > Voices (a library voice must be added to your voices first).
 ELEVENLABS_VOICE_ID = (os.getenv("ELEVENLABS_VOICE_ID") or "").strip()
