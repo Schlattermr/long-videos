@@ -606,15 +606,24 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             refline = f" {ref} is the reference." if ref.exists() else ""
             reply = _call(f"{brief}\n\n" + REVIEW.format(
                 sheet=t["sheet"], mid=t["mid"], last=t["last"], refline=refline, check=t["check"], script=script,
-                last_round=("\nThis is the last look: reply OK only if it is good enough to air; otherwise reply "
-                            "with one line starting NO: and the reason." if last_round else "")),
+                last_round=("\nThis is the last look. Good enough to air: reply OK. Not fit to air at all: one line starting "
+                            "NO: and the reason. Small faults only: edits, which are applied without another look."
+                            if last_round else "")),
                 shot_dir, True, usage, wait)
             if reply is None:
                 return False, "review failed", n
             if reply.strip().upper().startswith("OK"):
                 return True, "", n
-            if last_round or reply.strip().upper().startswith("NO"):
+            if reply.strip().upper().startswith("NO"):
                 return False, reply.strip()[:300], n
+            if last_round:   # fixes on the last look: keep them if they still render cleanly, else the last good one
+                fixed = _apply_edits(script, reply)
+                if fixed:
+                    (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
+                    if test(shot_dir, s["frames"], n + 1)["ok"]:
+                        return True, "last fixes applied without another look", n + 1
+                (shot_dir / "build.py").write_text(script, encoding="utf-8")
+                return True, "approved with small faults left (Claude's last fixes didn't apply)", n
         if reply is None:
             return False, "fix failed", n
         fixed = _apply_edits(script, reply)
