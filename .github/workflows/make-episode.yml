@@ -274,6 +274,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.blender.result != 'skipped'
         continue-on-error: true   # no shots delivered: the beats keep their normal visuals
+        # Uploaded from episodes/*/cinema/..., so stored as <slug>/cinema/...: extract into episodes/.
         with: {name: cinema, path: episodes}
       - name: Check the rendered segments arrived
         run: |

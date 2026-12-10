@@ -229,7 +229,7 @@ light and move. Keep the rules of the original request:
 
 {user}
 
-Reply with JSON only: {{{{"shots": [{{{{"index": <number>, "beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "...", "set": "...", "move": "..."}}}}]}}}}""",
+Reply with JSON only: {{"shots": [{{"index": <number>, "beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "...", "set": "...", "move": "..."}}]}}""",
                            max_tokens=min(4000 + 500 * len(clashes), 64000))
         for s in fix.get("shots") or []:
             k = s.get("index")
@@ -428,13 +428,18 @@ def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 360
            "CINEMA_RANGE": f"{frames[0]}-{frames[1]}" if frames else ""}
     with GPU:
         return subprocess.run(blender_cmd(shot_dir / "build.py"), env=env, cwd=shot_dir, capture_output=True,
-                              text=True, timeout=timeout)
+                              text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
     """Test frames in one Blender run (one turn on the GPU): (ok, in-frame check, error text)."""
-    r = run_blender(shot_dir, "still", str(pattern), ",".join(str(f) for f in frames), timeout=900)
-    log = r.stdout + r.stderr
+    for f in frames:   # a frame left over from an earlier run must not pass for a new one
+        Path(str(pattern).replace("####", f"{f:04d}")).unlink(missing_ok=True)
+    try:
+        r = run_blender(shot_dir, "still", str(pattern), ",".join(str(f) for f in frames), timeout=1200)
+    except subprocess.TimeoutExpired:
+        return False, "not run", "Blender took over 20 minutes for 3 test frames: the scene is far too heavy."
+    log = (r.stdout or "") + (r.stderr or "")
     check = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("IN_FRAME_CHECK")), "not run")
     missing = [f for f in frames if not Path(str(pattern).replace("####", f"{f:04d}")).exists()]
     if r.returncode or missing:
@@ -456,9 +461,13 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
         return {"ok": False, "error": err}
     png = {f: Path(str(pattern).replace("####", f"{f:04d}")) for f in (mid, 1, last)}
     sheet = tdir / f"t{n}_sheet.jpg"
+    sheet.unlink(missing_ok=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(png[mid]), "-i", str(png[1]), "-i", str(png[last]),
                     "-filter_complex", "[0]scale=960:540[m];[1]scale=480:270[a];[2]scale=480:270[b];"
-                                       "[a][b]hstack[r];[m][r]vstack", "-q:v", "4", str(sheet)], check=True)
+                                       "[a][b]hstack[r];[m][r]vstack", "-q:v", "4", str(sheet)],
+                   capture_output=True)
+    if not sheet.exists():
+        return {"ok": False, "error": "the test frames could not be read (empty or broken images)"}
     return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last}
 
 
@@ -478,12 +487,20 @@ def _ask(prompt: str, cwd: Path, images: bool) -> dict:
     time, the fixed system prompt first (so it's cached across calls), and only the Read tool, to look
     at images. Returns the result event."""
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
-    tools = ["--tools", "Read", "--allowedTools", "Read"] if images else ["--tools", ""]
+    # The system prompt goes in a file: on Windows claude is often claude.cmd, and cmd.exe breaks long,
+    # multi-line arguments. Same text every time, so it is still cached.
+    sp = Path(cwd) / "_system.txt"
+    sp.write_text(_system(), encoding="utf-8")
     cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json", "--model", MODEL,
-           "--system-prompt", _system(), *tools, "--max-turns", "4" if images else "1",
-           "--no-session-persistence", "--strict-mcp-config"]
-    r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=1800,
-                       encoding="utf-8", errors="replace")
+           "--system-prompt-file", str(sp), "--tools", "Read", "--allowedTools", "Read",
+           "--max-turns", "4" if images else "2", "--no-session-persistence", "--strict-mcp-config"]
+    try:
+        r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=1800,
+                           encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return {"is_error": True, "result": "the claude command was not found on this machine"}
+    except subprocess.TimeoutExpired:
+        return {"is_error": True, "result": "the Claude call took over 30 minutes"}
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -492,7 +509,7 @@ def _ask(prompt: str, cwd: Path, images: bool) -> dict:
 
 def _limited(res: dict) -> bool:
     text = str(res.get("result", "")) + str(res.get("errors", ""))
-    return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|resets? at", text, re.I))
+    return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|hit your limit|resets? at", text, re.I))
 
 
 def finish_filter(shot_dir: Path) -> str:
@@ -617,6 +634,18 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
     frames, Claude approves or sends edits; then it is rendered. Each Claude call is short and starts fresh,
     so no call re-reads a long session. Rendering runs in the background, so Claude works on the next shot
     while the GPU renders the last one."""
+    missing = [name for name, ok in (
+        ("claude (npm install -g @anthropic-ai/claude-code)", shutil.which("claude")),
+        ("ffmpeg (winget install Gyan.FFmpeg)", shutil.which("ffmpeg") and shutil.which("ffprobe")),
+        ("Blender (set the BLENDER_EXE repository variable to blender.exe's full path)",
+         Path(blender_cmd(Path("x"))[0]).exists() or shutil.which(blender_cmd(Path("x"))[0])))
+        if not ok]
+    if missing:
+        sys.exit("Cinema: can't build shots on this machine; missing: " + "; ".join(missing))
+    if not os.getenv("CLAUDE_CODE_OAUTH_TOKEN"):
+        print("Cinema: no CLAUDE_CODE_OAUTH_TOKEN; Claude uses this machine's own login", flush=True)
+    if not SKILL.exists():
+        print(f"Cinema: no cinema skill at {SKILL}; shots are built without its recipes", flush=True)
     plan_ = ep.load("cinema/plan.json")
     recipes = {r[0].lower(): r[3] for r in _recipes()}
     results = ep.load("cinema/results.json") if ep.has("cinema/results.json") else {}
@@ -650,8 +679,11 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         (shot_dir / "shot.json").write_text(json.dumps({"frames": s["frames"]}, indent=1))
         print(f"== {s['id']} {s['title']} ({s['frames'] / FPS:.1f}s)", flush=True)
         t0, usage = time.time(), _Usage()
-        ok, notes, rounds = _build_one(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(),
-                                       usage, wait_for_limits)
+        try:
+            ok, notes, rounds = _build_one(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(),
+                                           usage, wait_for_limits)
+        except Exception as e:   # one shot going wrong never stops the others
+            ok, notes, rounds = False, f"crashed: {type(e).__name__}: {str(e)[:300]}", 0
         entry = {"title": s["title"], "ok": ok, "notes": notes, "calls": usage.calls, "tests": rounds,
                  "minutes": round((time.time() - t0) / 60, 1), "cost_usd_equivalent": round(usage.cost, 3),
                  "tokens": usage.tokens, "rendered": False}
@@ -724,8 +756,13 @@ def splice(ep: Episode, parts: list) -> list:
             graph.append(f"[{last}][c{k}]overlay=eof_action=pass:enable='between(t,{at - .001:.4f},{at + hi - lo - .001:.4f})'[o{k}]")
             last = f"o{k}"
         spliced = Path(part).with_name(Path(part).stem + ".cinema.mp4")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(graph), "-map", f"[{last}]",
-                        "-frames:v", str(seg["frames"]), *ENC, str(spliced)], check=True)
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(graph),
+                            "-map", f"[{last}]", "-frames:v", str(seg["frames"]), *ENC, str(spliced)],
+                           capture_output=True, text=True)
+        if r.returncode or _frames(spliced) != seg["frames"]:   # never lose the episode over a 3D shot
+            print(f"Cinema: splicing into {Path(part).name} failed, kept as it was: {r.stderr[-300:]}", flush=True)
+            out.append(part)
+            continue
         print(f"Cinema: {', '.join(s['id'] for s in hits)} spliced into {Path(part).name}", flush=True)
         out.append(spliced)
     return out
