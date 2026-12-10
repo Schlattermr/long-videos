@@ -5,7 +5,7 @@
              a shot and writes each one's brief; cinema/plan.json
   references (prepare, in the cloud) a Cloudflare reference frame per shot, within a budget;
              cinema/<shot>/reference.png
-  build      (the "blender" job, on the self-hosted runner with the GPU) per shot, short one-turn
+  build      (the "blender" job; Blender on a GPU at Modal or your PC) per shot, short one-turn
              Claude calls driven from here (no long agent session, so nothing re-reads a growing
              transcript): one writes cinema/<shot>/build.py with blender/kit.py; this code renders
              frames 1, middle and last; one call looks at them (and the reference) and answers OK or
@@ -25,6 +25,11 @@ Settings (environment / repository variables):
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 2)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
   BLENDER_EXE        Blender (blender.exe), or a Python with the bpy module
+  BLENDER_REMOTE     modal = every Blender run goes to a rented GPU at Modal (blender/modal_render.py,
+                     deployed first; needs MODAL_TOKEN_ID/MODAL_TOKEN_SECRET); blank = Blender here
+  CINEMA_GPUS        with modal: Blender runs at once, each on its own GPU (default 6)
+  CINEMA_MINUTES     a time budget: no new shot is started in its last 45 minutes, and usage limits
+                     are not waited out past it (GitHub's own machines stop a job at 6 hours); blank = none
   CINEMA_SKILL_DIR   the cinema skill's copy (default private/skills/cinema-skill), for its recipes
 """
 import json
@@ -48,6 +53,10 @@ MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MA
 SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
 RENDER_CHUNK = 90   # frames per Blender run of the final render, so test frames can use the GPU in between
+REMOTE = (os.getenv("BLENDER_REMOTE") or "").strip().lower()   # "modal": Blender runs on a GPU at Modal
+REMOTE_CHUNK = 45   # frames per Modal run: chunks render side by side, and each one's PNGs come back in one piece
+BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
+STARTED = time.time()
 MODEL = os.getenv("CINEMA_MODEL", "sonnet")
 FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS", "2"))
 HISTORY = STATE / "cinema_history.json"
@@ -417,7 +426,40 @@ def blender_cmd(script: Path) -> list:
     return [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(script)]
 
 
-GPU = threading.Lock()   # one Blender at a time: test frames and render chunks take turns on the GPU
+# One Blender at a time on this machine's GPU; at Modal each run gets its own GPU, CINEMA_GPUS at once.
+GPU = threading.Semaphore(int(os.getenv("CINEMA_GPUS") or 6) if REMOTE else 1)
+
+
+def _past(margin_min: float = 0) -> bool:
+    """Whether the time budget (CINEMA_MINUTES) is used up, keeping margin_min minutes in hand."""
+    return bool(BUDGET) and time.time() - STARTED > (BUDGET - margin_min) * 60
+
+
+def _modal_blender():
+    import modal
+    return modal.Function.from_name("long-videos-blender", "blender")
+
+
+def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedProcess:
+    """One Blender run at Modal: the shot folder and the kit go up, the files the run wrote come back."""
+    files = {}
+    for p in [KIT / "kit.py", *(KIT / "fonts").glob("*"), *(ROOT / "scenes" / "assets" / "fonts").glob("*"),
+              *shot_dir.rglob("*")]:
+        rel = p.relative_to(shot_dir).parts if p.is_relative_to(shot_dir) else ()
+        if p.is_file() and not (rel and rel[0] in ("tests", "frames")) and p.suffix not in (".blend", ".blend1", ".mp4"):
+            files[str(p)] = p.read_bytes()
+    keep = {k: v for k, v in env.items() if k.startswith("CINEMA_")}
+    cmd = ["modal:blender", str(shot_dir / "build.py")]
+    try:
+        res = _modal_blender().remote(files, str(shot_dir / "build.py"), str(shot_dir), keep, timeout)
+    except Exception as e:   # Modal itself failed (after its one retry): report it like a failed run
+        return subprocess.CompletedProcess(cmd, 1, "", f"Modal error: {type(e).__name__}: {str(e)[:500]}")
+    if res["timeout"]:
+        raise subprocess.TimeoutExpired(cmd, timeout, res["stdout"], res["stderr"])
+    for path, data in res["outputs"].items():
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(data)
+    return subprocess.CompletedProcess(cmd, res["returncode"], res["stdout"], res["stderr"])
 
 
 def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 3600,
@@ -427,6 +469,8 @@ def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 360
            "CINEMA_FRAMES": str(meta["frames"]), "CINEMA_FRAME": str(frame or meta["frames"] // 2), "CINEMA_OUT": out,
            "CINEMA_RANGE": f"{frames[0]}-{frames[1]}" if frames else ""}
     with GPU:
+        if REMOTE == "modal":
+            return _run_modal(shot_dir, env, timeout)
         return subprocess.run(blender_cmd(shot_dir / "build.py"), env=env, cwd=shot_dir, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
@@ -537,12 +581,24 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir()
     t0 = time.time()
-    for a in range(1, s["frames"] + 1, RENDER_CHUNK):   # in chunks, so test frames of the next shot fit between
-        b = min(a + RENDER_CHUNK - 1, s["frames"])
-        r = run_blender(shot_dir, "render", str(frames_dir / "frame_####"), timeout=max(1800, (b - a + 1) * 60),
-                        frames=(a, b))
-        if r.returncode:
-            break
+    chunk = REMOTE_CHUNK if REMOTE else RENDER_CHUNK
+    ranges = [(a, min(a + chunk - 1, s["frames"])) for a in range(1, s["frames"] + 1, chunk)]
+
+    def one(rng):
+        return run_blender(shot_dir, "render", str(frames_dir / "frame_####"),
+                           timeout=max(1800, (rng[1] - rng[0] + 1) * 60), frames=rng)
+
+    if REMOTE:   # each chunk on its own GPU, side by side
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(len(ranges)) as ex:
+            runs = list(ex.map(one, ranges))
+    else:        # in chunks, so test frames of the next shot fit between
+        runs = []
+        for rng in ranges:
+            runs.append(one(rng))
+            if runs[-1].returncode:
+                break
+    r = next((x for x in runs if x.returncode), runs[-1])
     n = len(list(frames_dir.glob("frame_*.png")))
     if r.returncode or n < s["frames"]:
         print(f"  {s['id']}: render failed ({n}/{s['frames']} frames): {(r.stderr or r.stdout)[-400:]}", flush=True)
@@ -576,6 +632,9 @@ def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: 
     while True:
         res = _ask(prompt, cwd, images)
         usage.add(res)
+        if _limited(res) and wait_for_limits and _past(30):
+            print(f"  usage limit reached and the time budget would run out waiting: giving up on this shot", flush=True)
+            return None
         if _limited(res) and wait_for_limits:
             print(f"  usage limit reached ({str(res.get('result', ''))[:160]}); waiting 30 minutes", flush=True)
             time.sleep(1800)
@@ -643,11 +702,22 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
     frames, Claude approves or sends edits; then it is rendered. Each Claude call is short and starts fresh,
     so no call re-reads a long session. Rendering runs in the background, so Claude works on the next shot
     while the GPU renders the last one."""
+    if REMOTE == "modal":
+        try:
+            import modal  # noqa: F401
+            blender_ok = bool(os.getenv("MODAL_TOKEN_ID") or (Path.home() / ".modal.toml").exists())
+        except ImportError:
+            blender_ok = False
+        blender_need = "Modal (pip install modal, and the MODAL_TOKEN_ID / MODAL_TOKEN_SECRET secrets)"
+    elif REMOTE:
+        sys.exit(f"Cinema: BLENDER_REMOTE={REMOTE} is not known; use modal, or leave it blank for Blender here")
+    else:
+        blender_ok = Path(blender_cmd(Path("x"))[0]).exists() or shutil.which(blender_cmd(Path("x"))[0])
+        blender_need = "Blender (set the BLENDER_EXE repository variable to blender.exe's full path)"
     missing = [name for name, ok in (
         ("claude (npm install -g @anthropic-ai/claude-code)", shutil.which("claude")),
         ("ffmpeg (winget install Gyan.FFmpeg)", shutil.which("ffmpeg") and shutil.which("ffprobe")),
-        ("Blender (set the BLENDER_EXE repository variable to blender.exe's full path)",
-         Path(blender_cmd(Path("x"))[0]).exists() or shutil.which(blender_cmd(Path("x"))[0])))
+        (blender_need, blender_ok))
         if not ok]
     if missing:
         sys.exit("Cinema: can't build shots on this machine; missing: " + "; ".join(missing))
@@ -685,6 +755,9 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         shot_dir = ep.path("cinema", s["id"], "shot.json").parent
         if (shot_dir / "clip.mp4").exists() or results.get(s["id"], {}).get("ok") is False:
             continue
+        if _past(45):   # keep the last 45 minutes for the shot under way and its render
+            print(f"Cinema: time budget ({BUDGET:.0f} min) nearly used; no more shots are started", flush=True)
+            break
         (shot_dir / "shot.json").write_text(json.dumps({"frames": s["frames"]}, indent=1))
         print(f"== {s['id']} {s['title']} ({s['frames'] / FPS:.1f}s)", flush=True)
         t0, usage = time.time(), _Usage()
