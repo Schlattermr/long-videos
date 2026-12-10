@@ -414,6 +414,8 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
         ans = llm.ask_json(system, brief + avoid + "Search the web, then propose 8 topics.\n"
                            'Reply with JSON: {"candidates":[' + cand + ']}', web=True)
         for c in ans.get("candidates", []):
+            if not isinstance(c, dict) or not str(c.get("topic") or "").strip():
+                continue   # a malformed candidate (no topic): nothing to check or choose
             try:
                 c["coverage"] = review_coverage(coverage.check(c.get("search") or c["topic"]), c["topic"], c.get("angle", ""))
             except Exception as e:  # a failed lookup (e.g. the daily search quota) shouldn't stop the episode
@@ -434,7 +436,9 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
         raise RuntimeError("Every proposed topic is already owned by a strong YouTube video: " + json.dumps(taken))
     if not checked:  # the owner asked for this topic: go ahead, but say so
         print("  WARNING: every angle on the requested topic is already owned by a strong video", flush=True)
-        checked = [c for c in ans.get("candidates", []) if "coverage" in c]
+        checked = [c for c in ans.get("candidates", []) if isinstance(c, dict) and "coverage" in c]
+    if not checked:
+        raise RuntimeError("No topic candidates came back to choose from")
     ans = llm.ask_json(system, brief + "These candidates were searched on YouTube. 'coverage' says how well each is "
                        "already told: open (nothing strong in 5 years), contested (a good video exists: only choose it "
                        "with an angle clearly different from the best one listed), demand (the most views any video on "
@@ -622,7 +626,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                   "people act (at most one beat in five; poses changing on the words that matter). Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n" + scouted
                   + 'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}\n\n')
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
-                + f"Write chapter {ci} (\"{ch['title']}\") in full: about {ch.get('words', 250)} spoken words, and no "
+                + f"Write chapter {ci} (\"{ch.get('title', '')}\") in full: about {ch.get('words', 250)} spoken words, and no "
                   f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}")
         user = llm.cached(shared, task)
         ch["beats"] = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000).get("beats"))

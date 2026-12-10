@@ -65,7 +65,7 @@ def _tidy(beat: dict) -> bool:
         changed = True
     shot = beat.get("shot")
     if not isinstance(shot, dict):
-        beat["shot"], changed = {}, shot is not None
+        beat["shot"], changed = {}, changed or shot is not None
         shot = beat["shot"]
     if not isinstance(beat.get("edit"), (dict, type(None))):
         beat.pop("edit")

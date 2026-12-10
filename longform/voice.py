@@ -291,7 +291,7 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
         return wav, words
     rms = np.sqrt((x[:n * hop].astype(np.float32).reshape(n, hop) ** 2).mean(axis=1)) / 32768
     quiet = rms < 10 ** (-42 / 20)
-    keep, cuts, k = [], [], 0   # cuts: (time where a cut starts, seconds removed)
+    cuts, k = [], 0   # cuts: (time where a cut starts, seconds removed)
     while k < n:
         if not quiet[k]:
             k += 1

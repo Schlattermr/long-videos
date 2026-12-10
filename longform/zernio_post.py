@@ -32,6 +32,7 @@ Settings (environment variables; GitHub secrets and repository variables in CI):
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, time as dtime, timedelta
@@ -155,11 +156,15 @@ def when(post_at: str, tz: ZoneInfo, review_hours: float, now: datetime = None, 
     s = (post_at or "15:00").strip()
     if s.lower() == "now":
         return None
-    if "T" in s or len(s) > 5:   # an exact time; one already past posts right away
+    if "T" in s or "-" in s[:10]:   # an exact time (a date in it); one already past posts right away
         t = datetime.fromisoformat(s)
         t = (t if t.tzinfo else t.replace(tzinfo=tz)).astimezone(tz)
         return None if t < now + timedelta(minutes=5) else t
-    clock, earliest = dtime.fromisoformat(s), now + timedelta(hours=review_hours)
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*([ap]\.?m\.?)?", s.lower())   # 15:00, 9:30, 3pm, 3:30 pm
+    if not m:
+        raise ValueError(f"POST_TIME={s!r} is not a clock time (like 15:00) or an exact ISO time")
+    hour = int(m.group(1)) % 12 + (12 if m.group(4) and m.group(4)[0] == "p" else 0) if m.group(4) else int(m.group(1))
+    clock, earliest = dtime(hour, int(m.group(2) or 0), int(m.group(3) or 0)), now + timedelta(hours=review_hours)
     weekday = None
     if day.strip():
         matches = [i for i, d in enumerate(DAYS) if d.startswith(day.strip().lower()[:3])]

@@ -135,7 +135,7 @@ jobs:
             mkdir -p work && cp -r "../episodes/$SLUG" "work/$SLUG" && echo "$SLUG" > work/next
             git config user.name "github-actions[bot]"
             git config user.email "41898+github-actions[bot]@users.noreply.github.com"
-            git add -A work state
+            mkdir -p state && git add -A work state   # (state/ may not exist yet on a first run)
             git commit -q -m "Planned episode $SLUG"
             git pull --rebase -q && git push -q
             echo "go=false" >> "$GITHUB_OUTPUT"
