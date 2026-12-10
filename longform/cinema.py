@@ -5,7 +5,7 @@
              a shot and writes each one's brief; cinema/plan.json
   references (prepare, in the cloud) a Cloudflare reference frame per shot, within a budget;
              cinema/<shot>/reference.png
-  build      (the "blender" job; Blender on a GPU at Modal or your PC) per shot, short one-turn
+  build      (the "blender" jobs; Blender on a GPU at Modal) per shot, short one-turn
              Claude calls driven from here (no long agent session, so nothing re-reads a growing
              transcript): one writes cinema/<shot>/build.py with blender/kit.py; this code renders
              frames 1, middle and last; one call looks at them (and the reference) and answers OK or
@@ -24,22 +24,22 @@ Settings (environment / repository variables):
   CINEMA_MODEL       the model that builds the shots (default sonnet)
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 2)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
-  BLENDER_EXE        Blender (blender.exe), or a Python with the bpy module
-  BLENDER_REMOTE     modal = every Blender run goes to a rented GPU at Modal (blender/modal_render.py,
-                     deployed first; needs MODAL_TOKEN_ID/MODAL_TOKEN_SECRET); blank = Blender here
-  CINEMA_GPUS        with modal: Blender runs at once, each on its own GPU (default 6)
-  CINEMA_MINUTES     a time budget: no new shot is started in its last 45 minutes, and usage limits
-                     are not waited out past it (GitHub's own machines stop a job at 6 hours); blank = none
+  CINEMA_BUILDERS    shots Claude builds at once (default 3)
+  CINEMA_GPUS        Blender runs at once, each on its own GPU at Modal (default 6). Every Blender run goes
+                     to Modal (blender/modal_render.py, deployed first; needs MODAL_TOKEN_ID/MODAL_TOKEN_SECRET)
+  CINEMA_MINUTES     a time budget: no new shot is started in its last 45 minutes, and a usage limit is not
+                     waited out past it; shots not built are set aside ("deferred") for the next job to
+                     build (GitHub's machines stop a job at 6 hours); blank = no budget
   CINEMA_SKILL_DIR   the cinema skill's copy (default private/skills/cinema-skill), for its recipes
 """
 import json
 import os
 import re
 import shutil
-import queue
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from pathlib import Path
 
@@ -52,9 +52,9 @@ SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
 MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
 SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
-RENDER_CHUNK = 90   # frames per Blender run of the final render, so test frames can use the GPU in between
-REMOTE = (os.getenv("BLENDER_REMOTE") or "").strip().lower()   # "modal": Blender runs on a GPU at Modal
-REMOTE_CHUNK = 45   # frames per Modal run: chunks render side by side, and each one's PNGs come back in one piece
+RENDER_CHUNK = 45   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
+                    # and each one's PNGs come back from Modal in one piece
+BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
 STARTED = time.time()
 MODEL = os.getenv("CINEMA_MODEL", "sonnet")
@@ -419,15 +419,12 @@ def _apply_edits(script: str, text: str) -> str | None:
     return script
 
 
-def blender_cmd(script: Path) -> list:
-    exe = os.getenv("BLENDER_EXE") or shutil.which("blender") or "blender"
-    if Path(exe).stem.lower().startswith("python"):   # a Python with the bpy module (tests, Linux)
-        return [exe, str(script)]
-    return [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(script)]
+# Each Blender run gets its own GPU at Modal, CINEMA_GPUS at once.
+GPU = threading.Semaphore(max(1, int(os.getenv("CINEMA_GPUS") or 6)))
 
 
-# One Blender at a time on this machine's GPU; at Modal each run gets its own GPU, CINEMA_GPUS at once.
-GPU = threading.Semaphore(int(os.getenv("CINEMA_GPUS") or 6) if REMOTE else 1)
+class _OutOfTime(Exception):
+    """A usage limit that would outlast the time budget: the shot is set aside for the next job."""
 
 
 def _past(margin_min: float = 0) -> bool:
@@ -465,14 +462,11 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
 def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 3600,
                 frames: tuple = ()) -> subprocess.CompletedProcess:
     meta = json.loads((shot_dir / "shot.json").read_text())
-    env = {**os.environ, "CINEMA_KIT": str(KIT), "CINEMA_SHOT": str(shot_dir), "CINEMA_MODE": mode,
+    env = {**{k: v for k, v in os.environ.items() if k.startswith("CINEMA_")}, "CINEMA_KIT": str(KIT), "CINEMA_SHOT": str(shot_dir), "CINEMA_MODE": mode,
            "CINEMA_FRAMES": str(meta["frames"]), "CINEMA_FRAME": str(frame or meta["frames"] // 2), "CINEMA_OUT": out,
            "CINEMA_RANGE": f"{frames[0]}-{frames[1]}" if frames else ""}
     with GPU:
-        if REMOTE == "modal":
-            return _run_modal(shot_dir, env, timeout)
-        return subprocess.run(blender_cmd(shot_dir / "build.py"), env=env, cwd=shot_dir, capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        return _run_modal(shot_dir, env, timeout)
 
 
 def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
@@ -581,23 +575,14 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir()
     t0 = time.time()
-    chunk = REMOTE_CHUNK if REMOTE else RENDER_CHUNK
-    ranges = [(a, min(a + chunk - 1, s["frames"])) for a in range(1, s["frames"] + 1, chunk)]
+    ranges = [(a, min(a + RENDER_CHUNK - 1, s["frames"])) for a in range(1, s["frames"] + 1, RENDER_CHUNK)]
 
     def one(rng):
         return run_blender(shot_dir, "render", str(frames_dir / "frame_####"),
                            timeout=max(1800, (rng[1] - rng[0] + 1) * 60), frames=rng)
 
-    if REMOTE:   # each chunk on its own GPU, side by side
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(len(ranges)) as ex:
-            runs = list(ex.map(one, ranges))
-    else:        # in chunks, so test frames of the next shot fit between
-        runs = []
-        for rng in ranges:
-            runs.append(one(rng))
-            if runs[-1].returncode:
-                break
+    with ThreadPoolExecutor(len(ranges)) as ex:   # each chunk on its own GPU, side by side
+        runs = list(ex.map(one, ranges))
     r = next((x for x in runs if x.returncode), runs[-1])
     n = len(list(frames_dir.glob("frame_*.png")))
     if r.returncode or n < s["frames"]:
@@ -633,8 +618,7 @@ def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: 
         res = _ask(prompt, cwd, images)
         usage.add(res)
         if _limited(res) and wait_for_limits and _past(30):
-            print(f"  usage limit reached and the time budget would run out waiting: giving up on this shot", flush=True)
-            return None
+            raise _OutOfTime(str(res.get("result", ""))[:160])
         if _limited(res) and wait_for_limits:
             print(f"  usage limit reached ({str(res.get('result', ''))[:160]}); waiting 30 minutes", flush=True)
             time.sleep(1800)
@@ -697,27 +681,30 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
     return False, "out of rounds", FIX_ROUNDS + 1
 
 
+def todo(ep: Episode, only: list | None = None) -> list:
+    """The planned shots still to build: no clip yet, and not given up on. A shot set aside for time or a
+    usage limit ("deferred"), or approved but never rendered, is built again."""
+    results = ep.load("cinema/results.json") if ep.has("cinema/results.json") else {}
+    left = []
+    for s in ep.load("cinema/plan.json")["shots"]:
+        r = results.get(s["id"], {})
+        if (only and s["id"] not in only) or (ep.dir / "cinema" / s["id"] / "clip.mp4").exists():
+            continue
+        if r.get("ok") is False and not r.get("deferred"):
+            continue
+        left.append(s)
+    return left
+
+
 def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
-    """Every planned shot that has no clip yet: Claude writes it, the code tests it and shows Claude the
-    frames, Claude approves or sends edits; then it is rendered. Each Claude call is short and starts fresh,
-    so no call re-reads a long session. Rendering runs in the background, so Claude works on the next shot
-    while the GPU renders the last one."""
-    if REMOTE == "modal":
-        try:
-            import modal  # noqa: F401
-            blender_ok = bool(os.getenv("MODAL_TOKEN_ID") or (Path.home() / ".modal.toml").exists())
-        except ImportError:
-            blender_ok = False
-        blender_need = "Modal (pip install modal, and the MODAL_TOKEN_ID / MODAL_TOKEN_SECRET secrets)"
-    elif REMOTE:
-        sys.exit(f"Cinema: BLENDER_REMOTE={REMOTE} is not known; use modal, or leave it blank for Blender here")
-    else:
-        blender_ok = Path(blender_cmd(Path("x"))[0]).exists() or shutil.which(blender_cmd(Path("x"))[0])
-        blender_need = "Blender (set the BLENDER_EXE repository variable to blender.exe's full path)"
+    """Every planned shot still to build, CINEMA_BUILDERS at once: Claude writes it, the code tests it and
+    shows Claude the frames, Claude approves or sends edits; then it is rendered at Modal. Each Claude call
+    is short and starts fresh, so no call re-reads a long session. With a time budget (CINEMA_MINUTES),
+    shots it can't fit are set aside for the next job (`remaining` counts them)."""
     missing = [name for name, ok in (
         ("claude (npm install -g @anthropic-ai/claude-code)", shutil.which("claude")),
-        ("ffmpeg (winget install Gyan.FFmpeg)", shutil.which("ffmpeg") and shutil.which("ffprobe")),
-        (blender_need, blender_ok))
+        ("ffmpeg", shutil.which("ffmpeg") and shutil.which("ffprobe")),
+        ("Modal (pip install modal, and the MODAL_TOKEN_ID / MODAL_TOKEN_SECRET secrets)", _modal_ready()))
         if not ok]
     if missing:
         sys.exit("Cinema: can't build shots on this machine; missing: " + "; ".join(missing))
@@ -728,59 +715,71 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
     plan_ = ep.load("cinema/plan.json")
     recipes = {r[0].lower(): r[3] for r in _recipes()}
     results = ep.load("cinema/results.json") if ep.has("cinema/results.json") else {}
-    lock, todo = threading.Lock(), queue.Queue()
+    lock, stop = threading.Lock(), threading.Event()
+    shots = todo(ep, only)
+    print(f"Cinema: {len(shots)} of {len(plan_['shots'])} shots to build, {BUILDERS} at once", flush=True)
 
     def save(sid, entry):
         with lock:
             results[sid] = entry
             ep.save("cinema/results.json", results)
 
-    def renderer():
-        while (job := todo.get()) is not None:
-            s, entry = job
-            t0 = time.time()
-            try:
-                entry["ok"] = bool(render_shot(ep, s))
-            except Exception as e:
-                print(f"  {s['id']}: render failed ({str(e)[:300]})", flush=True)
-                entry["ok"] = False
-            entry["render_minutes"], entry["rendered"] = round((time.time() - t0) / 60, 1), True
-            save(s["id"], entry)
-
-    worker = threading.Thread(target=renderer, daemon=True)
-    worker.start()
-    for s in plan_["shots"]:
-        if only and s["id"] not in only:
-            continue
+    def work(s):
+        if stop.is_set() or _past(45):   # out of time, or a usage limit hit: the next job builds it
+            with lock:
+                first = not stop.is_set()
+                stop.set()
+            if first:
+                print(f"Cinema: time budget ({BUDGET:.0f} min) nearly used; no more shots are started", flush=True)
+            save(s["id"], {"title": s["title"], "ok": False, "deferred": True, "notes": "not started: no time left"})
+            return
         shot_dir = ep.path("cinema", s["id"], "shot.json").parent
-        if (shot_dir / "clip.mp4").exists() or results.get(s["id"], {}).get("ok") is False:
-            continue
-        if _past(45):   # keep the last 45 minutes for the shot under way and its render
-            print(f"Cinema: time budget ({BUDGET:.0f} min) nearly used; no more shots are started", flush=True)
-            break
         (shot_dir / "shot.json").write_text(json.dumps({"frames": s["frames"]}, indent=1))
         print(f"== {s['id']} {s['title']} ({s['frames'] / FPS:.1f}s)", flush=True)
-        t0, usage = time.time(), _Usage()
+        t0, usage, deferred = time.time(), _Usage(), False
         try:
             ok, notes, rounds = _build_one(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(),
                                            usage, wait_for_limits)
+        except _OutOfTime as e:   # a usage limit outlasting this job: no use starting other shots either
+            ok, notes, rounds, deferred = False, f"set aside for the next job: usage limit ({e})", 0, True
+            stop.set()
         except Exception as e:   # one shot going wrong never stops the others
             ok, notes, rounds = False, f"crashed: {type(e).__name__}: {str(e)[:300]}", 0
         entry = {"title": s["title"], "ok": ok, "notes": notes, "calls": usage.calls, "tests": rounds,
                  "minutes": round((time.time() - t0) / 60, 1), "cost_usd_equivalent": round(usage.cost, 3),
-                 "tokens": usage.tokens, "rendered": False}
-        print(f"  Claude: {ok} after {rounds} test rounds, {usage.calls} calls, {entry['minutes']} min, "
+                 "tokens": usage.tokens, "rendered": False, **({"deferred": True} if deferred else {})}
+        print(f"  {s['id']} Claude: {ok} after {rounds} test rounds, {usage.calls} calls, {entry['minutes']} min, "
               f"{usage.tokens['input_tokens'] + usage.tokens['cache_read_input_tokens'] + usage.tokens['cache_creation_input_tokens']} "
               f"tokens read, {usage.tokens['output_tokens']} written, ~${usage.cost:.2f} API-equivalent"
-              + (f": {notes[:200]}" if notes else "") + ("; rendering in the background" if ok else ""), flush=True)
+              + (f": {notes[:200]}" if notes else "") + ("; rendering" if ok else ""), flush=True)
         save(s["id"], entry)
-        if ok:
-            todo.put((s, entry))
-    todo.put(None)
-    worker.join()
+        if not ok:
+            return
+        t0 = time.time()
+        try:
+            entry["ok"] = bool(render_shot(ep, s))
+        except Exception as e:
+            print(f"  {s['id']}: render failed ({str(e)[:300]})", flush=True)
+            entry["ok"] = False
+        entry["render_minutes"], entry["rendered"] = round((time.time() - t0) / 60, 1), True
+        save(s["id"], entry)
+
+    with ThreadPoolExecutor(BUILDERS) as ex:
+        list(ex.map(work, shots))
     done = [k for k, v in results.items() if v.get("ok")]
+    later = [k for k, v in results.items() if v.get("deferred")]
     total = sum(v.get("cost_usd_equivalent") or 0 for v in results.values())
-    print(f"Cinema: {len(done)}/{len(plan_['shots'])} shots delivered; Claude usage ~${total:.2f} API-equivalent", flush=True)
+    print(f"Cinema: {len(done)}/{len(plan_['shots'])} shots delivered"
+          + (f", {len(later)} set aside for the next job" if later else "")
+          + f"; Claude usage ~${total:.2f} API-equivalent", flush=True)
+
+
+def _modal_ready() -> bool:
+    try:
+        import modal  # noqa: F401
+    except ImportError:
+        return False
+    return bool(os.getenv("MODAL_TOKEN_ID") or (Path.home() / ".modal.toml").exists())
 
 
 # ---------------------------------------------------------------- splice (finish)
@@ -863,7 +862,8 @@ def remember(ep: Episode):
 
 
 def main(argv=None):
-    """python -m longform.cinema plan <slug> | references <slug> | build <slug> [shot ids] | still <shot folder> [frame]"""
+    """python -m longform.cinema plan <slug> | references <slug> | build <slug> [shot ids] | remaining <slug>
+    | still <shot folder> [frame]"""
     a = (argv or sys.argv[1:])
     if not a:
         sys.exit(main.__doc__)
@@ -876,6 +876,9 @@ def main(argv=None):
         references(Episode(a[1]))
     elif cmd == "build":
         build(Episode(a[1]), only=a[2:] or None)
+    elif cmd == "remaining":   # shots still to build (for the workflow: is another job needed?)
+        ep = Episode(a[1])
+        print(len(todo(ep)) if ep.has("cinema/plan.json") else 0)
     else:
         sys.exit(main.__doc__)
 

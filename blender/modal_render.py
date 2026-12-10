@@ -1,4 +1,4 @@
-"""Blender on a rented GPU at Modal: where the cinema shots render when BLENDER_REMOTE=modal.
+"""Blender on a rented GPU at Modal: where every Blender run of the cinema shots happens.
 
 longform/cinema.py's run_blender() sends one Blender run here (a shot's build.py with its test
 frames, or one chunk of its final render) and gets back the files that run wrote. Everything else
@@ -6,7 +6,7 @@ frames, or one chunk of its final render) and gets back the files that run wrote
 PyPI, the same 5.3.1 as on the PC; EEVEE draws on the NVIDIA GPU through Vulkan (checked by
 blender/modal_benchmark.py: about 1.1 s a 1080p frame on an L4, against 3.8 s on the RX 580).
 
-The workflow deploys this before the shots are built (`modal deploy blender/modal_render.py`), with
+The blender jobs (.github/workflows/cinema.yml) deploy this before the shots are built (`modal deploy blender/modal_render.py`), with
 the repository secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET. Files keep their absolute paths from
 the GitHub machine, so build.py, kit.py and the CINEMA_* variables need no rewriting.
 """

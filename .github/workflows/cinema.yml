@@ -1,0 +1,80 @@
+# The 3D shots of one episode (longform/cinema.py), called by "Make episode" up to three times in a row.
+# Claude Code builds the shots on your subscription, a few at once; Blender renders them on rented GPUs
+# at Modal (blender/modal_render.py; secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET).
+#
+# GitHub stops a job at 6 hours, so each call has a 320-minute budget. Shots it can't fit (out of time,
+# or a Claude usage limit that would outlast it) are set aside, and its "more" output tells Make episode
+# to call it again: the next call picks up the shots delivered so far (the "cinema" artifact) and
+# builds the rest, waiting the usage limit out first. Three calls give about 18 hours in all.
+name: Cinema shots
+
+on:
+  workflow_call:
+    inputs:
+      slug: {type: string, required: true}
+    outputs:
+      more:
+        description: "true when shots are still to build"
+        value: ${{ jobs.shots.outputs.more }}
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      more: ${{ steps.left.outputs.more }}
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      STATE_DIR: ${{ github.workspace }}/private/state
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}-private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+          sparse-checkout: skills
+      - uses: actions/download-artifact@v4
+        with: {name: prepared, path: episodes}
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # the first call has none yet
+        # the shots an earlier call delivered, stored as <slug>/cinema/...: extract into episodes/
+        with: {name: cinema, path: episodes}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - name: Install (Claude Code, ffmpeg, Modal) and deploy the Blender renderer to Modal
+        env:
+          CINEMA_MODAL_GPU: ${{ vars.CINEMA_MODAL_GPU || 'L4' }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q -r requirements.txt "modal>=1.7,<2"
+          npm install -g @anthropic-ai/claude-code > /dev/null
+          modal deploy blender/modal_render.py
+      - name: Build and render the 3D shots
+        timeout-minutes: 335   # inside the job's 355, so the shots delivered are still uploaded
+        env:
+          CINEMA_MINUTES: "320"
+          CINEMA_BUILDERS: ${{ vars.CINEMA_BUILDERS || '3' }}
+          CINEMA_GPUS: ${{ vars.CINEMA_GPUS || '6' }}
+          CINEMA_MODEL: ${{ vars.CINEMA_MODEL || 'sonnet' }}
+          CINEMA_FIX_ROUNDS: ${{ vars.CINEMA_FIX_ROUNDS || '2' }}
+        run: python -u -m longform.cinema build "${{ inputs.slug }}"
+      - name: Shots still to build
+        id: left
+        if: always()
+        run: |
+          n=$(python -m longform.cinema remaining "${{ inputs.slug }}" 2>/dev/null | tail -1)
+          echo "${n:-0} shots still to build"
+          [ "${n:-0}" -gt 0 ] 2>/dev/null && echo "more=true" >> "$GITHUB_OUTPUT" || echo "more=false" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinema
+          overwrite: true   # a later call replaces it with everything delivered so far
+          path: |
+            episodes/*/cinema/*/clip.mp4
+            episodes/*/cinema/results.json
+          retention-days: 3
+          if-no-files-found: ignore

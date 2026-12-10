@@ -173,7 +173,7 @@ def main(argv=None):
         voice_check.check(ep)
         media.gather(ep)
         render.plan(ep)
-        if cinema.enabled():   # the 3D shots your PC builds (longform/cinema.py); never stops the episode
+        if cinema.enabled():   # the 3D shots, built later by the "blender" jobs (longform/cinema.py); never stops the episode
             try:
                 cinema.plan(ep)
                 cinema.references(ep)

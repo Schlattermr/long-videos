@@ -65,7 +65,7 @@ env:
   VOICE: ${{ vars.VOICE || 'en-US-ChristopherNeural' }}
   TARGET_MINUTES: ${{ inputs.minutes || vars.TARGET_MINUTES || '14' }}
   REMOTION_CONCURRENCY: "3"
-  # 3D shots built in Blender (longform/cinema.py), rendered at Modal or on your PC: 0 = off.
+  # 3D shots built in Blender (longform/cinema.py), rendered on GPUs at Modal: 0 = off.
   # See blender/README.md.
   CINEMA_SHOTS: ${{ vars.CINEMA_SHOTS || '0' }}
   CINEMA_SHARE: ${{ vars.CINEMA_SHARE || '0' }}     # or a share of the episode, e.g. 0.5 (wins over CINEMA_SHOTS)
@@ -143,7 +143,7 @@ jobs:
             python -u -m longform prepare --slug "$SLUG" --topic "$TOPIC" --shards "$MACHINES"
             echo "shards=$(python -c "import json;print(json.dumps(list(range(len(json.load(open('episodes/$SLUG/shards.json')))))))")" >> "$GITHUB_OUTPUT"
             echo "go=true" >> "$GITHUB_OUTPUT"
-            # 3D shots planned: the "blender" job on your PC builds them
+            # 3D shots planned: the "blender" jobs build them (Claude Code, Blender at Modal)
             python -c "import json,sys;sys.exit(0 if json.load(open('episodes/$SLUG/cinema/plan.json'))['shots'] else 1)" 2>/dev/null \
               && echo "cinema=true" >> "$GITHUB_OUTPUT" || echo "cinema=false" >> "$GITHUB_OUTPUT"
           fi
@@ -207,77 +207,34 @@ jobs:
             episodes/*/repairs/
           retention-days: 3
 
-  # The 3D shots. Claude Code builds each shot on your subscription; Blender renders it on a rented
-  # GPU at Modal (blender/modal_render.py; secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET), from one of
-  # GitHub's machines. With the repository variable BLENDER_REMOTE=pc it runs on your own PC instead
-  # (a self-hosted runner labelled "blender": see blender/README.md). It runs beside the render
-  # machines; the finish waits for it and lays the shots over their beats. If it fails, the episode is
-  # finished with the beats' normal visuals. GitHub's machines stop a job at 6 hours, so there the
-  # shots get a time budget (CINEMA_MINUTES): shots not started by then keep the normal visuals.
+  # The 3D shots (.github/workflows/cinema.yml): Claude Code builds them, Blender renders them on GPUs at
+  # Modal. They run beside the render machines; the finish waits for them and lays the shots over their
+  # beats. GitHub stops a job at 6 hours, so when shots are left (out of time, or a Claude usage limit),
+  # a second and then a third call carry on where the last stopped. A shot that is never delivered
+  # leaves its beats' normal visuals.
   blender:
     needs: prepare
     if: needs.prepare.outputs.go == 'true' && needs.prepare.outputs.cinema == 'true'
-    runs-on: ${{ vars.BLENDER_REMOTE == 'pc' && fromJSON('["self-hosted", "blender"]') || 'ubuntu-latest' }}
-    timeout-minutes: ${{ vars.BLENDER_REMOTE == 'pc' && 4320 || 355 }}   # PC: up to 3 days, a Claude usage limit is waited out
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository }}-private
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: private
-          sparse-checkout: skills
-      - uses: actions/download-artifact@v4
-        with: {name: prepared, path: episodes}
-      - name: Build and render the 3D shots (your PC)
-        if: runner.os == 'Windows'
-        shell: powershell
-        env:
-          BLENDER_EXE: ${{ vars.BLENDER_EXE }}
-          CINEMA_MODEL: ${{ vars.CINEMA_MODEL || 'sonnet' }}
-          CINEMA_FIX_ROUNDS: ${{ vars.CINEMA_FIX_ROUNDS || '2' }}
-          PYTHONUTF8: "1"
-        run: |
-          python -m pip install -q --disable-pip-version-check requests pillow
-          python -u -m longform.cinema build "${{ needs.prepare.outputs.slug }}"
-      - uses: actions/setup-python@v5
-        if: runner.os == 'Linux'
-        with: {python-version: "3.12", cache: pip}
-      - name: Install (Claude Code, ffmpeg, Modal) and deploy the Blender renderer to Modal
-        if: runner.os == 'Linux'
-        env:
-          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-          CINEMA_MODAL_GPU: ${{ vars.CINEMA_MODAL_GPU || 'L4' }}
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-          pip install -q -r requirements.txt "modal>=1.7,<2"
-          npm install -g @anthropic-ai/claude-code > /dev/null
-          modal deploy blender/modal_render.py
-      - name: Build and render the 3D shots (Modal GPU)
-        if: runner.os == 'Linux'
-        timeout-minutes: 335   # inside the job's 355, so the delivered shots are still uploaded
-        env:
-          BLENDER_REMOTE: modal
-          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-          CINEMA_GPUS: ${{ vars.CINEMA_GPUS || '6' }}
-          CINEMA_MINUTES: "320"
-          CINEMA_MODEL: ${{ vars.CINEMA_MODEL || 'sonnet' }}
-          CINEMA_FIX_ROUNDS: ${{ vars.CINEMA_FIX_ROUNDS || '2' }}
-        run: python -u -m longform.cinema build "${{ needs.prepare.outputs.slug }}"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: cinema
-          path: |
-            episodes/*/cinema/*/clip.mp4
-            episodes/*/cinema/results.json
-          retention-days: 3
-          if-no-files-found: ignore
+    uses: ./.github/workflows/cinema.yml
+    with: {slug: "${{ needs.prepare.outputs.slug }}"}
+    secrets: inherit
+
+  blender-2:
+    needs: [prepare, blender]
+    if: always() && needs.blender.outputs.more == 'true'
+    uses: ./.github/workflows/cinema.yml
+    with: {slug: "${{ needs.prepare.outputs.slug }}"}
+    secrets: inherit
+
+  blender-3:
+    needs: [prepare, blender-2]
+    if: always() && needs.blender-2.outputs.more == 'true'
+    uses: ./.github/workflows/cinema.yml
+    with: {slug: "${{ needs.prepare.outputs.slug }}"}
+    secrets: inherit
 
   finish:
-    needs: [prepare, render, blender]
+    needs: [prepare, render, blender, blender-2, blender-3]
     # always(): the 3D shots are optional; the render machines are not
     if: always() && needs.prepare.outputs.go == 'true' && needs.render.result == 'success'
     runs-on: ubuntu-latest
