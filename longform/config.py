@@ -28,14 +28,14 @@ TARGET_MINUTES = float(os.getenv("TARGET_MINUTES", "14"))   # spoken length of a
 # The narrator's pace, which sets how many words a script gets. Edge: Christopher at +15% is 163 a minute with Edge's own
 # pauses, 196 capped at MAX_PAUSE. ElevenLabs reads at a natural pace, slower: 160 is an estimate until a real episode
 # is timed (set WORDS_PER_MINUTE to the measured figure: episode minutes = words / this).
-WORDS_PER_MINUTE = int(os.getenv("WORDS_PER_MINUTE") or (160 if os.getenv("TTS_PROVIDER") == "elevenlabs" else 190))
+WORDS_PER_MINUTE = int(os.getenv("WORDS_PER_MINUTE") or (160 if (os.getenv("TTS_PROVIDER") or "").strip().lower() == "elevenlabs" else 190))
 
-# Voice (edge = Microsoft's free read-aloud voices; azure = the same voices, official, needs a key;
-# elevenlabs = ElevenLabs' API, a far more natural voice: needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID).
-TTS_PROVIDER = os.getenv("TTS_PROVIDER", "edge")
+# Voice: edge (Microsoft's free read-aloud voices, the default) or elevenlabs (ElevenLabs' API, a far more
+# natural voice: needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID).
+TTS_PROVIDER = (os.getenv("TTS_PROVIDER") or "edge").strip().lower()
 VOICE = os.getenv("VOICE", "en-US-ChristopherNeural")   # chosen from samples: steadier and more authoritative than Brian
 RATE = os.getenv("TTS_RATE", "+15%")  # quicker than the voice's default pace
-BEAT_GAP = float(os.getenv("BEAT_GAP", "0.2"))        # silence after a beat voiced on its own (Azure)
+BEAT_GAP = float(os.getenv("BEAT_GAP", "0.2"))        # silence after a beat voiced on its own (when a chapter's one take fails)
 CHAPTER_GAP = float(os.getenv("CHAPTER_GAP", "0.4"))  # extra silence after a chapter card
 MAX_PAUSE = float(os.getenv("MAX_PAUSE", "1.0" if TTS_PROVIDER == "elevenlabs" else "0.42"))   # the longest silence left between sentences (Edge leaves ~0.8 s; ElevenLabs' pauses are natural, and 1.0 leaves room for a deliberate [pause] tag)
 

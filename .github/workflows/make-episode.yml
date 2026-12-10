@@ -43,8 +43,6 @@ concurrency:
 env:
   ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
   CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-  AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
-  AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
   ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}      # the realistic voice: set TTS_PROVIDER=elevenlabs (repository variable)
   ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
   ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL || 'eleven_v4' }}

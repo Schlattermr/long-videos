@@ -212,14 +212,17 @@ class ElevenLabsTests(unittest.TestCase):
             voice.eleven_speech("x" * 5001, "voiceX")
 
     def test_elevenlabs_never_falls_back_to_another_voice(self):
-        self.assertEqual(voice.FALLBACK["elevenlabs"], [])
-        self.assertNotIn("elevenlabs", voice.FALLBACK["edge"] + voice.FALLBACK["azure"])
         down = Calls(post=lambda t: Reply(503, {"detail": "down"}))
         with mock.patch.object(voice.requests, "post", down.post), \
                 mock.patch.dict(voice.PROVIDERS, {"edge": mock.Mock(side_effect=AssertionError("fell back to Edge"))}), \
                 self.assertRaises(RuntimeError):
             voice.speak("Hello there.", Path(tempfile.mkdtemp()) / "x.wav", voice="voiceX")
         self.assertEqual(len(down.posts), 4, "one request's own four tries, not four requests of four")
+
+    def test_only_edge_and_elevenlabs_are_providers(self):
+        self.assertEqual(set(voice.PROVIDERS), {"edge", "elevenlabs"})
+        with self.assertRaisesRegex(RuntimeError, "use edge or elevenlabs"):
+            voice.speak("Hello there.", Path(tempfile.mkdtemp()) / "x.wav", provider="azure")
 
     def test_changing_the_voice_settings_voices_the_episode_again(self):
         ep = make_episode("retag", [["Hello there friend."]])
