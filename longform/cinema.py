@@ -16,9 +16,11 @@
 
 Settings (environment / repository variables):
   CINEMA_SHOTS       shots per episode (0 = off; default 8)
+  CINEMA_SHARE       or: the share of the episode to cover, 0-0.9 (e.g. 0.5); wins over CINEMA_SHOTS
+                     and works out the number of shots from the episode's length
   CINEMA_MIN_S/MAX_S a shot's length in seconds (6 / 12)
-  CINEMA_IMAGES      Cloudflare images per episode at most (default 12: about 1,200 of the free
-                     plan's 10,000 neurons a day)
+  CINEMA_IMAGES      Cloudflare reference frames per episode at most (default: one per shot, up to
+                     45; each is about 100 of the free plan's 10,000 neurons a day)
   CINEMA_MODEL       the model that builds the shots (default sonnet)
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 2)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
@@ -29,8 +31,10 @@ import json
 import os
 import re
 import shutil
+import queue
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -41,7 +45,9 @@ KIT = ROOT / "blender"
 SKILL = Path(os.getenv("CINEMA_SKILL_DIR") or ROOT / "private" / "skills" / "cinema-skill")
 SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
 MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
-IMAGES = int(os.getenv("CINEMA_IMAGES", "12"))
+SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
+IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
+RENDER_CHUNK = 90   # frames per Blender run of the final render, so test frames can use the GPU in between
 MODEL = os.getenv("CINEMA_MODEL", "sonnet")
 FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS", "2"))
 HISTORY = STATE / "cinema_history.json"
@@ -70,7 +76,19 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
 
 
 def enabled() -> bool:
-    return SHOTS > 0
+    return SHOTS > 0 or SHARE > 0
+
+
+def target(ep: Episode) -> int:
+    """How many shots this episode gets: CINEMA_SHARE of its length in average-length shots, else CINEMA_SHOTS."""
+    if SHARE > 0:
+        total = sum(t["seconds"] for t in ep.load("timeline.json"))
+        return max(1, round(SHARE * total / ((MIN_S + MAX_S) / 2)))
+    return SHOTS
+
+
+def image_budget(shots: int) -> int:
+    return int(IMAGES_SET) if IMAGES_SET else min(shots, 45)
 
 
 # ---------------------------------------------------------------- plan (cloud)
@@ -114,12 +132,40 @@ def history(n: int = 6) -> list:
     return json.loads(HISTORY.read_text())[-n:]
 
 
+MOVES = ["slow push-in", "pull-back reveal", "orbit", "crane up", "crane down", "lateral track",
+         "top-down drift", "rack focus", "locked-off with motion in frame", "tilt up", "dolly through"]
+STOP = {"a", "an", "the", "of", "on", "in", "and", "with", "at", "by", "to", "from", "old", "small", "large"}
+
+
+def _words(text: str) -> set:
+    return {w for w in re.findall(r"[a-z]+", str(text).lower()) if w not in STOP and len(w) > 2}
+
+
+def _clashes(shots: list, max_move: int) -> set:
+    """Indexes of shots that repeat an earlier shot's set (most of the same words) or overuse a move."""
+    bad, seen_moves = set(), {}
+    for k, s in enumerate(shots):
+        mine = _words(s.get("set", ""))
+        for j in range(k):
+            other = _words(shots[j].get("set", ""))
+            if mine and other and len(mine & other) / min(len(mine), len(other)) >= 0.6:
+                bad.add(k)
+        mv = str(s.get("move", "")).strip().lower()
+        seen_moves[mv] = seen_moves.get(mv, 0) + 1
+        if mv and seen_moves[mv] > max_move:
+            bad.add(k)
+    return bad
+
+
 def plan(ep: Episode) -> dict:
     """cinema/plan.json: which stretches of narration become a shot, and each shot's brief."""
     if ep.has("cinema/plan.json"):
         return ep.load("cinema/plan.json")
     from . import llm
     beats = _eligible(ep)
+    n = target(ep)
+    max_move = max(2, -(-n // len(MOVES)) + 1)
+    moves = ", ".join(MOVES)
     script = ep.load("script.json")
     recipes = _recipes()
     lines = [f"{b['id']} | ch{b['chapter']} | {b['seconds']:.1f}s | {'' if b['ok'] else '(not eligible) '}{b['say']}"
@@ -131,7 +177,7 @@ def plan(ep: Episode) -> dict:
     user = f"""Episode: {script.get('title', '')}
 Topic: {ep.load('topic.json').get('topic', '') if ep.has('topic.json') else ''}
 
-Pick {SHOTS} stretches of narration to show as a 3D shot each. A stretch is one or more consecutive
+Pick {n} stretches of narration to show as a 3D shot each. A stretch is one or more consecutive
 beats in the same chapter, {MIN_S:.0f}-{MAX_S:.0f} seconds long in total, all eligible. Spread them across the
 episode. Choose lines with a concrete picture in them (a place, an object, a document, a moment, a
 number that can become a physical thing), not abstract linking lines.
@@ -142,6 +188,11 @@ Beats (id | chapter | length | narration):
 Shots already used on this channel in earlier episodes: make yours clearly different in subject, set
 and look (never the same set, object or composition):
 {past}
+
+Variety inside this episode matters as much: no two of your shots may share a set or hero object, and
+they must not feel like one template filled in again. Vary the scale (macro detail, tabletop, room,
+landscape, abstract space), the light (time of day, colour, hard or soft), the palette and the camera
+move from shot to shot. Use any one camera move at most {max_move} times.
 
 Recipe menu (proven structures; pick the closest for each shot, or "none"):
 {menu}
@@ -157,18 +208,45 @@ For each shot write:
   frame: the composition, lighting, materials and palette, photographic and cinematic. No text, letters,
   numbers or logos in it (the image model garbles them).
 - "recipe": the menu name it borrows from, or "none".
+- "set": the set and hero object in a few words (e.g. "rain-streaked telegraph office, brass key")
+- "move": the camera move, one of: {moves}
 
-Reply with JSON only: {{"shots": [{{"beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "..."}}]}}"""
+Reply with JSON only: {{"shots": [{{"beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "...", "set": "...", "move": "..."}}]}}"""
     llm.STAGE["name"] = "cinema plan"
-    reply = llm.ask_json(system, user, max_tokens=12000)
-    shots = _validate(reply.get("shots") or [], beats)
-    out = {"shots": shots, "model": MODEL}
+    budget = min(4000 + 500 * n, 64000)   # each shot's brief and frame prompt are ~350-450 tokens
+    reply = llm.ask_json(system, user, max_tokens=budget)
+    raw = reply.get("shots") or []
+    clashes = _clashes(raw, max_move)
+    if clashes:   # one repair round: rewrite only the shots that repeat another
+        print(f"Cinema: {len(clashes)} planned shots too alike; asking for new designs", flush=True)
+        listing = "\n".join(f"{k}: {s.get('title')} | set: {s.get('set')} | move: {s.get('move')}" for k, s in enumerate(raw))
+        fix = llm.ask_json(system, f"""These shots were planned for one episode:
+{listing}
+
+Shots {", ".join(str(k) for k in sorted(clashes))} repeat another shot's set or hero object, or overuse a camera move
+(at most {max_move} uses each). Redesign each of those: same "beats", a clearly different set, object, scale,
+light and move. Keep the rules of the original request:
+
+{user}
+
+Reply with JSON only: {{{{"shots": [{{{{"index": <number>, "beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "...", "set": "...", "move": "..."}}}}]}}}}""",
+                           max_tokens=min(4000 + 500 * len(clashes), 64000))
+        for s in fix.get("shots") or []:
+            k = s.get("index")
+            if isinstance(k, int) and k in clashes:
+                raw[k] = s
+        left = _clashes(raw, max_move)
+        if left:
+            print(f"Cinema: {len(left)} shots still alike after the repair; dropping them", flush=True)
+            raw = [s for k, s in enumerate(raw) if k not in left]
+    shots = _validate(raw, beats, n)
+    out = {"shots": shots, "model": MODEL, "target": n}
     ep.save("cinema/plan.json", out)
     print(f"Cinema: {len(shots)} shots planned, {sum(s['frames'] for s in shots) / FPS:.0f}s in all", flush=True)
     return out
 
 
-def _validate(shots: list, beats: list) -> list:
+def _validate(shots: list, beats: list, n: int) -> list:
     """Keep shots whose beats are eligible, consecutive, in one chapter, not taken by another shot,
     and the right length; number them and add their place in the timeline."""
     pos = {b["id"]: k for k, b in enumerate(beats)}
@@ -187,11 +265,12 @@ def _validate(shots: list, beats: list) -> list:
         taken |= {b["id"] for b in run}
         out.append({"beats": [b["id"] for b in run], "start": run[0]["start"], "frames": sum(b["frames"] for b in run),
                     "say": " ".join(b["say"] for b in run), "title": str(s.get("title", ""))[:80],
-                    "brief": str(s["brief"]), "frame_prompt": str(s.get("frame_prompt", "")), "recipe": str(s.get("recipe", ""))})
+                    "brief": str(s["brief"]), "frame_prompt": str(s.get("frame_prompt", "")), "recipe": str(s.get("recipe", "")),
+                    "set": str(s.get("set", ""))[:120], "move": str(s.get("move", "")).strip().lower()[:40]})
     out.sort(key=lambda s: s["start"])
-    for n, s in enumerate(out[:SHOTS]):
-        s["id"] = f"s{n + 1:02d}"
-    return out[:SHOTS]
+    for k, s in enumerate(out[:n]):
+        s["id"] = f"s{k + 1:02d}"
+    return out[:n]
 
 
 def references(ep: Episode):
@@ -201,12 +280,14 @@ def references(ep: Episode):
         print("Cinema: no Cloudflare image model set up; the shots are built from their briefs alone", flush=True)
         return
     used = _images_used(ep)
-    for s in ep.load("cinema/plan.json")["shots"]:
+    shots = ep.load("cinema/plan.json")["shots"]
+    budget = image_budget(len(shots))
+    for s in shots:
         out = ep.path("cinema", s["id"], "reference.png")
         if out.exists() or not s.get("frame_prompt"):
             continue
-        if used >= IMAGES:
-            print(f"Cinema: image budget ({IMAGES}) reached; {s['id']} has no reference frame", flush=True)
+        if used >= budget:
+            print(f"Cinema: image budget ({budget}) reached; {s['id']} has no reference frame", flush=True)
             continue
         try:
             imagegen.generate(s["frame_prompt"] + ". Cinematic film still, 16:9, " + imagegen.NEVER, out)
@@ -336,20 +417,27 @@ def blender_cmd(script: Path) -> list:
     return [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(script)]
 
 
-def run_blender(shot_dir: Path, mode: str, out: str, frame: int = 0, timeout: int = 3600) -> subprocess.CompletedProcess:
+GPU = threading.Lock()   # one Blender at a time: test frames and render chunks take turns on the GPU
+
+
+def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 3600,
+                frames: tuple = ()) -> subprocess.CompletedProcess:
     meta = json.loads((shot_dir / "shot.json").read_text())
     env = {**os.environ, "CINEMA_KIT": str(KIT), "CINEMA_SHOT": str(shot_dir), "CINEMA_MODE": mode,
-           "CINEMA_FRAMES": str(meta["frames"]), "CINEMA_FRAME": str(frame or meta["frames"] // 2), "CINEMA_OUT": out}
-    return subprocess.run(blender_cmd(shot_dir / "build.py"), env=env, cwd=shot_dir, capture_output=True,
-                          text=True, timeout=timeout)
+           "CINEMA_FRAMES": str(meta["frames"]), "CINEMA_FRAME": str(frame or meta["frames"] // 2), "CINEMA_OUT": out,
+           "CINEMA_RANGE": f"{frames[0]}-{frames[1]}" if frames else ""}
+    with GPU:
+        return subprocess.run(blender_cmd(shot_dir / "build.py"), env=env, cwd=shot_dir, capture_output=True,
+                              text=True, timeout=timeout)
 
 
-def _test_frame(shot_dir: Path, frame: int, out: Path) -> tuple:
-    """One frame: (ok, in-frame check, error text)."""
-    r = run_blender(shot_dir, "still", str(out), frame, timeout=900)
+def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
+    """Test frames in one Blender run (one turn on the GPU): (ok, in-frame check, error text)."""
+    r = run_blender(shot_dir, "still", str(pattern), ",".join(str(f) for f in frames), timeout=900)
     log = r.stdout + r.stderr
     check = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("IN_FRAME_CHECK")), "not run")
-    if r.returncode or not out.exists():
+    missing = [f for f in frames if not Path(str(pattern).replace("####", f"{f:04d}")).exists()]
+    if r.returncode or missing:
         err = "\n".join(ln for ln in log.splitlines() if "Error" in ln or "Traceback" in ln or ln.startswith("  "))
         return False, check, (err or log)[-2500:]
     return True, check, ""
@@ -362,20 +450,16 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     tdir = shot_dir / "tests"
     tdir.mkdir(exist_ok=True)
     mid, last = frames // 2, frames
-    pngs = {}
-    for f in (mid, 1, last):
-        out = tdir / f"t{n}_f{f:04d}.png"
-        ok, check, err = _test_frame(shot_dir, f, out)
-        if not ok:
-            return {"ok": False, "error": err}
-        pngs[f] = out
-        if f == mid:
-            hero_check = check
+    pattern = tdir / f"t{n}_f####.png"
+    ok, check, err = _test_frames(shot_dir, [mid, 1, last], pattern)
+    if not ok:
+        return {"ok": False, "error": err}
+    png = {f: Path(str(pattern).replace("####", f"{f:04d}")) for f in (mid, 1, last)}
     sheet = tdir / f"t{n}_sheet.jpg"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(pngs[mid]), "-i", str(pngs[1]), "-i", str(pngs[last]),
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(png[mid]), "-i", str(png[1]), "-i", str(png[last]),
                     "-filter_complex", "[0]scale=960:540[m];[1]scale=480:270[a];[2]scale=480:270[b];"
                                        "[a][b]hstack[r];[m][r]vstack", "-q:v", "4", str(sheet)], check=True)
-    return {"ok": True, "check": hero_check, "sheet": sheet, "mid": mid, "last": last}
+    return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last}
 
 
 def still(shot_dir: Path, frame: int | None):
@@ -383,10 +467,10 @@ def still(shot_dir: Path, frame: int | None):
     shot_dir = shot_dir.resolve()
     meta = json.loads((shot_dir / "shot.json").read_text())
     frame = frame or meta["frames"] // 2
-    out = shot_dir / "tests" / f"manual_f{frame:04d}.png"
+    out = shot_dir / "tests" / "manual_f####.png"
     out.parent.mkdir(exist_ok=True)
-    ok, check, err = _test_frame(shot_dir, frame, out)
-    print(f"{out}\nIn-frame check: {check}" if ok else f"build.py failed:\n{err}")
+    ok, check, err = _test_frames(shot_dir, [frame], out)
+    print(f"{str(out).replace('####', f'{frame:04d}')}\nIn-frame check: {check}" if ok else f"build.py failed:\n{err}")
 
 
 def _ask(prompt: str, cwd: Path, images: bool) -> dict:
@@ -436,7 +520,12 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir()
     t0 = time.time()
-    r = run_blender(shot_dir, "render", str(frames_dir / "frame_####"), timeout=max(1800, s["frames"] * 30))
+    for a in range(1, s["frames"] + 1, RENDER_CHUNK):   # in chunks, so test frames of the next shot fit between
+        b = min(a + RENDER_CHUNK - 1, s["frames"])
+        r = run_blender(shot_dir, "render", str(frames_dir / "frame_####"), timeout=max(1800, (b - a + 1) * 60),
+                        frames=(a, b))
+        if r.returncode:
+            break
     n = len(list(frames_dir.glob("frame_*.png")))
     if r.returncode or n < s["frames"]:
         print(f"  {s['id']}: render failed ({n}/{s['frames']} frames): {(r.stderr or r.stdout)[-400:]}", flush=True)
@@ -526,10 +615,32 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
 def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
     """Every planned shot that has no clip yet: Claude writes it, the code tests it and shows Claude the
     frames, Claude approves or sends edits; then it is rendered. Each Claude call is short and starts fresh,
-    so no call re-reads a long session."""
+    so no call re-reads a long session. Rendering runs in the background, so Claude works on the next shot
+    while the GPU renders the last one."""
     plan_ = ep.load("cinema/plan.json")
     recipes = {r[0].lower(): r[3] for r in _recipes()}
     results = ep.load("cinema/results.json") if ep.has("cinema/results.json") else {}
+    lock, todo = threading.Lock(), queue.Queue()
+
+    def save(sid, entry):
+        with lock:
+            results[sid] = entry
+            ep.save("cinema/results.json", results)
+
+    def renderer():
+        while (job := todo.get()) is not None:
+            s, entry = job
+            t0 = time.time()
+            try:
+                entry["ok"] = bool(render_shot(ep, s))
+            except Exception as e:
+                print(f"  {s['id']}: render failed ({str(e)[:300]})", flush=True)
+                entry["ok"] = False
+            entry["render_minutes"], entry["rendered"] = round((time.time() - t0) / 60, 1), True
+            save(s["id"], entry)
+
+    worker = threading.Thread(target=renderer, daemon=True)
+    worker.start()
     for s in plan_["shots"]:
         if only and s["id"] not in only:
             continue
@@ -543,15 +654,16 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
                                        usage, wait_for_limits)
         entry = {"title": s["title"], "ok": ok, "notes": notes, "calls": usage.calls, "tests": rounds,
                  "minutes": round((time.time() - t0) / 60, 1), "cost_usd_equivalent": round(usage.cost, 3),
-                 "tokens": usage.tokens}
+                 "tokens": usage.tokens, "rendered": False}
         print(f"  Claude: {ok} after {rounds} test rounds, {usage.calls} calls, {entry['minutes']} min, "
               f"{usage.tokens['input_tokens'] + usage.tokens['cache_read_input_tokens'] + usage.tokens['cache_creation_input_tokens']} "
               f"tokens read, {usage.tokens['output_tokens']} written, ~${usage.cost:.2f} API-equivalent"
-              + (f": {notes[:200]}" if notes else ""), flush=True)
+              + (f": {notes[:200]}" if notes else "") + ("; rendering in the background" if ok else ""), flush=True)
+        save(s["id"], entry)
         if ok:
-            entry["ok"] = bool(render_shot(ep, s))
-        results[s["id"]] = entry
-        ep.save("cinema/results.json", results)
+            todo.put((s, entry))
+    todo.put(None)
+    worker.join()
     done = [k for k, v in results.items() if v.get("ok")]
     total = sum(v.get("cost_usd_equivalent") or 0 for v in results.values())
     print(f"Cinema: {len(done)}/{len(plan_['shots'])} shots delivered; Claude usage ~${total:.2f} API-equivalent", flush=True)
@@ -621,7 +733,8 @@ def splice(ep: Episode, parts: list) -> list:
 
 def remember(ep: Episode):
     """Add this episode's delivered shots to the channel's history (the next plans avoid them)."""
-    shots = [f"{s['title']} ({s.get('recipe') or 'own design'})" for s in delivered(ep)]
+    shots = [f"{s['title']}" + (f" [{s['set']}]" if s.get("set") else "") + f" ({s.get('recipe') or 'own design'})"
+             for s in delivered(ep)]
     if not shots:
         return
     hist = json.loads(HISTORY.read_text()) if HISTORY.exists() else []

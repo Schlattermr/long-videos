@@ -10,8 +10,9 @@ stop, labels square to the camera and kept inside the frame.
 Run by `python -m longform.cinema still|render <shot folder>`, which sets:
   CINEMA_MODE    still (one frame), render (the whole animation) or check (the in-frame check only)
   CINEMA_FRAMES  the shot's length in frames (30 fps)
-  CINEMA_FRAME   the frame for a still
+  CINEMA_FRAME   the frame for a still, or several ("6,1,12", with #### in CINEMA_OUT)
   CINEMA_OUT     the still's PNG, or the frame pattern for a render (…/frame_####)
+  CINEMA_RANGE   with render: only frames first-last (the shot is rendered in chunks)
   CINEMA_SAMPLES EEVEE samples (32 by default)
   CINEMA_SCALE   resolution percentage (100; lower only for quick tests)
 Units: 1 Blender unit = 1 metre. Frames count from 1.
@@ -498,10 +499,15 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
     check_frame()
     s = bpy.context.scene
     bpy.ops.wm.save_as_mainfile(filepath=str(SHOT_DIR / "shot.blend"))
-    if MODE == "still":
-        s.frame_set(int(os.getenv("CINEMA_FRAME", str(FRAMES // 2))))
-        s.render.filepath = os.environ.get("CINEMA_OUT", str(SHOT_DIR / "still.png"))
-        bpy.ops.render.render(write_still=True)
+    if MODE == "still":   # CINEMA_FRAME may list several ("6,1,12"): CINEMA_OUT then has #### for the number
+        out = os.environ.get("CINEMA_OUT", str(SHOT_DIR / "still.png"))
+        for f in [int(x) for x in os.getenv("CINEMA_FRAME", str(FRAMES // 2)).split(",")]:
+            s.frame_set(f)
+            s.render.filepath = out.replace("####", f"{f:04d}")
+            bpy.ops.render.render(write_still=True)
     elif MODE == "render":
         s.render.filepath = os.environ["CINEMA_OUT"]
+        rng = os.getenv("CINEMA_RANGE", "")   # "first-last": one chunk of the animation
+        if rng:
+            s.frame_start, s.frame_end = (int(x) for x in rng.split("-"))
         bpy.ops.render.render(animation=True)

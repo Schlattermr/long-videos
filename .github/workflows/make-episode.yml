@@ -62,6 +62,8 @@ env:
   # 3D shots built in Blender on your PC (longform/cinema.py): 0 = off. Turn on once the self-hosted
   # runner (label "blender") is installed: see blender/README.md.
   CINEMA_SHOTS: ${{ vars.CINEMA_SHOTS || '0' }}
+  CINEMA_SHARE: ${{ vars.CINEMA_SHARE || '0' }}     # or a share of the episode, e.g. 0.5 (wins over CINEMA_SHOTS)
+  CINEMA_IMAGES: ${{ vars.CINEMA_IMAGES || '' }}    # reference frames at most (default one per shot, up to 45)
   STATE_DIR: ${{ github.workspace }}/private/state
 
 jobs:

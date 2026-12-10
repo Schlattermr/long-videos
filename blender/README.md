@@ -36,17 +36,19 @@ times a PC.
    (SKILL.md and references/). The plans pick from its recipes; without it shots are designed freely.
 5. Repository variables (Settings → Secrets and variables → Actions → Variables):
    - `BLENDER_EXE` = `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`
-   - `CINEMA_SHOTS` = how many shots an episode gets (0 or unset = off; start with 6-8 on Pro)
+   - `CINEMA_SHOTS` = how many shots an episode gets (0 or unset = off; start with 2, then 6-8 on Pro),
+     or `CINEMA_SHARE` = the share of each episode to cover (e.g. `0.5`), which works out the count
 
 ## Settings
 
 | Variable | Default | |
 |---|---|---|
 | `CINEMA_SHOTS` | 0 in the workflow (off) | shots per episode |
+| `CINEMA_SHARE` | 0 (unused) | share of the episode to cover, up to 0.9; wins over `CINEMA_SHOTS` (0.5 of 14 minutes is about 47 shots) |
 | `CINEMA_MODEL` | sonnet | the model that builds shots |
 | `CINEMA_FIX_ROUNDS` | 2 | fix rounds after the first test |
 | `CINEMA_MIN_S` / `CINEMA_MAX_S` | 6 / 12 | a shot's length in seconds |
-| `CINEMA_IMAGES` | 12 | Cloudflare reference frames per episode at most (~1,200 of the free 10,000 daily neurons) |
+| `CINEMA_IMAGES` | one per shot, up to 45 | Cloudflare reference frames per episode at most (each ~100 of the free 10,000 daily neurons) |
 
 ## What it costs
 
