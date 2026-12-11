@@ -79,7 +79,12 @@ def _score(beats: list, heard: str) -> list:
     return out
 
 
-def check(ep: Episode, revoice: bool = True) -> dict:
+def check(ep: Episode, revoice: bool | None = None) -> dict:
+    """revoice: voice a chapter again when its beats aren't heard as written. Default: yes for the free Edge voice, no
+    for ElevenLabs (a second take is billed; set VOICE_CHECK_REVOICE=1 to allow it): it reports instead."""
+    if revoice is None:
+        from .config import TTS_PROVIDER
+        revoice = TTS_PROVIDER != "elevenlabs" or os.getenv("VOICE_CHECK_REVOICE") == "1"
     if not available() or ep.has("audio/voice-check.json"):
         return ep.load("audio/voice-check.json") if ep.has("audio/voice-check.json") else {}
     chapters = {}

@@ -295,10 +295,10 @@ class AudioTagTests(unittest.TestCase):
         self.run_episode(ep, calls)
         self.assertEqual((len(calls.posts), ask.call_count), (1, 1), "voiced once, and Claude asked once")
         ask.return_value = {"lines": []}
-        ep.save("audio/timing.json", {})   # voice it all again: the saved tags are reused, not asked for again
+        ep.save("audio/timing.json", {})   # cut it all again: the kept takes are reused, so it costs no credits
         self.run_episode(ep, calls)
         self.assertEqual(ask.call_count, 1)
-        self.assertEqual(calls.posts[1]["json"]["text"], calls.posts[0]["json"]["text"])
+        self.assertEqual(len(calls.posts), 1, "a re-cut never voices again")
 
     def test_a_failed_or_unfaithful_tagging_voices_the_line_plain(self):
         ep = make_episode("tagsfail", [["Hello there friend.", "This is beat two."]])

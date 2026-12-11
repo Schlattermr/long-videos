@@ -294,10 +294,44 @@ def rejoin(ep: Episode) -> Path:
     return _join(ep, audio)
 
 
+def check_narration(ep: Episode, timeline: list, voice: Path) -> None:
+    """Stop before the episode is joined and released if the narration has holes: every beat that has words must have
+    its voice in the finished narration track, at the right place. (A narration that cut out for the rest of every
+    chapter once got as far as the finished video.) Silence while a beat is spoken for more than a fifth of the
+    beats, or in any three in a row, is an error."""
+    import wave
+
+    import numpy as np
+    with wave.open(str(voice)) as f:
+        sr = f.getframerate()
+        x = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+    spoken, quiet, run, worst = 0, [], 0, 0
+    for t in timeline:
+        if not t["spoken"]:
+            continue
+        seg = x[int(t["start"] * sr):int((t["start"] + min(t["spoken"], t["seconds"])) * sr)]
+        hop = sr // 10
+        n = len(seg) // hop
+        share = float((np.sqrt((seg[:n * hop].reshape(n, hop) ** 2).mean(axis=1)) > 10 ** (-45 / 20)).mean()) if n else 0.0
+        spoken += 1
+        if share < 0.2 and t["spoken"] > 1.0:
+            quiet.append(t["id"])
+            run += 1
+            worst = max(worst, run)
+        else:
+            run = 0
+    if spoken and (len(quiet) > spoken / 5 or worst >= 3):
+        raise RuntimeError(f"the narration is silent under {len(quiet)} of {spoken} spoken beats ({', '.join(quiet[:6])}...): "
+                           "not joining it. Fix the voice cut (audio/*.wav) and run the finish again.")
+    if quiet:
+        print(f"  narration check: {len(quiet)} of {spoken} spoken beats are quiet: {', '.join(quiet[:6])}", flush=True)
+
+
 def assemble(ep: Episode) -> dict:
     timeline = ep.load("timeline.json")
     total = sum(t["seconds"] for t in timeline)
     voice = narration(ep, timeline)
+    check_narration(ep, timeline, voice)
     audio, music_credit = mix(ep, voice, total)
     final = _join(ep, audio)
     captions(ep, timeline)

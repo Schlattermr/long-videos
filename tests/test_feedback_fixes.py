@@ -131,5 +131,75 @@ class FlowCards(unittest.TestCase):
         self.assertLessEqual(len(out), shots.MAX_NODES)
 
 
+class NarrationCut(unittest.TestCase):
+    """The review's worst bug: every beat after a chapter's first was faded out to silence."""
+
+    def chapter(self, mismatch=False):
+        sr = 48000
+        rng = np.random.default_rng(1)
+        texts, words, parts, t = [], [], [], 0.0
+        for b in range(6):
+            ws = [f"w{b}x{i}" for i in range(9)]
+            texts.append(" ".join(ws))
+            for w in ws:
+                n = int(.3 * sr)
+                words.append((w, round(t, 3)))
+                parts += [.3 * np.sin(2 * np.pi * 180 * np.arange(n) / sr) * np.sin(np.pi * np.arange(n) / n), rng.normal(0, 1e-4, int(.1 * sr))]
+                t += .4
+            parts.append(rng.normal(0, 3e-4, int(1.6 * sr)))
+            t += 1.6
+        d = Path(tempfile.mkdtemp())
+        write_wav(d / "s.wav", np.concatenate(parts))
+        return d, texts, words
+
+    def cut(self, d, texts, words):
+        from unittest import mock
+
+        def fake(text, out, v, before="", after=""):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(d / "s.wav"), str(out)], check=True)
+            return list(words)
+        wavs = [d / f"b{i}.wav" for i in range(len(texts))]
+        with mock.patch.object(voice, "_take_words", fake):
+            out = voice.voice_chapter(texts, wavs, "v", d, name="take")
+        return wavs, out
+
+    def test_every_beat_keeps_its_voice(self):
+        d, texts, words = self.chapter()
+        wavs, out = self.cut(d, texts, words)
+        for w in wavs:
+            self.assertGreater(voice.audible(w), .5, f"{w.name} is silent")
+        self.assertAlmostEqual(sum(o[0] for o in out), 6 * 4.0 + 0, delta=2.5)
+
+    def test_the_take_is_kept_so_recutting_costs_nothing(self):
+        d, texts, words = self.chapter()
+        self.cut(d, texts, words)
+        self.assertTrue((d / "take.raw.mp3").exists() and (d / "take.raw.json").exists())
+        from unittest import mock
+        with mock.patch.object(voice, "_take_words", side_effect=AssertionError("voiced again")):
+            wavs = [d / f"c{i}.wav" for i in range(len(texts))]
+            voice.voice_chapter(texts, wavs, "v", d, name="take")
+        self.assertGreater(voice.audible(wavs[3]), .5)
+
+    def test_a_silent_beat_stops_the_episode_before_anything_more_is_spent(self):
+        d = Path(tempfile.mkdtemp())
+        write_wav(d / "a.wav", np.zeros(48000 * 3))
+        with self.assertRaises(voice.TTSFatal):
+            voice.check_beats(["one two three four five"], [d / "a.wav"])
+
+    def test_finished_narration_with_holes_is_not_joined(self):
+        from longform import render
+        sr = 48000
+        d = Path(tempfile.mkdtemp())
+        x = np.zeros(sr * 40)
+        x[:sr * 8] = .2 * np.sin(2 * np.pi * 180 * np.arange(sr * 8) / sr)   # voice in the first beat only
+        write_wav(d / "n.wav", x)
+        tl = [{"id": f"b{i}", "start": i * 8.0, "seconds": 8.0, "spoken": 7.5} for i in range(5)]
+        with self.assertRaises(RuntimeError):
+            render.check_narration(None, tl, d / "n.wav")
+        x[:] = .2 * np.sin(2 * np.pi * 180 * np.arange(len(x)) / sr)
+        write_wav(d / "n.wav", x)
+        render.check_narration(None, tl, d / "n.wav")
+
+
 if __name__ == "__main__":
     unittest.main()

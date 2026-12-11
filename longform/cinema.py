@@ -734,6 +734,8 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 return False, "review failed", n
             if reply.strip().upper().startswith("OK"):
                 return True, "", n
+            if last_round and s["id"] == "outro":   # the last picture of the episode: not good enough means the board outro stays
+                return False, "the outro was not approved on the last look: the plain board outro stays", n
             if reply.strip().upper().startswith("NO"):
                 return False, reply.strip()[:300], n
             if last_round:   # fixes on the last look: keep them if they still render cleanly, else the last good one

@@ -347,10 +347,27 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     the start of the beat (so pictures can land on a word)."""
     take = folder / f"{name}.mp3"   # one file per chapter, so chapters can be voiced at the same time
     words = []
-    for attempt in range(1 if TTS_PROVIDER == "elevenlabs" else 4):   # ElevenLabs bills each request: no blind retries
+    # The raw take (what the voice service sent back) is kept beside the beats, with its word times: cutting it up
+    # again (a fix to the cutting, a check that failed) never means paying for the voice a second time.
+    full = " ".join(spoken or texts)
+    key = hashlib.sha1(json.dumps([full, voice, TTS_PROVIDER, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY,
+                                   RATE, before, after]).encode()).hexdigest()[:16]
+    raw, meta = folder / f"{name}.raw.mp3", folder / f"{name}.raw.json"
+    if raw.exists() and meta.exists():
         try:
-            words = _take_words(" ".join(spoken or texts), take, voice, before, after)   # spoken: the same beats with audio tags
+            saved = json.loads(meta.read_text())
+            if saved.get("key") == key and saved.get("words"):
+                take.write_bytes(raw.read_bytes())
+                words = [(w, t) for w, t in saved["words"]]
+                print(f"  {name}: re-cutting the kept take (no new voicing)", flush=True)
+        except (OSError, ValueError):
+            words = []
+    for attempt in range(0 if words else (1 if TTS_PROVIDER == "elevenlabs" else 4)):   # ElevenLabs bills each request: no blind retries
+        try:
+            words = _take_words(full, take, voice, before, after)   # spoken: the same beats with audio tags
             if take.stat().st_size > 1000 and words:
+                raw.write_bytes(take.read_bytes())
+                meta.write_text(json.dumps({"key": key, "words": words}))
                 break
         except TTSFatal:
             raise
@@ -376,14 +393,47 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
             out.append((round(duration(wav), 3), beat_words[i]))
             continue
         fade = min(FADE, max(0.0, (a[1] - a[0]) / 4))   # a beat is cut out of a take: 12 ms fades, so the cut never clicks
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(take), "-ss", f"{a[0]:.3f}", "-to", f"{a[1]:.3f}",
+        # -ss/-to go before -i: the beat's clock then starts at 0, so the fade-out time counts from the beat's start (cutting after
+        # the input left the take's clock running, and every beat after the first faded out to silence)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a[0]:.3f}", "-to", f"{a[1]:.3f}", "-i", str(take),
                         "-af", f"afade=t=in:d={fade:.3f},afade=t=out:st={max(0.0, a[1] - a[0] - fade):.3f}:d={fade:.3f}",
                         "-ar", "48000", "-ac", "1", str(wav)], check=True)
         out.append((round(duration(wav), 3), beat_words[i]))
     take.unlink(missing_ok=True)
+    check_beats(texts, wavs)
     if closing:
         out[-1] = settle(wavs[-1], out[-1][1])
     return out
+
+
+def audible(wav, floor_db: float = -45.0) -> float:
+    """The share of a file's 100 ms stretches that carry sound (louder than floor_db): 0 for a silent file."""
+    import wave
+
+    import numpy as np
+    with wave.open(str(wav)) as f:
+        x = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+        hop = f.getframerate() // 10
+    n = len(x) // hop
+    if n < 1:
+        return 0.0
+    rms = np.sqrt((x[:n * hop].reshape(n, hop) ** 2).mean(axis=1))
+    return float((rms > 10 ** (floor_db / 20)).mean())
+
+
+def check_beats(texts: list, wavs: list, what: str = "chapter") -> None:
+    """Every beat with words must have been cut out with its voice in it. A silent or near-silent beat means the cut
+    is wrong (a fade, a bad time), not that the voice is: raised as TTSFatal so nothing is voiced again (the voice costs
+    credits, and the same cut would fail again) and the episode stops before the picture is rendered to a silent
+    narration."""
+    bad = []
+    for text, wav in zip(texts, wavs):
+        words = len(text.split())
+        if words >= 3 and audible(wav) < 0.25:
+            bad.append(f"{Path(wav).stem} ({words} words, {audible(wav):.0%} audible)")
+    if bad:
+        raise TTSFatal(f"the narration cut for this {what} has silent beats: " + "; ".join(bad[:5])
+                       + " (the voice itself was fine: the raw take is kept, so fixing the cut costs no credits)")
 
 
 FADE = 0.012
