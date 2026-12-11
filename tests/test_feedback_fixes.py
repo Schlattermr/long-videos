@@ -201,5 +201,37 @@ class NarrationCut(unittest.TestCase):
         render.check_narration(None, tl, d / "n.wav")
 
 
+class CinemaReview(unittest.TestCase):
+    """The reviewer never approved a shot in the AMC run (5 rounds of edits each), and the outro rule would have dropped it."""
+
+    def run_shot(self, replies, sid="s01", tests_ok=True):
+        from unittest import mock
+        from longform import cinema
+        d = Path(tempfile.mkdtemp())
+        it = iter(replies)
+        t = {"ok": True, "sheet": "s.png", "mid": 5, "last": 9, "check": "fine", "error": ""}
+        with mock.patch.object(cinema, "_call", lambda *a, **k: next(it)), \
+             mock.patch.object(cinema, "test", lambda *a, **k: dict(t, ok=tests_ok)), \
+             mock.patch.object(cinema, "_brief", lambda *a, **k: "brief"):
+            return cinema._build_one(None, {"id": sid, "frames": 10}, "", d, None, False)
+
+    EDIT = "<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE"
+
+    def test_ok_ends_the_review(self):
+        ok, notes, n = self.run_shot(["```python\nx = 1\n```", "OK"])
+        self.assertTrue(ok)
+        self.assertEqual(n, 1)
+
+    def test_a_shot_that_is_never_approved_still_ships_and_the_outro_too(self):
+        for sid in ("s01", "outro"):
+            ok, notes, n = self.run_shot(["```python\nx = 1\n```"] + [self.EDIT.replace("x = 1", f"x = {i}").replace("x = 2", f"x = {i + 1}") for i in range(1, 6)], sid)
+            self.assertTrue(ok, sid)
+
+    def test_the_prompt_asks_only_for_faults_a_viewer_would_mind(self):
+        from longform import cinema
+        self.assertIn("Taste is not a fault", cinema.REVIEW)
+        self.assertNotIn("NO:", cinema.REVIEW)
+
+
 if __name__ == "__main__":
     unittest.main()

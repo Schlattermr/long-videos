@@ -435,16 +435,19 @@ WRITE = """Write build.py for this shot. Reply with the whole script in one ```p
 REVIEW = """Here is build.py and its test: {sheet} shows the hero frame {mid} on top, and frames 1 and {last}
 below.{refline} In-frame check: {check}
 
-Compare with the brief: layout, every word spelled right and readable, light direction, haze, nothing missing,
-nothing lost in black, nothing pushed out of shot by the camera move.
-- If the shot is right, reply with exactly: OK
+This is look {look} of {looks}. The aim is a shot good enough to air, not a perfect one. Only a fault a viewer would
+notice and mind is worth an edit: a word misspelled or unreadable, the subject missing, cut off or tiny, a black or
+empty frame, something clipping through something else, the camera showing nothing of the story, light so dark that
+the picture is lost. Taste is not a fault: the amount of haze, a slightly different angle, colours a little off the
+brief, small spacing. Leave all of that alone.{earlier}
+- No such fault: reply with exactly: OK
 - Otherwise reply with edits to build.py, as one or more blocks of
 <<<<<<< SEARCH
 (lines copied exactly from build.py)
 =======
 (their replacement)
 >>>>>>> REPLACE
-  and nothing else. Change only what is wrong.{last_round}
+  and nothing else. Fix only those faults and change nothing else.
 
 build.py:
 ```python
@@ -714,39 +717,46 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
     script = _code(reply or "")
     if not script:
         return False, "no script written", 0
+    good = None   # the last script that rendered its test frames: a shot is never dropped while one exists
+    seen = []     # what earlier looks asked for, so a later look doesn't undo it
     for n in range(1, FIX_ROUNDS + 2):
         (shot_dir / "build.py").write_text(script, encoding="utf-8")
         t = test(shot_dir, s["frames"], n)
         last_round = n > FIX_ROUNDS
         if not t["ok"]:
             if last_round:
+                if good:   # the fixes broke it: ship the last version that rendered
+                    (shot_dir / "build.py").write_text(good, encoding="utf-8")
+                    return True, "the last fixes broke the render; the last good version is used", n
                 return False, "still fails in Blender: " + t["error"][-200:], n
             reply = _call(f"{brief}\n\n" + FIX.format(error=t["error"], script=script), shot_dir, False, usage, wait)
         else:
+            good = script
             refline = f" {ref} is the reference." if ref.exists() else ""
+            earlier = ("\nEarlier looks already asked for: " + " | ".join(seen[-3:])
+                       + "\nDon't ask for those again, and don't undo them.") if seen else ""
             reply = _call(f"{brief}\n\n" + REVIEW.format(
                 sheet=t["sheet"], mid=t["mid"], last=t["last"], refline=refline, check=t["check"], script=script,
-                last_round=("\nThis is the last look. Good enough to air: reply OK. Not fit to air at all: one line starting "
-                            "NO: and the reason. Small faults only: edits, which are applied without another look."
-                            if last_round else "")),
+                look=n, looks=FIX_ROUNDS + 1, earlier=earlier),
                 shot_dir, True, usage, wait)
             if reply is None:
-                return False, "review failed", n
+                return True, "review failed; the shot as it was is used", n
+            print(f"  {s['id']} look {n}: {reply.strip().splitlines()[0][:160] if reply.strip() else '(empty)'}", flush=True)
             if reply.strip().upper().startswith("OK"):
                 return True, "", n
-            if last_round and s["id"] == "outro":   # the last picture of the episode: not good enough means the board outro stays
-                return False, "the outro was not approved on the last look: the plain board outro stays", n
-            if reply.strip().upper().startswith("NO"):
-                return False, reply.strip()[:300], n
-            if last_round:   # fixes on the last look: keep them if they still render cleanly, else the last good one
+            seen.append(re.sub(r"\s+", " ", reply.strip())[:200])
+            if last_round:   # the last look: its edits are used if the shot still renders, else the last good one
                 fixed = _apply_edits(script, reply)
                 if fixed:
                     (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
                     if test(shot_dir, s["frames"], n + 1)["ok"]:
                         return True, "last fixes applied without another look", n + 1
                 (shot_dir / "build.py").write_text(script, encoding="utf-8")
-                return True, "approved with small faults left (Claude's last fixes didn't apply)", n
+                return True, "last look's fixes didn't apply; the shot as it was is used", n
         if reply is None:
+            if good:
+                (shot_dir / "build.py").write_text(good, encoding="utf-8")
+                return True, "a fix call failed; the last good version is used", n
             return False, "fix failed", n
         fixed = _apply_edits(script, reply)
         if fixed is None:   # edits that don't apply: ask once for the whole script instead
@@ -755,6 +765,9 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                           shot_dir, False, usage, wait)
             fixed = _code(reply or "")
             if not fixed:
+                if good:
+                    (shot_dir / "build.py").write_text(good, encoding="utf-8")
+                    return True, "edits could not be applied; the last good version is used", n
                 return False, "edits could not be applied", n
         script = fixed
     return False, "out of rounds", FIX_ROUNDS + 1
