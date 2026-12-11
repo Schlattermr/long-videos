@@ -252,12 +252,34 @@ def _beat_starts(beat_texts: list, words: list) -> list:
         for k in range(n):
             if owner[a + k] not in pos or pos[owner[a + k]] > b + k:
                 pos[owner[a + k]] = b + k
-    starts, last = [], 0.0
-    for i in range(len(beat_texts)):
-        st = words[pos[i]][1] if i in pos else last
-        starts.append(max(st, last))
-        last = starts[-1]
-    starts[0] = 0.0
+    n = len(beat_texts)
+    starts = [words[pos[i]][1] if i in pos else None for i in range(n)]
+    starts[0], last = 0.0, 0.0
+    for i in range(n):   # a match earlier than the beat before it is out of order: treated as unmatched
+        if starts[i] is not None:
+            if starts[i] < last:
+                starts[i] = None
+            else:
+                last = starts[i]
+    # A beat none of whose words were matched (a number read out differently, say) starts in proportion to the
+    # text between its matched neighbours, so it still gets its share of the take rather than none at all.
+    end = words[-1][1] + 0.4 if words else 0.0
+    i = 1
+    while i < n:
+        if starts[i] is not None:
+            i += 1
+            continue
+        j = i
+        while j < n and starts[j] is None:
+            j += 1
+        t0 = starts[i - 1]
+        t1 = starts[j] if j < n else max(end, t0)
+        weights = [max(1, len(beat_texts[k])) for k in range(i - 1, j)]
+        done = 0
+        for k in range(i, j):
+            done += weights[k - i]
+            starts[k] = t0 + (t1 - t0) * done / sum(weights)
+        i = j
     return starts
 
 
@@ -348,6 +370,11 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     out = []
     for i, wav in enumerate(wavs):
         a = max(0.0, starts[i] - (lead if i else 0)), max(0.0, starts[i + 1] - lead) if i + 1 < len(wavs) else total
+        if a[1] - a[0] < 0.02:   # nothing of the take is left for this beat: a moment of silence, not an error
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "0.04",
+                            str(wav)], check=True)
+            out.append((round(duration(wav), 3), beat_words[i]))
+            continue
         fade = min(FADE, max(0.0, (a[1] - a[0]) / 4))   # a beat is cut out of a take: 12 ms fades, so the cut never clicks
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(take), "-ss", f"{a[0]:.3f}", "-to", f"{a[1]:.3f}",
                         "-af", f"afade=t=in:d={fade:.3f},afade=t=out:st={max(0.0, a[1] - a[0] - fade):.3f}:d={fade:.3f}",

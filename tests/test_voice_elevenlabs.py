@@ -17,8 +17,14 @@ os.environ.update(TTS_PROVIDER="elevenlabs", ELEVENLABS_API_KEY="test-key", ELEV
 os.environ.pop("MAX_PAUSE", None)
 os.environ["DELIVERY_TAGS"] = "0"   # the tag tests below switch them on; the rest must never reach for Claude
 
-from longform import delivery, voice  # noqa: E402
-from longform.episode import Episode  # noqa: E402
+import importlib  # noqa: E402
+
+from longform import config, delivery, episode, llm, voice  # noqa: E402
+
+# Another test module may have imported longform first, with other settings: read them again.
+for _m in (config, episode, llm, delivery, voice):
+    importlib.reload(_m)
+Episode = episode.Episode
 
 
 def ffmpeg_mp3(*parts) -> bytes:
