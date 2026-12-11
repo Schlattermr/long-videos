@@ -48,6 +48,7 @@ env:
   ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL || 'eleven_v4' }}
   ELEVENLABS_SPEED: ${{ vars.ELEVENLABS_SPEED }}
   ELEVENLABS_STABILITY: ${{ vars.ELEVENLABS_STABILITY }}
+  ELEVENLABS_CREDITS_PER_CHAR: ${{ vars.ELEVENLABS_CREDITS_PER_CHAR }}   # for the credit check before voicing (blank = 0.5; episode 8 measured 0.40)
   DELIVERY_TAGS: ${{ vars.DELIVERY_TAGS }}     # audio tags in the narration (eleven_v4/v3): blank = on, 0 = off
   DELIVERY_SFX: ${{ vars.DELIVERY_SFX }}     # sound-effect tags ([phone ringing]) where the script names the sound: blank = on, 0 = off
   WORDS_PER_MINUTE: ${{ vars.WORDS_PER_MINUTE }}     # script length per minute; blank = the provider's default
@@ -216,7 +217,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.go == 'true' && needs.prepare.outputs.cinema == 'true'
     uses: ./.github/workflows/cinema.yml
-    with: {slug: "${{ needs.prepare.outputs.slug }}"}
+    with: {slug: "${{ needs.prepare.outputs.slug }}", first: true}
     secrets: inherit
 
   blender-2:

@@ -402,13 +402,17 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     if eleven and jobs:
         need = sum(len(" ".join(tagged.get(b, t) for b, t in items)) for _, items, _ in jobs)
         left = eleven_remaining()
-        print(f"ElevenLabs: {need:,} characters to voice" + (f", {left[0]:,} left this month" if left else ""), flush=True)
-        if left and need > left[0]:
+        _credits_before[0] = left[0] if left else None
+        # A character costs less than a credit on some models (episode 8: 12,889 characters took 5,156 credits).
+        cost = round(need * CREDITS_PER_CHAR)
+        print(f"ElevenLabs: {need:,} characters to voice, about {cost:,} credits"
+              + (f"; {left[0]:,} credits left this month" if left else ""), flush=True)
+        if left and cost > left[0]:
             if not left[1]:
-                raise TTSFatal(f"this episode needs {need:,} ElevenLabs characters and only {left[0]:,} are left "
+                raise TTSFatal(f"this episode needs about {cost:,} ElevenLabs credits and only {left[0]:,} are left "
                                "this month (and going over is switched off): upgrade the plan, enable usage-based "
                                "billing, or wait for the reset")
-            print(f"  that is {need - left[0]:,} over the plan: the extra is billed as usage (about $0.08 per 1,000)", flush=True)
+            print(f"  that is about {cost - left[0]:,} over the plan: the extra is billed as usage", flush=True)
     # Chapters are independent takes: CHAPTER_WORKERS at once (the same audio, a few minutes sooner).
     with ThreadPoolExecutor(max_workers=max(1, int(os.getenv("CHAPTER_WORKERS", "3")))) as pool:
         for ci, items, key, secs in pool.map(take, jobs):
@@ -441,6 +445,12 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     return timing
 
 
+# Credits a character of text costs (ELEVENLABS_CREDITS_PER_CHAR), for the check before voicing. Each run prints
+# what it really took, measured from the account's credits before and after.
+CREDITS_PER_CHAR = float(os.getenv("ELEVENLABS_CREDITS_PER_CHAR") or 0.5)
+_credits_before = [None]
+
+
 def _report_usage(ep: Episode, eleven: bool):
     """Print the characters this run sent to ElevenLabs and add them to audio/tts-usage.json (the episode's
     running total, retakes included), so the month's allowance can be followed."""
@@ -452,3 +462,11 @@ def _report_usage(ep: Episode, eleven: bool):
     usage["characters"] += n
     ep.save("audio/tts-usage.json", usage)
     print(f"ElevenLabs: {n:,} characters this run ({usage['characters']:,} for this episode so far)", flush=True)
+    before, _credits_before[0] = _credits_before[0], None
+    after = eleven_remaining() if before is not None else None
+    if after and before - after[0] > 0:   # (the account's count can lag a little behind)
+        used = before - after[0]
+        usage["credits"] = usage.get("credits", 0) + used
+        ep.save("audio/tts-usage.json", usage)
+        print(f"ElevenLabs: {used:,} credits this run, {used / n:.2f} a character "
+              f"(ELEVENLABS_CREDITS_PER_CHAR is {CREDITS_PER_CHAR}); {after[0]:,} credits left", flush=True)

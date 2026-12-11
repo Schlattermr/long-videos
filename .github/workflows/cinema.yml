@@ -12,6 +12,7 @@ on:
   workflow_call:
     inputs:
       slug: {type: string, required: true}
+      first: {type: boolean, default: false}
     outputs:
       more:
         description: "true when shots are still to build"
@@ -39,7 +40,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: prepared, path: episodes}
       - uses: actions/download-artifact@v4
-        continue-on-error: true   # the first call has none yet
+        if: ${{ !inputs.first }}   # the first call has none yet
+        continue-on-error: true
         # the shots an earlier call delivered, stored as <slug>/cinema/...: extract into episodes/
         with: {name: cinema, path: episodes}
       - uses: actions/setup-python@v5
