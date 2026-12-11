@@ -9,7 +9,7 @@ prepare (cloud)     one Claude call picks the stretches of narration that get a 
                     briefs; Cloudflare paints a reference frame for each  → cinema/plan.json
 blender (cloud)     a few shots at once: one short Claude call writes build.py with kit.py; the code
                     renders test frames; another short call checks them against the reference and
-                    answers OK or small edits (at most 2 rounds); then Blender renders it in EEVEE,
+                    answers OK or small edits (at most 3 rounds); then Blender renders it in EEVEE,
                     every run on its own GPU at Modal → cinema/<shot>/clip.mp4
 render (cloud)      the 12 machines render every beat as before, the shots' beats included
 finish (cloud)      each delivered shot replaces its beats' picture; a missing or failed shot simply
@@ -55,7 +55,7 @@ about 18 hours in all. The finish waits for them. Shots still not built keep the
 | `CINEMA_MODAL_GPU` | L4 | the Modal GPU (T4 is cheaper and slower) |
 | `CINEMA_SHARE` | 0 (unused) | share of the episode to cover, up to 0.9; wins over `CINEMA_SHOTS` (0.5 of 14 minutes is about 47 shots) |
 | `CINEMA_MODEL` | sonnet | the model that builds shots |
-| `CINEMA_FIX_ROUNDS` | 2 | fix rounds after the first test |
+| `CINEMA_FIX_ROUNDS` | 3 | fix rounds after the first test |
 | `CINEMA_MIN_S` / `CINEMA_MAX_S` | 6 / 12 | a shot's length in seconds |
 | `CINEMA_IMAGES` | one per shot, up to 45 | Cloudflare reference frames per episode at most (each ~100 of the free 10,000 daily neurons) |
 

@@ -61,7 +61,7 @@ jobs:
           CINEMA_BUILDERS: ${{ vars.CINEMA_BUILDERS || '3' }}
           CINEMA_GPUS: ${{ vars.CINEMA_GPUS || '6' }}
           CINEMA_MODEL: ${{ vars.CINEMA_MODEL || 'sonnet' }}
-          CINEMA_FIX_ROUNDS: ${{ vars.CINEMA_FIX_ROUNDS || '2' }}
+          CINEMA_FIX_ROUNDS: ${{ vars.CINEMA_FIX_ROUNDS || '3' }}
         run: python -u -m longform.cinema build "${{ inputs.slug }}"
       - name: Shots still to build
         id: left

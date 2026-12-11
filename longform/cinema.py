@@ -22,7 +22,7 @@ Settings (environment / repository variables):
   CINEMA_IMAGES      Cloudflare reference frames per episode at most (default: one per shot, up to
                      45; each is about 100 of the free plan's 10,000 neurons a day)
   CINEMA_MODEL       the model that builds the shots (default sonnet)
-  CINEMA_FIX_ROUNDS  fix rounds after the first test (default 2)
+  CINEMA_FIX_ROUNDS  fix rounds after the first test (default 3)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
   CINEMA_BUILDERS    shots Claude builds at once (default 3)
   CINEMA_GPUS        Blender runs at once, each on its own GPU at Modal (default 6). Every Blender run goes
@@ -58,7 +58,7 @@ BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
 STARTED = time.time()
 MODEL = os.getenv("CINEMA_MODEL", "sonnet")
-FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS", "2"))
+FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS") or 3)
 HISTORY = STATE / "cinema_history.json"
 
 # The house rules, short: the cinema skill's lessons as they apply to a shot built here.
