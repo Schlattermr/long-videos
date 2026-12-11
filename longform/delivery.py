@@ -78,6 +78,17 @@ def _ok(plain: str, tagged: str) -> bool:
     return len(tags) <= max(1, len(plain.split()) // MAX_PER_WORDS + 1)
 
 
+CLOSING_TAGS = "[pause] [slowly] [softly]"
+
+
+def closing(text: str) -> str:
+    """The episode's last line, delivered as the end: a beat of quiet, then the final sentence slow and soft, so it
+    falls and comes to rest (no tag of Claude's own in that sentence, which the tags here would only fight)."""
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    last = TAG.sub(" ", sentences[-1]).strip()
+    return " ".join(sentences[:-1] + [f"{CLOSING_TAGS} {last}"]).strip()
+
+
 def tag_chapters(ep, chapters: dict) -> dict:
     """{chapter: [(beat_id, plain_text)]} -> {beat_id: tagged text} for the beats that got a tag.
     Saved in audio/delivery.json keyed by the plain text, so unchanged lines never ask Claude twice."""

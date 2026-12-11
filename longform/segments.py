@@ -425,6 +425,62 @@ def print_style(seg: dict) -> str:
     return "none"
 
 
+# What a board beat's picture is about, for the icon on a panel: the first set whose words show up most in the line.
+PANEL_ICONS = {
+    "card": ("card", "cards", "gift", "balance", "loyalty", "reload", "stars", "app", "wallet"),
+    "cash": ("cash", "money", "dollar", "dollars", "income", "revenue", "sales", "profit", "price", "paid", "pay", "cost", "billion", "million"),
+    "store": ("store", "stores", "shop", "coffee", "cafe", "restaurant", "customers", "customer"),
+    "bank": ("bank", "deposit", "interest", "loan", "savings", "account", "regulator"),
+    "chart": ("percent", "growth", "rate", "year", "years", "quarter", "number", "numbers", "history", "trend"),
+    "government": ("law", "laws", "court", "state", "regulation", "compliance", "government", "tax", "rules"),
+    "building": ("company", "headquarters", "office", "corporate", "brand", "firm"),
+    "person": ("people", "person", "founder", "ceo", "worker", "workers", "employees", "family"),
+    "investor": ("investor", "investors", "shareholders", "stock", "shares", "wall"),
+    "globe": ("world", "global", "countries", "country", "international", "china"),
+    "box": ("product", "products", "package", "inventory", "supply", "goods"),
+    "truck": ("delivery", "shipping", "truck", "trucks", "logistics"),
+    "phone": ("phone", "mobile", "online", "digital", "email"),
+    "ticket": ("ticket", "coupon", "voucher", "pass", "reward", "rewards"),
+}
+SPARSE_TYPES = {"note", "strike", "stamp"}
+
+
+def _panel_icon(text: str) -> str:
+    words = re.findall(r"[a-z]+", text.lower())
+    hits = {k: sum(w in ws for w in words) for k, ws in PANEL_ICONS.items()}
+    best = max(hits, key=lambda k: (hits[k], -list(PANEL_ICONS).index(k)))
+    return best if hits[best] else "chart"
+
+
+def _sentence_with(say: str, text: str) -> str:
+    """The sentence of the narration that holds the note's words (else its first), trimmed to about 16 words."""
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", say.strip()) if x.strip()]
+    key = " ".join(re.findall(r"[a-z0-9']+", text.lower()))
+    pick = next((x for x in sentences if key and key in " ".join(re.findall(r"[a-z0-9']+", x.lower()))), sentences[0] if sentences else "")
+    words = pick.split()
+    return pick if len(words) <= 16 else " ".join(words[:16]).rstrip(",;:") + "…"
+
+
+def _enrich_sparse(items: list, say: str, at: float) -> list:
+    """A board beat with nothing but handwritten notes (a photo that couldn't be found, or a line the writer
+    only noted) was a bare board with a word or two on it. It gets a card: a drawn icon, the note's words big,
+    and the narration's sentence under them. The note itself becomes the card's headline; any further notes
+    stay beside it."""
+    notes = [i for i, it in enumerate(items) if it.get("type") == "note" and str(it.get("text") or "").strip()]
+    if not items or not notes or any(it.get("type") not in SPARSE_TYPES for it in items):
+        return items
+    first = items[notes[0]]
+    title = str(first["text"]).strip().rstrip(".")
+    sub = _sentence_with(say, title)
+    if " ".join(sub.lower().split()).rstrip("….") == " ".join(title.lower().split()):
+        sub = ""   # the note already is the whole line
+    panel = {"type": "panel", "title": title, "sub": sub, "icon": _panel_icon(f"{title} {say}"), "at": round(min(first["at"], at + .25), 3)}
+    out = list(items)
+    out[notes[0]] = panel
+    # a strike aimed at the replaced note would cross out the card: it goes too
+    return [it for k, it in enumerate(out) if not (it.get("type") == "strike" and (it.get("target") in (None, notes[0]) and k == notes[0] + 1))]
+
+
 def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
     timing = ep.load("audio/timing.json")
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
@@ -470,6 +526,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                     row.pop("on", None)
                     row["at"] = _row_at(at, j, len(rows), rows[j - 1]["at"] if j else q["at"] + .3, clk.end)
             items.append(q)
+        items = _enrich_sparse(items, str(beat.get("say") or ""), clk.start)
         beats.append({"start": clk.start, "end": clk.end, "items": items,
                       "whip": (beat.get("edit") or {}).get("transition") == "whip"})
     look = looks.look_for(ep.slug, ep.load("script.json"))
@@ -595,6 +652,29 @@ def _ordered(shot: dict) -> list:
     return out
 
 
+def carry_flow(prev: dict, nodes: list, links: list, when: dict, start: float) -> tuple:
+    """A flow that builds on the one before it keeps that one's cards: a card the beat before had, that this
+    beat doesn't mention, stays on the board with the money still running into it (a build adds to the picture
+    and never drops a card without a word: the second card used to vanish when the next line was about something
+    else, and the gap it left filled with a different card). A card this beat re-labels, or that has the same
+    label as a new one, is the new beat's to say. `when` (card id -> when it appears) is updated in place.
+    Returns (nodes, links) with the carried ones first, already on the board at `start`."""
+    labels = {n["label"].lower() for n in nodes}
+    kept = [dict(n, at=round(start - 5, 3)) for n in prev["nodes"]
+            if n["id"] not in when and n["label"].lower() not in labels]
+    kept = kept[:max(0, shots.MAX_NODES - len(nodes))]
+    for n in kept:
+        when[n["id"]] = n["at"]
+    old = {(x["from"], x["to"]) for x in prev["links"]}
+    for x in links:
+        if (x["from"], x["to"]) in old:
+            x["at"] = round(start - 5, 3)
+    have = {(x["from"], x["to"]) for x in links}
+    more = [dict(x, at=round(start - 5, 3)) for x in prev["links"]
+            if (x["from"], x["to"]) not in have and x["from"] in when and x["to"] in when]
+    return kept + nodes, links + more
+
+
 def diagram_data(ep: Episode, seg: dict) -> dict:
     from . import geo
     timing = ep.load("audio/timing.json")
@@ -624,10 +704,7 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
                 for n in nodes:
                     if had.get(n["id"]) == n["label"]:
                         n["at"] = when[n["id"]] = round(clk.start - 5, 3)
-                old = {(x["from"], x["to"]) for x in prev["links"]}
-                for x in links:
-                    if (x["from"], x["to"]) in old:
-                        x["at"] = round(clk.start - 5, 3)
+                nodes, links = carry_flow(prev, nodes, links, when, clk.start)
                 b["cut"] = True
             b.update(nodes=nodes, links=links)
             hl = shot.get("highlight")

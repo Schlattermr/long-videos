@@ -347,6 +347,7 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
         for a in actors:
             if a.get("face") not in (None, "camera") and a["face"] not in ids - {a["id"]}:
                 a.pop("face")
+        _put_speaker_at_podium(shot, actors, notes)
         shot["cast"] = actors
         props = []
         for p in _dicts(shot.get("props")):
@@ -423,6 +424,31 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             items = items[:MAX_ITEMS]
         shot["items"] = items
     return shot, notes
+
+
+PODIUM_MARKS = ("podium", "podium_l", "podium_r")
+
+
+def _put_speaker_at_podium(shot: dict, actors: list, notes: list) -> None:
+    """A press conference has someone at the podium: a spokesperson standing among the reporters' chairs
+    (the generic left / center / right marks are out front) left the podium and its microphones empty on
+    camera. When nobody is at (or walking to) the podium, the camera's subject, else the first person,
+    steps up to it and faces the room."""
+    if shot.get("set") != "press_conference" or not actors:
+        return
+    if any(a.get("mark") in PODIUM_MARKS or (isinstance(a.get("walk"), dict) and a["walk"].get("to") in PODIUM_MARKS)
+           for a in actors):
+        return
+    cam = shot.get("camera") if isinstance(shot.get("camera"), dict) else {}
+    lead = next((a for a in actors if a["id"] == cam.get("subject")), actors[0])
+    notes.append(f"{lead['id']} moved to 'podium' (the speaker belongs at the microphones)")
+    lead["mark"] = "podium"
+    lead.pop("walk", None)
+    lead["face"] = "camera"
+    poses = [lead] + [c for c in lead.get("then") or [] if isinstance(c, dict)]
+    for q in poses:   # nobody sits at a podium
+        if q.get("pose") in ("sit", "sit_slump"):
+            q["pose"] = "stand"
 
 
 @lru_cache(None)
@@ -647,7 +673,8 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
     return {"kind": "board", "items": [{"type": "note", "text": text}]}
 
 
-INTRO_SECONDS, OUTRO_SECONDS = 1.2, 7.0   # the way in is only the fade up: the hook confirms the click at once
+INTRO_SECONDS, OUTRO_SECONDS = 1.2, 7.0
+END_PAUSE = 1.1   # seconds of quiet after the last spoken line, before the closing picture   # the way in is only the fade up: the hook confirms the click at once
 
 
 def bookends(sc: dict) -> None:
@@ -674,7 +701,13 @@ def bookends(sc: dict) -> None:
             chs[0].setdefault("beats", []).insert(0, {"id": "intro", "hold": INTRO_SECONDS, "shot": intro,
                                                       "edit": {"music": "swell"}})
     if "outro" not in ids:
-        chs[-1].setdefault("beats", []).append({"id": "outro", "hold": OUTRO_SECONDS, "shot": {
+        # a breath of quiet after the last spoken line before the closing picture, and the music rising under it
+        last = next((b for b in reversed(chs[-1].get("beats", [])) if isinstance(b, dict) and str(b.get("say") or "").strip()), None)
+        if last is not None and not isinstance(last.get("edit"), dict):
+            last["edit"] = {}
+        if last is not None:
+            last["edit"].setdefault("pause", END_PAUSE)
+        chs[-1].setdefault("beats", []).append({"id": "outro", "hold": OUTRO_SECONDS, "edit": {"music": "swell"}, "shot": {
             "kind": "board", "recap": True,
             "items": [{"type": "title", "kicker": "Thanks for watching", "title": sc.get("title", ""), "at": 0.05}]}})
 

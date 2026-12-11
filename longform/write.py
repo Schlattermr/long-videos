@@ -70,7 +70,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
     data_center (aisle, far; blinking server racks), port (dock; containers and a moving crane),
     garage (bench, table, door; where a startup begins), newsroom (anchor, anchor_2, wall; a TV studio, opts.screen
     is the headline on the video wall, opts.ticker the crawl), press_conference (podium, podium_l, podium_r; reporters,
-    flashing cameras, opts.sign on the backdrop), interrogation (suspect, detective, door, mirror; a police room),
+    flashing cameras, opts.sign on the backdrop; whoever is speaking or giving the statement stands at podium, never out front), interrogation (suspect, detective, door, mirror; a police room),
     lab (bench, bench_r, hood; a biotech or research lab), mansion (sofa, sofa_2, piano, window, fireplace; the founder's
     wealth), jet (seat_l, seat_r, aisle, sofa; a private jet cabin, clouds going past; people on a seat mark sit),
     concept (idea, left, right; a dark void over a glowing grid with one glowing idea in it, opts.motif: lock
@@ -617,7 +617,10 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                  "expectation (a specific extra the story delivers later), then the central question. "
                  "End with the title beat (\"say\": \"\", \"hold\": 3.5, a board 'title' item). ")
         if last:
-            first += f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). "
+            first += (f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). The very last spoken line "
+                      "must sound finished: one short, complete, settled sentence that lands the story (a closing image or "
+                      "a plain statement of what it all meant). Not a question, not a teaser, no 'but' or 'and yet', "
+                      "nothing that hints there is more to come. The beat before it can build; the last line sits down. ")
         # The outline, the fact sheet and the rules are the same for every chapter: sent as a cached
         # first part, so chapters after the first read them from the prompt cache.
         shared = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"

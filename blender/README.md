@@ -53,6 +53,7 @@ about 18 hours in all. The finish waits for them. Shots still not built keep the
 | `CINEMA_BUILDERS` | 3 | shots Claude builds at once |
 | `CINEMA_GPUS` | 6 | Blender runs at Modal at once, each on its own GPU (the Starter plan allows 10) |
 | `CINEMA_MODAL_GPU` | L4 | the Modal GPU (T4 is cheaper and slower) |
+| `CINEMA_OUTRO` | 1 | the outro always gets its own shot, designed for the episode (its title as the end card), even with `CINEMA_SHOTS` at 0; `0` keeps the plain board outro |
 | `CINEMA_SHARE` | 0 (unused) | share of the episode to cover, up to 0.9; wins over `CINEMA_SHOTS` (0.5 of 14 minutes is about 47 shots) |
 | `CINEMA_MODEL` | sonnet | the model that builds shots |
 | `CINEMA_FIX_ROUNDS` | 3 | fix rounds after the first test |

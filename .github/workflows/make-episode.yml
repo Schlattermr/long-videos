@@ -71,6 +71,7 @@ env:
   CINEMA_SHOTS: ${{ vars.CINEMA_SHOTS || '0' }}
   CINEMA_SHARE: ${{ vars.CINEMA_SHARE || '0' }}     # or a share of the episode, e.g. 0.5 (wins over CINEMA_SHOTS)
   CINEMA_IMAGES: ${{ vars.CINEMA_IMAGES || '' }}    # reference frames at most (default one per shot, up to 45)
+  CINEMA_OUTRO: ${{ vars.CINEMA_OUTRO || '1' }}     # the outro always gets its own Blender shot, whatever CINEMA_SHOTS is; 0 = off
   STATE_DIR: ${{ github.workspace }}/private/state
 
 jobs:

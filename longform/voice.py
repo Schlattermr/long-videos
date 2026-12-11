@@ -298,6 +298,17 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
         out.append(x[pos:s0])
         pos = s0 + int(gone * sr)
     out.append(x[pos:])
+    # Both sides of every seam fade (15 ms) so the join is silent: a hard splice in the room tone left a click
+    # in the middle of each shortened pause.
+    ramp = int(.015 * sr)
+    for k, piece in enumerate(out):
+        piece = piece.astype(np.float32)
+        r = min(ramp, len(piece) // 2)
+        if k > 0 and r:
+            piece[:r] *= np.linspace(0, 1, r, dtype=np.float32)
+        if k < len(out) - 1 and r:
+            piece[-r:] *= np.linspace(1, 0, r, dtype=np.float32)
+        out[k] = piece.astype(np.int16)
     y = np.concatenate(out)
     with wave.open(str(wav), "wb") as f:
         f.setnchannels(1); f.setsampwidth(2); f.setframerate(sr); f.writeframes(y.tobytes())
@@ -307,10 +318,11 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
 
 
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
-                  before: str = "", after: str = "", spoken: list = None) -> list:
+                  before: str = "", after: str = "", spoken: list = None, closing: bool = False) -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
-    start of each beat's first word into one file per beat. Returns each beat's length and its
-    words with their times from the start of the beat (so pictures can land on a word)."""
+    start of each beat's first word into one file per beat. closing: this is the episode's last chapter, so its
+    last beat is settled (slowed, soft tail). Returns each beat's length and its words with their times from
+    the start of the beat (so pictures can land on a word)."""
     take = folder / f"{name}.mp3"   # one file per chapter, so chapters can be voiced at the same time
     words = []
     for attempt in range(1 if TTS_PROVIDER == "elevenlabs" else 4):   # ElevenLabs bills each request: no blind retries
@@ -336,11 +348,35 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     out = []
     for i, wav in enumerate(wavs):
         a = max(0.0, starts[i] - (lead if i else 0)), max(0.0, starts[i + 1] - lead) if i + 1 < len(wavs) else total
+        fade = min(FADE, max(0.0, (a[1] - a[0]) / 4))   # a beat is cut out of a take: 12 ms fades, so the cut never clicks
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(take), "-ss", f"{a[0]:.3f}", "-to", f"{a[1]:.3f}",
+                        "-af", f"afade=t=in:d={fade:.3f},afade=t=out:st={max(0.0, a[1] - a[0] - fade):.3f}:d={fade:.3f}",
                         "-ar", "48000", "-ac", "1", str(wav)], check=True)
         out.append((round(duration(wav), 3), beat_words[i]))
     take.unlink(missing_ok=True)
+    if closing:
+        out[-1] = settle(wavs[-1], out[-1][1])
     return out
+
+
+FADE = 0.012
+END_TEMPO = float(os.getenv("END_TEMPO") or 0.93)   # the last line of the episode is read this much slower (1 = unchanged)
+
+
+def settle(wav: Path, words: list) -> tuple:
+    """The episode's last line, slowed (pitch kept) and given a soft tail, so it lands as the end of the story:
+    a narrator who is finished slows down on the last words. Returns (seconds, words) for the new file."""
+    if not 0.5 < END_TEMPO < 1:
+        return round(duration(wav), 3), words
+    slow = Path(wav).with_suffix(".end.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(wav), "-af", f"atempo={END_TEMPO}", "-ar", "48000", "-ac", "1",
+                    str(slow)], check=True)
+    seconds = duration(slow)
+    tail = min(.35, seconds / 4)   # the last third of a second ebbs away
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(slow), "-af", f"afade=t=out:st={seconds - tail:.3f}:d={tail:.3f}",
+                    "-ar", "48000", "-ac", "1", str(wav)], check=True)
+    slow.unlink(missing_ok=True)
+    return round(duration(wav), 3), [(w, round(t / END_TEMPO, 3)) for w, t in words]
 
 
 def voice_episode(ep: Episode, workers: int = 2) -> dict:
@@ -370,6 +406,9 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             chapters.setdefault(ci, []).append((bid, text))
     order, fatal = list(chapters), []
     tagged = delivery.tag_chapters(ep, chapters) if tags_on else {}   # {beat id: its text with audio tags}
+    if tags_on and order:   # the episode's last line is delivered as the end of the story
+        last_id, last_text = chapters[order[-1]][-1]
+        tagged[last_id] = delivery.closing(tagged.get(last_id, last_text))
 
     def around(ci):   # the narration either side of a chapter, so ElevenLabs keeps its tone across the cut
         i = order.index(ci)
@@ -386,7 +425,7 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             before, after = around(ci) if eleven else ("", "")
             secs = voice_chapter([t for _, t in items], [ep.path("audio", b + ".wav") for b, _ in items], voice,
                                  ep.dir / "audio", name=f"take-{ci:02d}", before=before, after=after,
-                                 spoken=[tagged.get(b, t) for b, t in items])
+                                 spoken=[tagged.get(b, t) for b, t in items], closing=ci == order[-1])
             return ci, items, key, secs
         except TTSFatal as e:
             fatal.append(e)
@@ -396,7 +435,8 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             return ci, items, key, None
     jobs = []
     for ci, items in chapters.items():
-        key = hashlib.sha1(json.dumps([tag, items, [tagged.get(b) for b, _ in items]]).encode()).hexdigest()[:12]
+        key = hashlib.sha1(json.dumps([tag, items, [tagged.get(b) for b, _ in items]]
+                                      + ([f"end{END_TEMPO}"] if ci == order[-1] else [])).encode()).hexdigest()[:12]
         if not all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
             jobs.append((ci, items, key))
     if eleven and jobs:

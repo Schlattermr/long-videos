@@ -72,6 +72,32 @@ const BRED = DARK ? "#ff7466" : RED, BBLUE = DARK ? "#8fb8ff" : BLUE;
 const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const fmt = (v, d = 0) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 
+// marker-style icons (the same set the money-flow diagrams use), for a panel
+const ICONS = {
+  person: '<circle cx="24" cy="15" r="8"/><path d="M8 42c2-10 8-15 16-15s14 5 16 15"/>',
+  people: '<circle cx="17" cy="16" r="7"/><circle cx="33" cy="18" r="6"/><path d="M3 42c2-9 7-13 14-13s12 4 14 13M30 30c7 0 12 4 14 12"/>',
+  store: '<path d="M6 20h36v22H6zM4 20l4-12h32l4 12M19 42V30h10v12"/>',
+  factory: '<path d="M4 42V22l10 6v-6l10 6v-6l10 6V8h8v34zM10 34h4M20 34h4M30 34h4"/>',
+  bank: '<path d="M4 18L24 6l20 12zM8 22v16M16 22v16M24 22v16M32 22v16M40 22v16M4 42h40"/>',
+  building: '<path d="M10 42V6h20v36M30 16h10v26M6 42h38M16 12h4M16 20h4M16 28h4M22 12h2M22 20h2M22 28h2"/>',
+  government: '<path d="M4 42h40M8 38h32M12 36V22M20 36V22M28 36V22M36 36V22M6 20h36M24 6L8 18h32z"/>',
+  phone: '<rect x="14" y="4" width="20" height="40" rx="4"/><path d="M21 38h6"/>',
+  plane: '<path d="M4 28l16-4 8-16h4l-2 14 12-3 4 4-14 6 2 13h-4l-8-10-14 2z"/>',
+  ship: '<path d="M4 32h40l-6 10H10zM12 32V20h22v12M18 20v-8h8v8"/>',
+  truck: '<path d="M4 12h24v22H4zM28 20h10l6 8v6H28zM12 38a4 4 0 1 0 0 1M36 38a4 4 0 1 0 0 1"/>',
+  card: '<rect x="4" y="10" width="40" height="28" rx="4"/><path d="M4 18h40M10 30h10"/>',
+  cash: '<rect x="4" y="12" width="40" height="24" rx="3"/><circle cx="24" cy="24" r="6"/><path d="M10 18v12M38 18v12"/>',
+  box: '<path d="M6 14l18-8 18 8v22l-18 8-18-8zM6 14l18 8 18-8M24 22v22"/>',
+  ticket: '<path d="M4 14h40v7a4 4 0 0 0 0 8v7H4v-7a4 4 0 0 0 0-8zM30 14v22"/>',
+  globe: '<circle cx="24" cy="24" r="19"/><path d="M5 24h38M24 5c-8 10-8 28 0 38M24 5c8 10 8 28 0 38"/>',
+  chart: '<path d="M6 42V6M6 42h36M12 34l9-10 7 6 12-16"/>',
+  tv: '<rect x="4" y="10" width="40" height="26" rx="3"/><path d="M16 42h16M24 36v6"/>',
+  cart: '<path d="M4 8h6l5 24h24l5-16H13M18 40a3 3 0 1 0 0 1M36 40a3 3 0 1 0 0 1"/>',
+  investor: '<circle cx="24" cy="13" r="7"/><path d="M10 42c1-9 6-14 14-14s13 5 14 14M24 28l-3 6 3 8 3-8z"/>',
+  oil: '<path d="M24 4c8 12 14 20 14 27a14 14 0 0 1-28 0c0-7 6-15 14-27z"/>',
+  ad: '<path d="M6 18h8l18-10v32L14 30H6zM14 30l4 12h6l-3-11"/>',
+  app: '<rect x="6" y="6" width="15" height="15" rx="4"/><rect x="27" y="6" width="15" height="15" rx="4"/><rect x="6" y="27" width="15" height="15" rx="4"/><rect x="27" y="27" width="15" height="15" rx="4"/>',
+};
 function torn(amp = 1.4, n = 28) {
   const pts = [], j = () => (rnd() * amp).toFixed(2);
   for (let i = 0; i < n; i++) pts.push(`${(i / n * 100).toFixed(2)}% ${j()}%`);
@@ -267,6 +293,23 @@ const R = {
     }
     it._el = el;
   },
+  // a beat with only a handwritten note and nothing to show gets a card: a marker-drawn icon, the key line
+  // big, and the sentence under it (segments._enrich_sparse)
+  panel(it, b) {
+    const ic = ICONS[it.icon] ? `<svg class="pi" viewBox="0 0 48 48" width="200" height="200" fill="none" stroke="${INK}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:block;margin:0 auto">${ICONS[it.icon]}</svg>` : "";
+    const n = String(it.title ?? "").length, size = it.size ?? (n > 46 ? 76 : n > 30 ? 92 : n > 16 ? 112 : 140);
+    const el = paperBox(`<div style="text-align:center;padding:50px 56px 58px">${ic}
+        <div class="pk" style="font-family:Anton;font-size:${size}px;line-height:1.04;color:${INK};text-transform:uppercase;margin-top:${ic ? 18 : 0}px">${esc(it.title)}</div>
+        ${it.sub ? `<div class="hand" style="font-size:56px;margin-top:20px;color:#5a4a2a;line-height:1.1">${esc(it.sub)}</div>` : ""}</div>`,
+      b.x, b.y, b.w, 0, it.rot ?? -1.5, it.at);
+    const pi = el.querySelector(".pi"), pk = el.querySelector(".pk");
+    if (pi) tl.fromTo(pi, { scale: .55, rotation: -14, opacity: 0, transformOrigin: "50% 50%" }, { scale: 1, rotation: 0, opacity: 1, duration: .55, ease: "back.out(1.6)" }, it.at + .12);
+    if (pk) {   // the key line is underlined with the marker, in red
+      const y = pk.offsetTop + pk.offsetHeight + 6, w = Math.min(pk.scrollWidth, b.w - 160);
+      ink(`M0,20 C${w * .25},6 ${w * .5},34 ${w * .75},14 C${w * .88},6 ${w * .95},22 ${w},12`, b.x + (b.w - w) / 2, b.y + y - 12, w, 40, RED, 8, it.at + .75, .5);
+    }
+    it._el = el;
+  },
   strike(it, b, cluster) {
     // the item just before the strike in its cluster (not the cluster's second-to-last: a strike
     // followed by more items would otherwise cross out its own empty box)
@@ -297,7 +340,7 @@ const MARK_DELAY = 1.1;   // seconds after an article lands that its marker star
 // ---- layout: each beat is a cluster on the board; items are boxed within it
 const listHeight = it => (it.title ? 120 : 60) + (it.items ?? []).length * 100 + 40;
 const SIZES = { photo: [900, 600], number: [880, 420], dots: [1200, 760], chart: [1250, 820], timeline: [1500, 620], list: [820, 0],
-                compare: [1400, 520], article: [1150, 0], chapter: [1300, 0], title: [1500, 0], sticky: [560, 0], quote: [600, 0], note: [620, 0], stamp: [500, 0], strike: [0, 0] };
+                compare: [1400, 520], article: [1150, 0], chapter: [1300, 0], title: [1500, 0], sticky: [560, 0], quote: [600, 0], note: [620, 0], stamp: [500, 0], strike: [0, 0], panel: [1000, 0] };
 const CAM = [];
 const WHIPS = [];   // [from, to]: the whip moves between beats (the light leak only washes over these)
 function inWhip(t) { return WHIPS.some(([a, b]) => t >= a - .05 && t <= b + .1); }

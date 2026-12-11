@@ -16,6 +16,7 @@
 
 Settings (environment / repository variables):
   CINEMA_SHOTS       shots per episode (0 = off; default 8)
+  CINEMA_OUTRO       1 (default): the outro always gets its own shot, designed for this episode; 0 = off
   CINEMA_SHARE       or: the share of the episode to cover, 0-0.9 (e.g. 0.5); wins over CINEMA_SHOTS
                      and works out the number of shots from the episode's length
   CINEMA_MIN_S/MAX_S a shot's length in seconds (6 / 12)
@@ -51,6 +52,7 @@ SKILL = Path(os.getenv("CINEMA_SKILL_DIR") or ROOT / "private" / "skills" / "cin
 SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
 MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
 SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
+OUTRO = (os.getenv("CINEMA_OUTRO") or "1").strip().lower() not in ("0", "false", "no", "off")
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
 RENDER_CHUNK = 90   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
                     # and each one's PNGs come back from Modal in one piece; fewer, longer runs pay fewer start-ups
@@ -85,7 +87,7 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
 
 
 def enabled() -> bool:
-    return SHOTS > 0 or SHARE > 0
+    return SHOTS > 0 or SHARE > 0 or OUTRO
 
 
 def target(ep: Episode) -> int:
@@ -167,12 +169,78 @@ def _clashes(shots: list, max_move: int) -> set:
 
 
 def plan(ep: Episode) -> dict:
-    """cinema/plan.json: which stretches of narration become a shot, and each shot's brief."""
+    """cinema/plan.json: which stretches of narration become a shot, and each shot's brief; the outro's shot
+    (made for every episode, whatever the shot count) comes last."""
     if ep.has("cinema/plan.json"):
         return ep.load("cinema/plan.json")
+    n = target(ep)
+    out = _plan_story(ep, n) if n > 0 else {"shots": [], "model": MODEL, "target": 0}
+    end = _outro(ep) if OUTRO else None
+    if end:
+        out["shots"] = [s for s in out["shots"] if s["start"] + s["frames"] / FPS <= end["start"] + 1e-3] + [end]
+        print(f"Cinema: the outro gets its own shot ({end['title']})", flush=True)
+    ep.save("cinema/plan.json", out)
+    return out
+
+
+def _outro(ep: Episode) -> dict | None:
+    """The outro's shot: the picture under the episode's last seconds, designed for this episode (what the story
+    was about, its title, a closing line), so every video ends on its own closing image rather than a stock card."""
+    from . import llm
+    tl = {t["id"]: t for t in ep.load("timeline.json")}
+    t = tl.get("outro")
+    if not t or t["frames"] < 2 * FPS:
+        return None
+    script = ep.load("script.json")
+    title = str(script.get("title", "")).strip()
+    spoken = [b.get("say", "") for _, _, b in ep.beats() if b.get("say")]
+    ending = " ".join(spoken[-3:])[-600:]
+    topic = ep.load("topic.json").get("topic", "") if ep.has("topic.json") else ""
+    past = "\n".join(f"- {h['episode']}: " + "; ".join(h["shots"]) for h in history()) or "(none yet)"
+    secs = t["frames"] / FPS
+    system = ("You design the closing shot of a documentary YouTube channel's episode, built new in Blender for that "
+              "episode alone. It is the last thing the viewer sees.")
+    user = f"""Episode title: {title}
+Topic: {topic}
+The last lines of the narration: "{ending}"
+
+Design the OUTRO shot: {t['frames']} frames ({secs:.1f} s) at 30 fps, with only music under it (the narration is over).
+It is the story's last image, so it must feel like an ending, not a menu:
+- One hero subject that is the story itself (the object, place, document or symbol the episode was about),
+  seen in a calm, beautiful composition. Slow camera that comes to rest: a pull-back, a settle, a gentle orbit
+  that stops; the last second is nearly still.
+- Elements arrive one after another, then everything settles. In the final third the episode title appears as
+  the end card ("{title}", large, readable, fully inside the frame, held to the last frame), with the small line
+  "Thanks for watching" beneath it. Nothing else written, no invented facts or figures.
+- Light that resolves: dusk, a lamp going warm, haze settling. Dark is fine; a subject lost in black is not.
+- Do not fade to black yourself (the edit does that after your last frame).
+- No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
+Shots already used on this channel (make this one clearly different in set and look):
+{past}
+
+Reply with JSON only: {{"title": "a few words naming the shot", "brief": "80-150 words: what is in frame and where; every piece of on-screen text in quotes; each move with its timing in seconds; the lighting; the finish", "frame_prompt": "an image-model prompt painting the final end-card moment as a cinematic reference frame: composition, light, materials, palette; no text, letters, numbers or logos", "set": "the set and hero object in a few words", "move": "the camera move"}}"""
+    llm.STAGE["name"] = "cinema outro"
+    try:
+        r = llm.ask_json(system, user, max_tokens=3000)
+        brief = str(r.get("brief") or "").strip()
+    except Exception as e:
+        print(f"Cinema: the outro's design failed ({str(e)[:160]}); using a plain closing shot", flush=True)
+        r, brief = {}, ""
+    if not brief:
+        brief = (f"A quiet closing shot for \"{title}\": the story's main object on a dark wooden table in warm lamplight, "
+                 f"haze drifting through the beam. The camera pulls back slowly for {secs - 2:.0f} seconds and comes to rest. "
+                 f"In the last third the title \"{title}\" appears large and centred in clean type with the small line "
+                 f"\"Thanks for watching\" beneath it, held to the last frame.")
+    return {"id": "outro", "beats": ["outro"], "start": t["start"], "frames": t["frames"], "say": "(music only: the end of the episode)",
+            "title": str(r.get("title") or "Outro")[:80], "brief": brief,
+            "frame_prompt": str(r.get("frame_prompt") or ""), "recipe": "none", "set": str(r.get("set") or "")[:120],
+            "move": str(r.get("move") or "slow pull-back").strip().lower()[:40]}
+
+
+def _plan_story(ep: Episode, n: int) -> dict:
+    """The shots for the story's own stretches of narration (one Claude call, one repair round)."""
     from . import llm
     beats = _eligible(ep)
-    n = target(ep)
     max_move = max(2, -(-n // len(MOVES)) + 1)
     moves = ", ".join(MOVES)
     script = ep.load("script.json")
@@ -250,7 +318,6 @@ Reply with JSON only: {{"shots": [{{"index": <number>, "beats": [...], "title": 
             raw = [s for k, s in enumerate(raw) if k not in left]
     shots = _validate(raw, beats, n)
     out = {"shots": shots, "model": MODEL, "target": n}
-    ep.save("cinema/plan.json", out)
     print(f"Cinema: {len(shots)} shots planned, {sum(s['frames'] for s in shots) / FPS:.0f}s in all", flush=True)
     return out
 

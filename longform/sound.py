@@ -19,8 +19,9 @@ VOICE_CHAIN = ("highpass=f=70,equalizer=f=220:t=q:w=1:g=-2,equalizer=f=3400:t=q:
                "equalizer=f=9000:t=q:w=1:g=1.5,deesser=i=0.35,"
                "acompressor=threshold=-20dB:ratio=3:attack=5:release=90:makeup=3")
 LEVEL = {"whoosh": .18, "slap": .20, "stamp": .38, "scratch": .07, "pin": .20, "impact": .40,
-         "typewriter": .12, "cash": .25, "click": .13, "flash": .15}
+         "typewriter": .12, "cash": .25, "click": .13, "flash": .10}
 MAX_SECONDS = 2.5   # longer recordings are cut (with a short fade) so they don't run over the narration
+MAX_FOR = {"flash": 0.45}   # a camera flash is a click and a short tail: its long ring-out sat on top of the narrator's words
 
 
 def _recorded() -> dict:
@@ -36,7 +37,7 @@ def _recorded() -> dict:
         for f in sorted(folder.iterdir()):
             if f.suffix.lower() not in (".wav", ".mp3", ".ogg", ".flac"):
                 continue
-            r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-t", str(MAX_SECONDS), "-ac", "1", "-ar", str(SR),
+            r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-t", str(MAX_FOR.get(folder.name, MAX_SECONDS)), "-ac", "1", "-ar", str(SR),
                                 "-f", "f32le", "-"], capture_output=True)
             x = np.frombuffer(r.stdout, dtype="<f4").astype(np.float64)
             if r.returncode or len(x) < SR // 50:
