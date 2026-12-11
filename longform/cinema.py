@@ -837,11 +837,22 @@ def splice(ep: Episode, parts: list) -> list:
             graph.append(f"[{last}][c{k}]overlay=eof_action=pass:enable='between(t,{at - .001:.4f},{at + hi - lo - .001:.4f})'[o{k}]")
             last = f"o{k}"
         spliced = Path(part).with_name(Path(part).stem + ".cinema.mp4")
-        r = subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(graph),
-                            "-map", f"[{last}]", "-frames:v", str(seg["frames"]), *ENC, str(spliced)],
-                           capture_output=True, text=True)
-        if r.returncode or _frames(spliced) != seg["frames"]:   # never lose the episode over a 3D shot
-            print(f"Cinema: splicing into {Path(part).name} failed, kept as it was: {r.stderr[-300:]}", flush=True)
+        def run(pad: bool):
+            g = graph + ([f"[{last}]tpad=stop_mode=clone:stop_duration=1[p]"] if pad else [])
+            return subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(g),
+                                   "-map", "[p]" if pad else f"[{last}]", "-frames:v", str(seg["frames"]), *ENC,
+                                   str(spliced)], capture_output=True, text=True)
+
+        r = run(False)
+        got = _frames(spliced) if not r.returncode else -1
+        if 0 < seg["frames"] - got <= 3:   # a frame or three short: hold the last frame, as segments do
+            print(f"Cinema: splicing into {Path(part).name} gave {got} of {seg['frames']} frames; "
+                  f"holding the last frame", flush=True)
+            r = run(True)
+            got = _frames(spliced) if not r.returncode else -1
+        if r.returncode or got != seg["frames"]:   # never lose the episode over a 3D shot
+            print(f"Cinema: splicing into {Path(part).name} failed ({got} of {seg['frames']} frames; the segment "
+                  f"has {_frames(Path(part))}), kept as it was: {r.stderr[-300:]}", flush=True)
             out.append(part)
             continue
         print(f"Cinema: {', '.join(s['id'] for s in hits)} spliced into {Path(part).name}", flush=True)
