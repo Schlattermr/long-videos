@@ -129,6 +129,11 @@ def check(ep: Episode, revoice: bool | None = None) -> dict:
     for f in ("check-list.txt", "check-chapter.mp3"):
         ep.path("audio", f).unlink(missing_ok=True)
     ep.save("audio/voice-check.json", report)
+    bad = [c["chapter"] for c in report["chapters"] if c["match"] < 0.4]
+    if report["chapters"] and len(bad) * 2 >= len(report["chapters"]):
+        # Most chapters don't sound like the script: stop here, before the render hours and the Blender bill.
+        raise RuntimeError(f"the narration doesn't match the script in chapter(s) {bad} (under 40%): stopping before the render. "
+                           "The voice takes are kept, so cutting them again costs no credits.")
     return report
 
 
