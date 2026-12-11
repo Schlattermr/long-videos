@@ -5,5 +5,3 @@ episodes/
 .env
 remotion/node_modules/
 private/
-blender/benchmark_frames/
-modal_benchmark_out/

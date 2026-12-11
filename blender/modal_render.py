@@ -4,7 +4,7 @@ longform/cinema.py's run_blender() sends one Blender run here (a shot's build.py
 frames, or one chunk of its final render) and gets back the files that run wrote. Everything else
 (the Claude calls, ffmpeg, splicing) stays on the GitHub machine. Blender is the `bpy` module from
 PyPI, the same 5.3.1 as on the PC; EEVEE draws on the NVIDIA GPU through Vulkan (checked by
-blender/modal_benchmark.py: about 1.1 s a 1080p frame on an L4, against 3.8 s on the RX 580).
+a benchmark: about 1.1 s a 1080p frame on an L4, against 3.8 s on the RX 580).
 
 The blender jobs (.github/workflows/cinema.yml) deploy this before the shots are built (`modal deploy blender/modal_render.py`), with
 the repository secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET. Files keep their absolute paths from

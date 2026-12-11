@@ -18,8 +18,7 @@ finish (cloud)      each delivered shot replaces its beats' picture; a missing o
 
 The code: `longform/cinema.py` (planning, the build sessions, rendering, splicing),
 `blender/kit.py` (the toolkit every shot is built with: how, never what), `blender/modal_render.py`
-(Blender at Modal) and `.github/workflows/cinema.yml` (the blender jobs). `blender/benchmark.py` times
-a machine; the "Modal GPU benchmark" workflow runs it at Modal (`blender/modal_benchmark.py`).
+(Blender at Modal) and `.github/workflows/cinema.yml` (the blender jobs).
 
 ## Setting up (once)
 
