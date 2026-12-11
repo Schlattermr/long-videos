@@ -8,7 +8,7 @@ import json
 import re
 
 from . import channel_stats, competition, coverage, imagegen, llm
-from .config import NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
+from .config import MUSIC_MOODS, NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids, num
 
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on
@@ -569,10 +569,10 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"color":"optional #hex accent for the number","side":"optional left|right: where the words go"},'
                 '"description_hook":"2 sentences for the top of the description","tags":["10-15 tags"],'
                 '"hashtags":["2 hashtags without #, in CamelCase: the brand or person, then the kind of story, e.g. Subway, BusinessDocumentary"],'
-                '"music_mood":"documentary|tense","look":"optional","cast":{...},"hook":"the five-second first line",'
+                '"music_mood":"' + "|".join(MUSIC_MOODS) + '","look":"optional","cast":{...},"hook":"the five-second first line",'
                 '"ending":"how the last chapter pays off the hook and the final image",'
                 '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
-                '"music_mood":"documentary (calm, building, triumphant) or tense (danger, fraud, collapse): the music under this chapter",'
+                '"music_mood":"the music under this chapter, one of: ' + "; ".join(f"{k} ({v})" for k, v in MUSIC_MOODS.items()) + '. Chapters that share a mood share one track, so change it only when the story\'s feeling really changes",'
                 '"facts":["f1"],"sets":["office","street"]}]}')
         out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True)
         if out.get("structure") not in allowed:

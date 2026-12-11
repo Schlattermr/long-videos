@@ -55,6 +55,16 @@ X264_PRESET = os.getenv("X264_PRESET", "veryfast")
 
 # Audio mix.
 MUSIC_VOLUME = float(os.getenv("MUSIC_VOLUME", "0.10"))
+MUSIC_CARVE_DB = float(os.getenv("MUSIC_CARVE_DB", "-4"))   # dip in the music at 2.2 kHz, where the voice carries
+MUSIC_ACT_SECONDS = float(os.getenv("MUSIC_ACT_SECONDS", "300"))   # same-mood chapters share one track up to this long
+# A chapter's "music_mood" is a folder under assets/music; this is what the script writer is told about each.
+MUSIC_MOODS = {
+    "documentary": "calm, building, curious: the default underscore",
+    "tense": "danger, fraud, collapse, a threat closing in",
+    "somber": "loss, grief, a hard ending, quiet reflection",
+    "wonder": "discovery, awe, the beauty of a place or an idea",
+    "epic": "triumph, a big reveal, a turning point, the rise",
+}
 TARGET_LUFS = float(os.getenv("TARGET_LUFS", "-14"))
 
 # Wikimedia (and others) want a way to reach the operator in the user agent: a URL or an email.

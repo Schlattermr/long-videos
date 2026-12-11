@@ -6,13 +6,14 @@ music, the captions.
   build/narration.wav, build/mix.wav, build/video.mp4
   final/episode.mp4, final/captions.srt
 """
+import functools
 import random
 import re
 import subprocess
 from pathlib import Path
 
 from . import cinema, segments, sound
-from .config import CHAPTER_GAP, FPS, MUSIC, MUSIC_VOLUME, TARGET_LUFS
+from .config import CHAPTER_GAP, FPS, MUSIC, MUSIC_ACT_SECONDS, MUSIC_CARVE_DB, MUSIC_VOLUME, TARGET_LUFS
 from .episode import Episode, beat_id, num
 
 
@@ -65,47 +66,79 @@ def narration(ep: Episode, timeline: list) -> Path:
     return out
 
 
-def music_plan(ep: Episode) -> list:
-    """[(start, end, track)]: a different track for each chapter, so 14 minutes don't sit on one
-    loop. A chapter's mood is its "music_mood" (documentary or tense), else the episode's; tracks
-    are drawn without repeats (a mood that runs out starts over), never the same twice in a row.
-    The cold open shares the first chapter's track."""
+@functools.lru_cache(maxsize=None)
+def _seconds(track: Path) -> float:
+    """A track's length in seconds (ffprobe), 0 when it can't be read."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(track)],
+                       capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
+def music_acts(ep: Episode) -> list:
+    """[(start, end, mood)]: the chapters grouped into acts. A chapter's mood is its "music_mood"
+    (a folder under assets/music), else the episode's, else documentary. Consecutive chapters of
+    one mood share an act, so the music changes when the mood does, not at every chapter, unless the
+    act would pass MUSIC_ACT_SECONDS. The cold open runs into chapter 1's act."""
     script = ep.load("script.json")
     default = script.get("music_mood", "documentary")
+    timeline = ep.load("timeline.json")
     starts = {}
-    for t in ep.load("timeline.json"):
+    for t in timeline:
         starts.setdefault(t["chapter"], t["start"])
-    end = max(t["start"] + t["seconds"] for t in ep.load("timeline.json"))
-    rng = random.Random(ep.slug)
-    pools, last, plan = {}, None, []
+    end = max(t["start"] + t["seconds"] for t in timeline)
     chapters = script["chapters"]
+    spans = []
     for ci, ch in enumerate(chapters):
         if ci == 0 and len(chapters) > 1:
             continue   # the cold open runs into chapter 1's track
         mood = ch.get("music_mood") or default
-        folder = MUSIC / (mood if (MUSIC / mood).exists() else "documentary")
+        spans.append([0.0 if ci == 1 else starts.get(ci, 0.0), mood if (MUSIC / mood).exists() else "documentary"])
+    for k, sp in enumerate(spans):
+        sp.insert(1, spans[k + 1][0] if k + 1 < len(spans) else end)
+    acts = []
+    for a, b, mood in spans:
+        if acts and acts[-1][2] == mood and b - acts[-1][0] <= MUSIC_ACT_SECONDS:
+            acts[-1][1] = b
+        else:
+            acts.append([a, b, mood])
+    return [tuple(x) for x in acts]
+
+
+def music_plan(ep: Episode) -> list:
+    """[(start, end, track)]: a track for each act (music_acts), so 14 minutes don't sit on one
+    loop. Tracks are drawn without repeats (a mood that runs out starts over), never the same twice
+    in a row, and preferably one long enough to cover its act so it doesn't loop; if none is, the
+    longest. The script's "music_track" names the first act's track."""
+    script = ep.load("script.json")
+    default = script.get("music_mood", "documentary")
+    rng = random.Random(ep.slug)
+    pools, last, plan = {}, None, []
+    for k, (a, b, mood) in enumerate(music_acts(ep)):
+        folder = MUSIC / mood
         if not pools.get(folder):
             pools[folder] = sorted(folder.glob("*.mp3"))
             rng.shuffle(pools[folder])
         pool = pools[folder]
-        pick = next((t for t in pool if t != last), pool[0])
-        pool.remove(pick)
-        wanted = script.get("music_track") if ci == 1 else None
+        others = [t for t in pool if t != last] or pool
+        pick = next((t for t in others if _seconds(t) >= b - a), None) or max(others, key=_seconds)
+        wanted = script.get("music_track") if k == 0 else None
         if wanted:
             pick = next((t for t in folder.glob("*.mp3") if t.stem.lower() == str(wanted).lower()), pick)
-        start = 0.0 if ci == 1 else starts.get(ci, 0.0)
-        plan.append([start, end, pick])
+        if pick in pool:
+            pool.remove(pick)
+        plan.append((a, b, pick))
         last = pick
-    for k in range(len(plan) - 1):
-        plan[k][1] = plan[k + 1][0]
-    return [tuple(p) for p in plan] or [(0.0, end, sorted((MUSIC / default).glob("*.mp3"))[0])]
+    return plan or [(0.0, 0.0, sorted((MUSIC / default).glob("*.mp3"))[0])]
 
 
-XFADE = 2.5   # seconds each chapter's track overlaps the next, fading across
+XFADE = 4.0   # seconds each act's track overlaps the next, fading across
 
 
 def music_bed(ep: Episode, total: float) -> tuple:
-    """One music file for the episode: each chapter's track from its start (looped if the chapter
+    """One music file for the episode: each act's track from its start (looped if the act
     is longer), fading out over XFADE into the next. Returns (path, credit lines)."""
     plan = music_plan(ep)
     inputs, chains, labels = [], [], []
@@ -130,7 +163,7 @@ def music_bed(ep: Episode, total: float) -> tuple:
 
 def mix(ep: Episode, voice: Path, total: float) -> tuple:
     """The narration through the voice chain (sound.VOICE_CHAIN), the sound effects, and music
-    under it all (a track per chapter, music_bed), ducked whenever the narrator speaks and faded at both ends;
+    under it all (a track per act, music_bed), ducked whenever the narrator speaks and faded at both ends;
     the whole mix normalised to YouTube's loudness (-14 LUFS)."""
     bed, credits = music_bed(ep, total)
     gone = cinema.covered(ep)   # a 3D shot replaced the picture there: its stamps and slaps go too
@@ -147,7 +180,7 @@ def mix(ep: Episode, voice: Path, total: float) -> tuple:
     music_cues = f",volume='{'*'.join(cues)}':eval=frame" if cues else ""
     out = ep.path("build", "mix.wav")
     ff("-i", voice, "-i", bed, "-i", sfx, "-filter_complex",
-       f"[1:a]aresample=48000,volume={MUSIC_VOLUME}{music_cues},afade=t=in:d=2,afade=t=out:st={max(total - 4, 0)}:d=4,atrim=0:{total}[m];"
+       f"[1:a]aresample=48000,highpass=f=45,equalizer=f=2200:t=q:w=0.7:g={MUSIC_CARVE_DB},volume={MUSIC_VOLUME}{music_cues},afade=t=in:d=2,afade=t=out:st={max(total - 4, 0)}:d=4,atrim=0:{total}[m];"
        f"[0:a]aresample=48000,{sound.VOICE_CHAIN},asplit=2[v][key];"
        f"[m][key]sidechaincompress=threshold=0.02:ratio=6:attack=80:release=600[duck];"
        f"[2:a]atrim=0:{total}[fx];"

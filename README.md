@@ -6,7 +6,7 @@ Setup notes, settings and history are kept privately.
 
 ## Credits
 
-- **Music:** Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0, credited in each video's description.
+- **Music:** Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0, credited in each video's description. 38 tracks in five moods (documentary, tense, somber, wonder, epic), one folder each under `assets/music/`; a track's `.txt` is its credit line.
 - **Fonts:** Anton, Archivo Black, Bebas Neue, Caveat and Inter, all SIL Open Font License.
 - **Photos:** free-licensed images from Wikimedia Commons and Openverse, credited in each video's description.
 - **Writing pass:** the [humanizer](https://github.com/blader/humanizer) skill, MIT licence (`longform/prompts/humanizer.LICENSE`).

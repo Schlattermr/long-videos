@@ -219,5 +219,255 @@
    "build_db": 0.6,
    "range_lu": 3.1
   }
+ },
+ {
+  "file": "somber/Disquiet.mp3",
+  "title": "Disquiet",
+  "folder": "somber",
+  "feel": "Somber, Calming",
+  "bpm": "70",
+  "instruments": "Piano",
+  "length": "00:03:05",
+  "notes": "On January 31st, 2015, I recorded this piece. For some reason, I hit the record button and played. This is all of the notes. There are no other takes; No other files from that day. I don't remember what I was doing, but I was apparently dealing with fear and hope and apprehension... at least that is what it sounds like to me today - months later. Every now and again, I'll find these files - they are something of an emotional journal. Hope you enjoy it as much as I do! Download has the original MIDI file!"
+ },
+ {
+  "file": "somber/Lost Time.mp3",
+  "title": "Lost Time",
+  "folder": "somber",
+  "feel": "Somber, Dark",
+  "bpm": "55",
+  "instruments": "Violas, Cellos, Basses",
+  "length": "00:03:47",
+  "notes": "Is someone dying onscreen, but you still need some dialog so you can't go up against a solo oboe (the universal musical shorthand for death scenes)? We got this! Dark and moving, this piece will make you cry and not get in the way of those final bits of dialog! Also useful for sullen montage sequences of clergy activities."
+ },
+ {
+  "file": "somber/Plaint.mp3",
+  "title": "Plaint",
+  "folder": "somber",
+  "feel": "Calming, Dark, Somber",
+  "bpm": "65",
+  "instruments": "Bassoon, Harp",
+  "length": "00:03:17",
+  "notes": "Slow moving piece for bassoon (very high on the instrument) and harp. Works very well behind dialog, and gives a sense of grief."
+ },
+ {
+  "file": "somber/Heart of Nowhere.mp3",
+  "title": "Heart of Nowhere",
+  "folder": "somber",
+  "feel": "Calming, Mystical, Somber",
+  "bpm": "47",
+  "instruments": "Choir, Cellos, Basses",
+  "length": "00:02:52",
+  "notes": "Lush vocals and calming chords."
+ },
+ {
+  "file": "somber/Rumination.mp3",
+  "title": "Rumination",
+  "folder": "somber",
+  "feel": "Somber, Uplifting",
+  "bpm": null,
+  "instruments": "Piano, Orchestra",
+  "length": "00:02:52",
+  "notes": "After everything is said and done and you have time to look back, this piece unfolds like one's mind coming to terms with situations of gravity."
+ },
+ {
+  "file": "somber/Atlantean Twilight.mp3",
+  "title": "Atlantean Twilight",
+  "folder": "somber",
+  "feel": "Mystical, Somber",
+  "bpm": "44",
+  "instruments": "Piano",
+  "length": "00:02:51",
+  "notes": "Time ticks away in a far away place in this little new-age piece."
+ },
+ {
+  "file": "somber/On the Passing of Time.mp3",
+  "title": "On the Passing of Time",
+  "folder": "somber",
+  "feel": "Calming, Mystical, Somber",
+  "bpm": "80",
+  "instruments": "Piano",
+  "length": "00:03:45",
+  "notes": "A slow somber piano piece. Small amount of reverb to the notes.  Ends early, last 20 seconds dedicated to a fadeout."
+ },
+ {
+  "file": "somber/End of the Era.mp3",
+  "title": "End of the Era",
+  "folder": "somber",
+  "feel": "Calming, Somber, Unnerving",
+  "bpm": "42",
+  "instruments": "Brass, Winds, Strings, Timpani",
+  "length": "00:03:31",
+  "notes": "Alto Flute along with the low brass in the beginning, switching to strings. Final sounds are more harsh than the beginning. Ends with a tiny flourish."
+ },
+ {
+  "file": "wonder/Ascending the Vale.mp3",
+  "title": "Ascending the Vale",
+  "folder": "wonder",
+  "feel": "Relaxed, Calming, Mystical",
+  "bpm": "90",
+  "instruments": "Harp, Choir, Flute, Percussion, Anyafil Horn",
+  "length": "00:04:08",
+  "notes": "We've all been there... wandering through an impenetrable forest, half dead with 2 arrows sticking out of your leg. And yet we continue - because it is probably good for the narrative. Then hope! Oh thank the old gods and the new!! An unmapped settlement of woodland inhabitants takes you in and brings you back from the brink of certain death. You don't even care that it is a scurry of giant squirrels that came to the rescue, or that the healing soup they give you is largely acorn-based, and vomit-inducing. Pastoral and beautiful. The download comes with a loop for if you never want the feeling to end."
+ },
+ {
+  "file": "wonder/Frozen Star.mp3",
+  "title": "Frozen Star",
+  "folder": "wonder",
+  "feel": "Calming, Mystical, Relaxed, Uplifting",
+  "bpm": "88",
+  "instruments": "Harp, Choir, Helicons, Flutes",
+  "length": "00:03:41",
+  "notes": "Lilting gentle feel with odd chord progressions."
+ },
+ {
+  "file": "wonder/Aretes.mp3",
+  "title": "Aretes",
+  "folder": "wonder",
+  "feel": "Calming, Uplifting",
+  "bpm": "57",
+  "instruments": "Piano, Synths, Choir",
+  "length": "00:04:36",
+  "notes": "Solo piano surrounded by rich textures."
+ },
+ {
+  "file": "wonder/Reawakening.mp3",
+  "title": "Reawakening",
+  "folder": "wonder",
+  "feel": "Calming, Relaxed, Uplifting",
+  "bpm": "56",
+  "instruments": "Piano, Cello",
+  "length": "00:03:34",
+  "notes": "Easy love theme; Useful for quiet talks."
+ },
+ {
+  "file": "wonder/Floating Cities.mp3",
+  "title": "Floating Cities",
+  "folder": "wonder",
+  "feel": "Somber, Relaxed, Mystical, Calming",
+  "bpm": "120",
+  "instruments": "Synths, Percussion",
+  "length": "00:03:04",
+  "notes": "It is the future? It certainly sounds like it... What would I use this for? Probably a video game with non-action gameplay. Certainly a montage of some futuristic film... or maybe one of those sandwiched scenes where a person is walking in the rain, but you don't get any of the sounds of the actual rain... just this piece. No dialog, no voiceover, just walking. Do they have a name for those scenes? They must."
+ },
+ {
+  "file": "wonder/Skye Cuillin.mp3",
+  "title": "Skye Cuillin",
+  "folder": "wonder",
+  "feel": "Calming, Epic, Mystical, Uplifting",
+  "bpm": "68",
+  "instruments": "Harp, Whistle, Fiddle, Synths, Strings, Choir",
+  "length": "00:03:13",
+  "notes": "New age and Celtic with super round synths and lots of delay."
+ },
+ {
+  "file": "wonder/Gymnopedie No 1.mp3",
+  "title": "Gymnopedie No. 1",
+  "folder": "wonder",
+  "feel": "Calming, Relaxed, Uplifting",
+  "bpm": "77",
+  "instruments": "Piano",
+  "length": "00:03:07",
+  "notes": "Elegant and slightly dark, the simplicity of the piano melody is light and touching, with a feeling of pensive restraint. It is beautiful accompaniment to the close of a drama, or of a midday reverie. Composed by Erik Satie."
+ },
+ {
+  "file": "epic/Reign.mp3",
+  "title": "Reign",
+  "folder": "epic",
+  "feel": "Calming, Epic, Somber, Uplifting",
+  "bpm": null,
+  "instruments": "Piano, Basses, French Horn, Drum Kit, Guitar, Choir",
+  "length": "00:02:43",
+  "notes": "A piece in two parts. Slow piano intro, and then a giant power section at 1 minute 50 seconds in. Written for an animation piece."
+ },
+ {
+  "file": "epic/Tempting Secrets.mp3",
+  "title": "Tempting Secrets",
+  "folder": "epic",
+  "feel": "Dark, Epic, Uplifting, Somber",
+  "bpm": null,
+  "instruments": "Strings, Flute, Choir",
+  "length": "00:03:02",
+  "notes": "Starts with a big hit, and then a steady string drone with a beautiful flute line on top. Choirs kick in 2/3 of the way to bring up the mood."
+ },
+ {
+  "file": "epic/Majestic Hills.mp3",
+  "title": "Majestic Hills",
+  "folder": "epic",
+  "feel": "Dark, Epic, Somber",
+  "bpm": "68",
+  "instruments": "Brass, Strings, Winds, Percussion",
+  "length": "00:03:19",
+  "notes": "Several feel, tempo, and instrumentation changes throughout this orchestral piece."
+ },
+ {
+  "file": "epic/Long Road Ahead.mp3",
+  "title": "Long Road Ahead",
+  "folder": "epic",
+  "feel": "Epic, Mystical, Somber",
+  "bpm": "74",
+  "instruments": "Choir, Strings, Brass, Percussion",
+  "length": "00:02:26",
+  "notes": "Very simple folk melody. Like the aftermath of a battle between good and evil. Major triumphant section for the final third of the piece."
+ },
+ {
+  "file": "epic/Rynos Theme.mp3",
+  "title": "Rynos Theme",
+  "folder": "epic",
+  "feel": "Action, Epic, Intense, Suspenseful",
+  "bpm": "128",
+  "instruments": "Violins, Violas, Cellos, Basses, Flutes, French Horns, Trombones, Tuba, Percussion, Piano",
+  "length": "00:03:06",
+  "notes": "Starts small, gets big... then smaller, then REALLY big... then small again. Kind of like a turtle. Actually, it is entirely possible that I just kept seeing different turtles. I mean, they all sort of look like turtles; I wasn't tagging them or marking them with chalk or anything. Chalk will probably just wash off in the pond anyway. Oh! Kind of like a puffer fish! Like a musical puffer fish! Perfect."
+ },
+ {
+  "file": "epic/Colossus.mp3",
+  "title": "Colossus",
+  "folder": "epic",
+  "feel": "Action, Dark, Epic, Intense",
+  "bpm": "86",
+  "instruments": "Percussion, Brass, English Horn, Alto Flute, Bass Clarinet, Bassoons",
+  "length": "00:04:31",
+  "notes": "Nice mid-level orchestral action piece. Culmination at 3:43."
+ },
+ {
+  "file": "tense/Interloper.mp3",
+  "title": "Interloper",
+  "folder": "tense",
+  "feel": "Action, Dark, Eerie, Epic, Intense, Mysterious, Suspenseful, Unnerving",
+  "bpm": null,
+  "instruments": "Strings, Percussion, Choir, Clarinet, Flute",
+  "length": "00:04:23",
+  "notes": "Multi-part cue that builds as it accelerates."
+ },
+ {
+  "file": "tense/Constance.mp3",
+  "title": "Constance",
+  "folder": "tense",
+  "feel": "Action, Dark, Epic, Intense, Mysterious, Suspenseful",
+  "bpm": "83",
+  "instruments": "Marimba, Xylophone, Basses, Percussion, Synths",
+  "length": "00:02:20",
+  "notes": "A low-level intensity burn to underscore a tense situation of some sort. Actually, this will make any scene tense - like it or not."
+ },
+ {
+  "file": "tense/Distant Tension.mp3",
+  "title": "Distant Tension",
+  "folder": "tense",
+  "feel": "Unnerving, Somber, Eerie",
+  "bpm": null,
+  "instruments": "Strings, Glockenspiel, Synth, Viola",
+  "length": "00:03:48",
+  "notes": "Background horror music. Symphonic with some digital processing. Some tremolo basses in the beginning are meant to be removed and integrated on their own."
+ },
+ {
+  "file": "tense/Lightless Dawn.mp3",
+  "title": "Lightless Dawn",
+  "folder": "tense",
+  "feel": "Dark, Eerie, Mysterious, Mystical, Somber, Unnerving",
+  "bpm": "90",
+  "instruments": "Synths, Percussion, Strings, Bells",
+  "length": "00:06:20",
+  "notes": "Add a dark intensity to any scene... Is there building action? Is there a clue? Is there a need for ambiguity?"
  }
 ]
