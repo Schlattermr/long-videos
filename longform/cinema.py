@@ -447,10 +447,16 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
             files[str(p)] = p.read_bytes()
     keep = {k: v for k, v in env.items() if k.startswith("CINEMA_")}
     cmd = ["modal:blender", str(shot_dir / "build.py")]
-    try:
-        res = _modal_blender().remote(files, str(shot_dir / "build.py"), str(shot_dir), keep, timeout)
-    except Exception as e:   # Modal itself failed (after its one retry): report it like a failed run
-        return subprocess.CompletedProcess(cmd, 1, "", f"Modal error: {type(e).__name__}: {str(e)[:500]}")
+    for attempt in range(3):   # Modal itself failing (a lost connection, no GPU free) is tried again
+        try:
+            res = _modal_blender().remote(files, str(shot_dir / "build.py"), str(shot_dir), keep, timeout)
+            break
+        except Exception as e:
+            err = f"{type(e).__name__}: {str(e)[:500]}"
+            print(f"  Modal error ({err[:200]}); {'trying again in a minute' if attempt < 2 else 'giving up'}", flush=True)
+            time.sleep(60 if attempt < 2 else 0)
+    else:
+        return subprocess.CompletedProcess(cmd, 1, "", f"Modal error: {err}")
     if res["timeout"]:
         raise subprocess.TimeoutExpired(cmd, timeout, res["stdout"], res["stderr"])
     for path, data in res["outputs"].items():
@@ -583,6 +589,10 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
 
     with ThreadPoolExecutor(len(ranges)) as ex:   # each chunk on its own GPU, side by side
         runs = list(ex.map(one, ranges))
+    for i, rng in enumerate(ranges):   # a chunk that failed gets one more go (the script rendered in its tests)
+        if runs[i].returncode:
+            print(f"  {s['id']}: frames {rng[0]}-{rng[1]} failed; rendering them again", flush=True)
+            runs[i] = one(rng)
     r = next((x for x in runs if x.returncode), runs[-1])
     n = len(list(frames_dir.glob("frame_*.png")))
     if r.returncode or n < s["frames"]:
@@ -807,6 +817,14 @@ def _frames(mp4: Path) -> int:
         return -1
 
 
+def _probe(mp4: Path) -> str:
+    """What a failed splice needs to be understood: the file's frames, rate, clock and start."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+                        "stream=nb_read_packets,r_frame_rate,avg_frame_rate,time_base,start_time,duration",
+                        "-of", "compact=p=0", str(mp4)], capture_output=True, text=True)
+    return f"{mp4.name} {r.stdout.strip() or r.stderr.strip()[-200:]}"
+
+
 def covered(ep: Episode) -> list:
     """[(start, end)] seconds of the episode that cinema shots replace (their sound effects go too)."""
     return [(s["start"], s["start"] + s["frames"] / FPS) for s in delivered(ep)]
@@ -827,18 +845,21 @@ def splice(ep: Episode, parts: list) -> list:
         if not hits:
             out.append(part)
             continue
-        inputs, graph, last = ["-i", str(part)], [], "0:v"
+        # Both sides are put on the same exact 30 fps clock first, so the copy always comes out frame for
+        # frame (a segment or clip with other timestamps would otherwise come out short).
+        inputs, graph, last = ["-i", str(part)], [f"[0:v]setpts=N/({FPS}*TB)[m]"], "m"
         for k, s in enumerate(hits, 1):
             s0, s1 = s["start"], s["start"] + s["frames"] / FPS
             lo, hi = max(a0, s0), min(a1, s1)
             off, at = lo - s0, lo - a0
             inputs += ["-i", str(ep.dir / "cinema" / s["id"] / "clip.mp4")]
-            graph.append(f"[{k}:v]trim=start={off:.4f}:duration={hi - lo:.4f},setpts=PTS-STARTPTS+{at:.4f}/TB[c{k}]")
+            graph.append(f"[{k}:v]setpts=N/({FPS}*TB),trim=start={off:.4f}:duration={hi - lo:.4f},"
+                         f"setpts=PTS-STARTPTS+{at:.4f}/TB[c{k}]")
             graph.append(f"[{last}][c{k}]overlay=eof_action=pass:enable='between(t,{at - .001:.4f},{at + hi - lo - .001:.4f})'[o{k}]")
             last = f"o{k}"
         spliced = Path(part).with_name(Path(part).stem + ".cinema.mp4")
         def run(pad: bool):
-            g = graph + ([f"[{last}]tpad=stop_mode=clone:stop_duration=1[p]"] if pad else [])
+            g = graph + ([f"[{last}]tpad=stop_mode=clone:stop_duration=0.2[p]"] if pad else [])
             return subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(g),
                                    "-map", "[p]" if pad else f"[{last}]", "-frames:v", str(seg["frames"]), *ENC,
                                    str(spliced)], capture_output=True, text=True)
@@ -851,8 +872,9 @@ def splice(ep: Episode, parts: list) -> list:
             r = run(True)
             got = _frames(spliced) if not r.returncode else -1
         if r.returncode or got != seg["frames"]:   # never lose the episode over a 3D shot
-            print(f"Cinema: splicing into {Path(part).name} failed ({got} of {seg['frames']} frames; the segment "
-                  f"has {_frames(Path(part))}), kept as it was: {r.stderr[-300:]}", flush=True)
+            print(f"Cinema: splicing into {Path(part).name} failed ({got} of {seg['frames']} frames), kept as it "
+                  f"was: {r.stderr[-300:]}\n  segment: {_probe(Path(part))}\n  shot(s): "
+                  + "; ".join(_probe(ep.dir / "cinema" / s["id"] / "clip.mp4") for s in hits), flush=True)
             out.append(part)
             continue
         print(f"Cinema: {', '.join(s['id'] for s in hits)} spliced into {Path(part).name}", flush=True)
