@@ -83,7 +83,12 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
   shadows, faceted statues, or by what they leave behind (a desk, a coat, a signature).
 - Every logo, name, cover and document is an original design; no real logos or brands.
 - On-screen text must say only what the narration and brief support: no invented facts, figures or
-  dates."""
+  dates.
+- No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall: lift one a
+  few centimetres), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
+  no bright hot spot that comes and goes as the camera moves. Every frame is checked for flicker.
+- The camera never passes into or behind anything: the whole move stays in open air with the subject in view
+  (a shot whose camera ended up inside a wall showed one flat colour for 8 seconds and was thrown away)."""
 
 
 def enabled() -> bool:
@@ -198,6 +203,7 @@ def _outro(ep: Episode) -> dict | None:
     topic = ep.load("topic.json").get("topic", "") if ep.has("topic.json") else ""
     past = "\n".join(f"- {h['episode']}: " + "; ".join(h["shots"]) for h in history()) or "(none yet)"
     secs = t["frames"] / FPS
+    early, readable = min(1.5, secs * .2), min(3.0, secs * .35)
     system = ("You design the closing shot of a documentary YouTube channel's episode, built new in Blender for that "
               "episode alone. It is the last thing the viewer sees.")
     user = f"""Episode title: {title}
@@ -209,9 +215,10 @@ It is the story's last image, so it must feel like an ending, not a menu:
 - One hero subject that is the story itself (the object, place, document or symbol the episode was about),
   seen in a calm, beautiful composition. Slow camera that comes to rest: a pull-back, a settle, a gentle orbit
   that stops; the last second is nearly still.
-- Elements arrive one after another, then everything settles. In the final third the episode title appears as
-  the end card ("{title}", large, readable, fully inside the frame, held to the last frame), with the small line
-  "Thanks for watching" beneath it. Nothing else written, no invented facts or figures.
+- Elements arrive one after another, then everything settles. The episode title is the end card ("{title}",
+  large, readable, fully inside the frame) with the small line "Thanks for watching" beneath it: it starts to
+  appear by {early:.1f} s and is fully readable by {readable:.1f} s, then held to the last frame (in the last
+  third it came too late to read). Nothing else written, no invented facts or figures.
 - Light that resolves: dusk, a lamp going warm, haze settling. Dark is fine; a subject lost in black is not.
 - Do not fade to black yourself (the edit does that after your last frame).
 - No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
@@ -229,8 +236,8 @@ Reply with JSON only: {{"title": "a few words naming the shot", "brief": "80-150
     if not brief:
         brief = (f"A quiet closing shot for \"{title}\": the story's main object on a dark wooden table in warm lamplight, "
                  f"haze drifting through the beam. The camera pulls back slowly for {secs - 2:.0f} seconds and comes to rest. "
-                 f"In the last third the title \"{title}\" appears large and centred in clean type with the small line "
-                 f"\"Thanks for watching\" beneath it, held to the last frame.")
+                 f"From {early:.1f} s the title \"{title}\" fades up large and centred in clean type, fully readable by "
+                 f"{readable:.1f} s, with the small line \"Thanks for watching\" beneath it, held to the last frame.")
     return {"id": "outro", "beats": ["outro"], "start": t["start"], "frames": t["frames"], "say": "(music only: the end of the episode)",
             "title": str(r.get("title") or "Outro")[:80], "brief": brief,
             "frame_prompt": str(r.get("frame_prompt") or ""), "recipe": "none", "set": str(r.get("set") or "")[:120],
@@ -643,6 +650,55 @@ def finish_filter(shot_dir: Path) -> str:
     return chain
 
 
+# The finished clip, looked at frame by frame (the build's review only ever sees frames 1, middle and last):
+BLANK_S = 1.0     # this long with nothing in the picture (one flat colour, or black) and the shot is not used
+FLICKER = 0.04    # this share of frames with a patch of the picture flicking bright-dark-bright: smoothed
+
+
+def _gray(mp4: Path, w: int = 160, h: int = 90):
+    import numpy as np
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp4), "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "-"],
+                       capture_output=True, check=True)
+    return np.frombuffer(r.stdout, np.uint8).reshape(-1, h, w).astype(np.float32)
+
+
+def clip_faults(mp4: Path) -> dict:
+    """What is wrong with a rendered clip that three test frames can't show:
+    blank: [(start, seconds)] stretches with nothing in the picture (the Las Vegas episode's opening shot went to a flat tan
+           for 8.5 s: the camera had ended up inside something);
+    flicker: the share of frames where some patch of the picture jumps bright and straight back (a band of the
+           outro's horizon flickered between two brightnesses frame to frame: surfaces fighting for the same depth,
+           or noisy lighting)."""
+    import numpy as np
+    a = _gray(mp4)
+    n, h, w = a.shape
+    if n < 3:
+        return {"blank": [], "flicker": 0.0}
+    centre = a[:, h // 4:3 * h // 4, w // 4:3 * w // 4].std(axis=(1, 2))
+    grad = np.abs(np.diff(a, axis=2)).mean(axis=(1, 2)) + np.abs(np.diff(a, axis=1)).mean(axis=(1, 2))
+    empty = (centre < 8) & (grad < 2.5)
+    edge = FPS // 2   # (a shot may open on dark or settle at its end)
+    blank, k = [], edge
+    while k < n - edge:
+        if not empty[k]:
+            k += 1
+            continue
+        j = k
+        while j < n - edge and empty[j]:
+            j += 1
+        if (j - k) / FPS >= BLANK_S:
+            blank.append((round(k / FPS, 2), round((j - k) / FPS, 2)))
+        k = j
+    cells = a[:, :h - h % 9, :w - w % 16].reshape(n, 9, (h - h % 9) // 9, 16, (w - w % 16) // 16).mean(axis=(2, 4))
+    d = np.diff(cells, axis=0)
+    # a flick: a patch jumps (by 10+ of 255) and comes straight back to about where it was; flicker is a patch
+    # that does it again and again (a page turning or a word being written moves once, and on)
+    lo = np.minimum(np.abs(d[:-1]), np.abs(d[1:]))
+    flick = (d[:-1] * d[1:] < 0) & (lo > 10) & (np.abs(d[:-1] + d[1:]) < .5 * lo)
+    again = flick.sum(axis=0) >= 4
+    return {"blank": blank, "flicker": round(float((flick & again).any(axis=(1, 2)).mean()), 3)}
+
+
 def render_shot(ep: Episode, s: dict) -> Path | None:
     """The whole animation rendered on this machine, finished and encoded to exactly the shot's frames."""
     from .segments import ENC
@@ -669,9 +725,25 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
         print(f"  {s['id']}: render failed ({n}/{s['frames']} frames): {(r.stderr or r.stdout)[-400:]}", flush=True)
         return None
     clip = shot_dir / "clip.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", str(frames_dir / "frame_%04d.png"),
-                    "-filter_complex", f"[0:v]{finish_filter(shot_dir)},scale=1920:1080,setsar=1,format=yuv420p",
-                    "-frames:v", str(s["frames"]), *ENC, str(clip)], check=True)
+    encode = lambda extra: subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", str(frames_dir / "frame_%04d.png"),
+         "-filter_complex", f"[0:v]{extra}{finish_filter(shot_dir)},scale=1920:1080,setsar=1,format=yuv420p",
+         "-frames:v", str(s["frames"]), *ENC, str(clip)], check=True)
+    encode("")
+    faults = clip_faults(clip)
+    if faults["blank"]:
+        where = ", ".join(f"{d:.1f}s from {t:.1f}s" for t, d in faults["blank"])
+        print(f"  {s['id']}: the render goes blank ({where}); not used, its beats keep their normal visuals", flush=True)
+        clip.rename(shot_dir / "clip.blank.mp4")
+        shutil.rmtree(frames_dir, ignore_errors=True)
+        return None
+    if faults["flicker"] > FLICKER:   # a temporal median takes out a flick that lasts a frame or two; slow moves keep
+        for radius in (1, 2):
+            encode(f"tmedian=radius={radius},")
+            after = clip_faults(clip)["flicker"]
+            print(f"  {s['id']}: flicker in {faults['flicker']:.0%} of frames; smoothed (radius {radius}): {after:.0%}", flush=True)
+            if after <= FLICKER:
+                break
     shutil.rmtree(frames_dir, ignore_errors=True)
     print(f"  {s['id']}: rendered {s['frames']} frames in {time.time() - t0:.0f}s "
           f"({(time.time() - t0) / s['frames']:.1f}s a frame)", flush=True)

@@ -339,6 +339,40 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
     return wav, [(w, round(moved(t), 3)) for w, t in words]
 
 
+def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0) -> list:
+    """Each beat's cut moved back to where its first word really starts. ElevenLabs' character times
+    can run late (in the Las Vegas episode "So" was timed 0.3 s after its "S" began), and a cut at that
+    time left the start of the word on the end of the beat before: "so-o", with a gap in the middle.
+    From the aligned time, step back (at most `back` seconds) while the take is still sounding; the cut
+    goes where it falls quiet. A start already in a pause stays where it is."""
+    import wave
+
+    import numpy as np
+
+    with wave.open(str(wav)) as f:
+        sr, x = f.getframerate(), np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16)
+    hop = sr // 100   # 10 ms
+    n = len(x) // hop
+    if n < 10:
+        return starts
+    rms = np.sqrt((x[:n * hop].astype(np.float32).reshape(n, hop) ** 2).mean(axis=1)) / 32768
+    loud = rms >= 10 ** (floor_db / 20)
+    out = list(starts)
+    for i in range(1, len(out)):
+        if out[i] is None:
+            continue
+        k = min(n - 1, int(out[i] * 100))
+        if not loud[k]:
+            continue
+        lo = max(0, k - int(back * 100), int((out[i - 1] or 0) * 100) + 1)
+        j = k
+        while j > lo and loud[j - 1]:
+            j -= 1
+        if j > lo:   # found the quiet before the word (else the word runs on from the last one: leave the cut alone)
+            out[i] = round(j / 100, 3)
+    return out
+
+
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
                   before: str = "", after: str = "", spoken: list = None, closing: bool = False) -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
@@ -380,7 +414,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     take, words = tighten(mp3, words)   # Edge's long gaps between sentences, cut down
     mp3.unlink(missing_ok=True)
     total = duration(take)
-    starts = _beat_starts(texts, words) + [total]
+    starts = _onsets(take, _beat_starts(texts, words)) + [total]
     beat_words = [[(w, round(t - starts[i] + (0.06 if i else 0), 3)) for w, t in words if starts[i] <= t + 1e-6 < starts[i + 1]]
                   for i in range(len(wavs))]
     lead = 0.06  # cut just before the word so its attack isn't clipped

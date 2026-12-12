@@ -103,13 +103,19 @@ export const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: stri
 		<meshBasicMaterial map={textTex(text, bg, ink, 1024, Math.round(1024 * h / w))} color={new THREE.Color(on, on, on)} toneMapped={false} /></mesh>
 );
 export const SKY: Record<string, string> = {day: '#a9d3f0', dusk: '#f2a65a', night: '#141a33', evening: '#3a2a4a'};
-export const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({time = 'day', k = 1, warm}) => (
-	<>
-		<hemisphereLight args={[time === 'night' ? '#6f80c9' : warm ? '#fff1dc' : '#eef3ff', time === 'night' ? '#1b1530' : '#3b3450', (time === 'night' ? 1.1 : .95) * k]} />
-		<directionalLight position={[3, 7, 5]} intensity={(time === 'night' ? .8 : 1.3) * k} color={time === 'night' ? '#aab8ff' : time === 'dusk' ? '#ffcc99' : '#fff4e0'}
-			castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} shadow-camera-left={-8} shadow-camera-right={8} shadow-camera-top={8} shadow-camera-bottom={-8} />
-	</>
-);
+// warm: a room indoors. At night a room is lit by its own lamps, not the moon: it keeps nearly its day
+// light, warmer (night is what the windows show). Lit like outdoors, the Las Vegas episode's office at
+// night was a dark purple room with a black figure against the window.
+export const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({time = 'day', k = 1, warm}) => {
+	const moon = time === 'night' && !warm, lamps = !!warm && (time === 'night' || time === 'evening');
+	return (
+		<>
+			<hemisphereLight args={[moon ? '#6f80c9' : lamps ? '#ffe2bd' : warm ? '#fff1dc' : '#eef3ff', moon ? '#1b1530' : '#3b3450', (moon ? 1.1 : lamps ? .9 : .95) * k]} />
+			<directionalLight position={[3, 7, 5]} intensity={(moon ? .8 : lamps ? 1.1 : 1.3) * k} color={moon ? '#aab8ff' : lamps ? '#ffd9a8' : time === 'dusk' ? '#ffcc99' : '#fff4e0'}
+				castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} shadow-camera-left={-8} shadow-camera-right={8} shadow-camera-top={8} shadow-camera-bottom={-8} />
+		</>
+	);
+};
 export const Floor: React.FC<{c: string; s?: number; kind?: Surf}> = ({c, s = 40, kind}) => (
 	<mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={kind ? surface(kind, c, s, s) : flat(c)}><planeGeometry args={[s, s]} /></mesh>
 );

@@ -383,17 +383,23 @@ def _sheet_pairs(repairs: list, out):
     sheet.save(out, "JPEG", quality=85)
 
 
-def _within_budget(ep: Episode, todo: list, seconds: float) -> list:
+def _within_budget(ep: Episode, todo: list, seconds: float, rank: dict | None = None) -> list:
     """The beats (in order) whose re-rendering fits in this many seconds: a beat costs its whole
     segment, and the board segment after it when it is a scene (that board opens on its last frame);
     a segment already being rendered for another beat costs nothing more. (Undoing a repair costs
-    nothing: segments.render_all keeps every version it renders.)"""
+    nothing: segments.render_all keeps every version it renders.)
+    A 3D scene takes about a minute to render per second of video, so one with only a minor problem
+    (rank 1) is never rendered again: in the Las Vegas episode that made one machine 20 minutes late, and two
+    re-renders of another scene took 26 minutes, each for a note like "the framing is tight"."""
     segs = segments.plan_segments(ep)
     seg_of = {bid: k for k, sg in enumerate(segs) for bid, _, _ in sg["beats"]}
     cost = lambda k: RENDER_COST[segs[k]["kind"]] * (segs[k]["end"] - segs[k]["start"])
     chosen, taken, spent = [], set(), 0.0
     for bid in todo:
         k = seg_of[bid]
+        if segs[k]["kind"] == "scene" and (rank or {}).get(bid, 2) < 2 and k not in taken:
+            print(f"  visual repair: {bid} left as it is (a minor problem in a 3D scene isn't worth rendering it again)", flush=True)
+            continue
         need = {k} | ({k + 1} if segs[k]["kind"] == "scene" and k + 1 < len(segs) else set())
         extra = sum(cost(j) for j in need - taken)
         if spent + extra > seconds:
@@ -444,7 +450,7 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
         last = rnd == REPAIR_ROUNDS
         todo = [b for b, s in state.items() if s["rank"] == 2 or (s["rank"] == 1 and not last)]
         todo = _within_budget(ep, sorted(todo, key=lambda b: -state[b]["rank"]),
-                              (deadline - time.time()) / (REPAIR_ROUNDS + 1 - rnd))
+                              (deadline - time.time()) / (REPAIR_ROUNDS + 1 - rnd), {b: state[b]["rank"] for b in todo})
         changed = {}
         for bid in todo:
             s = state[bid]

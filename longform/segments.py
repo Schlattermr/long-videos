@@ -169,18 +169,22 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
             if pi is not None and 1.0 <= float(w[1]) <= seconds - 1.6:
                 insert = (float(w[1]), pi)
                 break
-    # the cuts: the starts of words after a clause break, spaced 2-3.5 s apart
+    # the cuts: the starts of words after a clause break, spaced 2-3.5 s apart. With one person on screen
+    # every angle shows the same figure from the front, so the cuts come less often (3.2-5 s): cut every
+    # 2-3.5 s, the Las Vegas episode's Desert Inn office looked like the same shot repeating.
+    solo = len({a["id"] for a in actors}) <= 1
+    lo, hi, aim, tail = (3.2, 5.0, 4.0, 2.4) if solo else (2.0, 3.6, 2.8, 1.8)
     cuts = []
-    if not still and seconds > 4.4:
+    if not still and seconds > lo + tail:
         breaks = [float(words[i + 1][1]) for i in range(len(words) - 1) if CLAUSE.search(str(words[i][0]))]
         starts = [float(w[1]) for w in words]
         cur = 0.0
-        while seconds - cur > 3.8:
-            ok = lambda c: cur + 2.0 <= c <= cur + 3.6 and seconds - c >= 1.8
+        while seconds - cur > lo + tail:
+            ok = lambda c: cur + lo <= c <= cur + hi and seconds - c >= tail
             pick = [c for c in breaks if ok(c)] or [c for c in starts if ok(c)]
             if not pick:
                 break
-            c = min(pick, key=lambda c: abs(c - (cur + 2.8)))
+            c = min(pick, key=lambda c: abs(c - (cur + aim)))
             cuts.append(c)
             cur = c
     ins = None
@@ -201,7 +205,7 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
     if len(ids) >= 2:
         plan = ["two_shot", "over_shoulder", "close", "over_shoulder", "medium", "wide"]
     elif ids:
-        plan = ["medium", "close", "low", "wide"]
+        plan = ["medium", "wide", "close", "low"]   # (a wide second: medium, close and low all look alike)
     else:
         plan = ["wide", "high"] if shot["set"] not in ("city", "map_room") else ["wide"]
     moves = ["push", "orbit", "pan_left", "still", "pull", "pan_right"]

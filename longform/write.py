@@ -18,7 +18,9 @@ cash stacks, a typed document, your receipt split, the maths on a spreadsheet, a
 the fine print under a magnifying glass, two sides, a cash scale ladder or a blueprint. The board and the graphics carry the video; scenes are the
 highlights: use a scene for a moment the viewer should watch happen (a meeting, a decision, a
 confrontation, a pitch, a reaction to news, people at work in the place it happened), in the set
-that fits it, and a different set from scene to scene. Put evidence on the board (real photos of real people and places, numbers, quotes), and use a
+that fits it, and only when the people in it are doing what the line says. A line about a place, a
+building, an attraction or a business (opening, closing, torn down, gone, sold) is a board beat with
+a photo of it, never two people standing in a street; a scene must make sense with the sound off, and a different set from scene to scene. Put evidence on the board (real photos of real people and places, numbers, quotes), and use a
 graphic where the story has that shape: a flow for how the money moves (who pays whom, who takes a
 cut), a map for where things are or go, a timeline for what happened when (several dates in a row),
 a chart for a number changing over time (a rise, a crash), a web for who is connected to whom, stacks
@@ -102,7 +104,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
     | {"type": "counter", "from": 9094, "value": 1, "text": "stores left"} | {"type": "stamp", "text": "REJECTED"}
     | {"type": "sticky", "text": "a real quote, word for word", "by": "who said it"}
     | {"type": "checklist", "text": "optional title", "items": [{"text": "...", "on": "word", "mark": "tick" | "cross"}]}
-    each with "on"/"at", "place" (top, top_left, top_right, bottom, bottom_left, bottom_right, left, right, center)
+    each with "on"/"at", "place" (top, top_left, top_right, bottom, bottom_left, bottom_right, left, right; never center: the people are there)
     and "until": "beat" (default) | "next" | "segment" | a number of beats
 
 BOARD: {"kind": "board", "items": [ITEM, ...]}  1-3 items per beat
@@ -609,7 +611,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
             continue
         before = out["chapters"][ci - 1]["beats"][-3:] if ci else []
         last = ci == len(out["chapters"]) - 1
-        first = ("Start with the chapter card beat (\"say\": \"\", \"hold\": 2.2, a board 'chapter' item with "
+        first = ("Start with the chapter card beat (\"say\": \"\", \"hold\": 3.2, a board 'chapter' item with "
                  f"number {ci}). " if ci else
                  f"The first beat is the hook, word for word: \"{out.get('hook', '')}\", with the strongest visual of the "
                  "episode, showing what the thumbnail shows (its number slamming onto the board, its scene, its photo), "
