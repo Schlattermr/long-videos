@@ -508,6 +508,12 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             fatal.append(e)
             return ci, items, key, None
         except Exception as e:
+            if eleven and (ep.dir / "audio" / f"take-{ci:02d}.raw.mp3").exists():
+                # The take was voiced (and billed) and kept: what failed is the cutting. Voicing the chapter again
+                # beat by beat would pay for the same words twice, so stop; fixing the cut costs no credits.
+                fatal.append(TTSFatal(f"chapter {ci}: cutting the voiced take failed ({str(e)[:200]}); not voicing it "
+                                      "again (the raw take is kept, so re-cutting it costs no credits)"))
+                return ci, items, key, None
             print(f"  chapter {ci}: one-take voicing failed ({str(e)[:160]}); voicing it beat by beat", flush=True)
             return ci, items, key, None
     jobs = []

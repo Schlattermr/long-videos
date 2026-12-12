@@ -893,10 +893,10 @@ def delivered(ep: Episode) -> list:
 def _frames(mp4: Path) -> int:
     r = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries",
                         "stream=nb_read_packets", "-of", "csv=p=0", str(mp4)], capture_output=True, text=True)
-    try:
-        return int(r.stdout.strip())
-    except ValueError:
-        return -1
+    # The count is the first number: a video with side data (Remotion's scenes carry an ICC profile) prints "307,",
+    # which int() refused, so every shot laid over a 3D-character scene was thrown away as a failed splice.
+    m = re.match(r"\s*(\d+)", r.stdout)
+    return int(m.group(1)) if m else -1
 
 
 def _probe(mp4: Path) -> str:

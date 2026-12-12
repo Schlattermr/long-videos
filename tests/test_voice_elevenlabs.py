@@ -135,6 +135,18 @@ class ElevenLabsTests(unittest.TestCase):
         self.run_episode(ep, calls)
         self.assertEqual(len(calls.posts), 1, "a voiced chapter is never paid for twice")
 
+    def test_a_failed_cut_of_a_paid_take_is_not_voiced_again(self):
+        ep = make_episode("cutfail", [["Hello there friend.", "This is beat two."]])
+        calls = Calls()
+        with mock.patch.object(voice, "tighten", side_effect=RuntimeError("ffmpeg broke")), \
+                self.assertRaises(voice.TTSFatal):
+            self.run_episode(ep, calls)
+        self.assertEqual(len(calls.posts), 1, "the chapter was paid for once and never voiced beat by beat")
+        self.assertTrue(ep.path("audio", "take-00.raw.mp3").exists(), "the paid take is kept")
+        self.run_episode(ep, calls)   # the cut fixed: the kept take is cut again, nothing new is voiced
+        self.assertEqual(len(calls.posts), 1)
+        self.assertTrue(ep.path("audio", "c00b001.wav").exists())
+
     def test_long_silence_is_trimmed_and_word_times_follow(self):
         text = "One two three four five six"
         ep = make_episode("pause", [[text]])
