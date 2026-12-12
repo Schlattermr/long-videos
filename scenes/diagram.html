@@ -311,12 +311,14 @@ function buildFlow(b, i) {
         filter:drop-shadow(0 8px 8px rgba(0,0,0,.32))`, esc(l.label), noteLayer);
       fit(tag, 40, 24, 380, 200);
       const lw = tag.offsetWidth, lh = tag.offsetHeight;
+      // by the arrow where it's clear of the cards and the other labels; else where it covers least
+      const cover = r => [...boxes, ...drawn].reduce((s, o) => s + Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x) + 8) * Math.max(0, Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y) + 8), 0);
       let best = null;
-      for (const u of [.5, .38, .62, .28, .72]) for (const dy of [-lh / 2 - wdt / 2 - 22, lh / 2 + wdt / 2 + 22]) {
+      for (const u of [.5, .38, .62, .28, .72, .2, .8]) for (const dy of [-lh / 2 - wdt / 2 - 22, lh / 2 + wdt / 2 + 22, -lh / 2 - wdt / 2 - 70, lh / 2 + wdt / 2 + 70]) {
         const p = path.getPointAtLength(len * u);
         const r = { x: clamp(p.x - lw / 2, 20, W - lw - 20), y: clamp(p.y + dy - lh / 2, 20, H - lh - 20), w: lw, h: lh };
         if (!boxes.some(o => overlaps(r, o)) && !drawn.some(o => overlaps(r, o))) { best = r; break; }
-        best = best ?? r;
+        const c = cover(r); if (!best || c < best.c) best = { ...r, c };
       }
       tag.style.left = best.x + "px"; tag.style.top = best.y + "px"; tag._rot = (rnd(k * 3 + i) - .5) * 9;
       drawn.push(best);
@@ -357,7 +359,8 @@ function buildFlow(b, i) {
     const isHl = hl && hl.id === n.id;
     // what landed, scribbled by the card in marker ("+$73")
     const scribbles = (arrivals[n.id] || []).map((a, k) => {
-      const txt = a.l.label || (a.l.amount ? "$" + Number(a.l.amount).toLocaleString("en-US") : "");
+      // the label is already on the link's sticky: only an unlabelled amount is scribbled by the card
+      const txt = a.l.label ? "" : a.l.amount ? "$" + Number(a.l.amount).toLocaleString("en-US") : "";
       if (!txt) return { a, e: null };
       const e = el("div", `position:absolute;font-family:Caveat;font-size:56px;color:${MARK};white-space:nowrap;line-height:1;opacity:0`, esc(/^[\d$]/.test(txt) ? "+" + txt : txt), noteLayer);
       e.style.left = clamp(n._x + cw - 30, 20, W - e.offsetWidth - 20) + "px"; e.style.top = (n._y - PIN / 2 - 50 - k * 52) + "px";
@@ -497,11 +500,14 @@ function money(v, pre = "", suf = "", dec = null) {   // 1250000 -> 1.25M (when 
 // (box: what has to fit) under the title (top), all the way back before the beat ends.
 function camera(b, view, EV, box, top) {
   const CY = (top + H) / 2, AH = H - top, PAD = 70;
+  // the push through the beat, the kick as things land and the breathing add up to 7.5% more zoom, and
+  // the sway moves it 14px: the framing leaves room for both, so the edge cards stay whole
+  const ZX = 1.075, SWX = 16, SWY = 10;
   const bw = box[2] - box[0] + 2 * PAD, bh = box[3] - box[1] + 2 * PAD;
-  const zo = Math.min(1, W / bw, AH / bh), MOVE = 1.0;
+  const zo = Math.min(1, W / (bw + 2 * SWX), AH / (bh + 2 * SWY)) / ZX, MOVE = 1.0;
   const over = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2, zo];
   const fit = c => {   // never past the edge of what's there
-    const z = Math.max(zo, c[2]), hw = W / 2 / z, hh = AH / 2 / z;
+    const z = Math.max(zo, c[2]), hw = W / 2 / (z * ZX) - SWX, hh = AH / 2 / (z * ZX) - SWY;
     const x = bw <= 2 * hw ? clamp(c[0], box[2] + PAD - hw, box[0] - PAD + hw) : clamp(c[0], box[0] - PAD + hw, box[2] + PAD - hw);
     const y = bh <= 2 * hh ? clamp(c[1], box[3] + PAD - hh, box[1] - PAD + hh) : clamp(c[1], box[1] - PAD + hh, box[3] + PAD - hh);
     return { x, y, z };
@@ -632,11 +638,38 @@ function buildChart(b, i) {
   }
   const every = Math.max(1, Math.ceil(pts.length / (bars ? 8 : 9)));
   const show = pts.map(p => mine.get(p.label + "|" + p.value));   // this beat's (null: a later beat's)
-  const xlabs = pts.map((p, k) => (k % every === 0 || k === pts.length - 1) && show[k] ? el("div", `position:absolute;left:${px(k) - 80}px;top:${Y1 + 14}px;width:160px;text-align:center;
+  const hk = b.highlight ? runIdx(b.highlight.i) : -1;
+  const xlabs = pts.map((p, k) => (k % every === 0 || k === pts.length - 1 || k === hk) && show[k] ? el("div", `position:absolute;top:${Y1 + 14}px;white-space:nowrap;
     font-family:Caveat;font-size:42px;color:${INK};opacity:0`, esc(p.label), view) : null);
-  const keyK = new Set([0, pts.length - 1, vals.indexOf(Math.max(...vals)), b.highlight ? runIdx(b.highlight.i) : -1]);
-  const vlabs = pts.map((p, k) => show[k] && (bars || keyK.has(k)) ? el("div", `position:absolute;left:${px(k) - 120}px;width:240px;text-align:center;font-family:Anton;font-size:${bars ? 44 : 40}px;
-    color:${b.highlight && k === runIdx(b.highlight.i) ? RED : INK};opacity:0`, esc(fmt(p.value)), view) : null);
+  // each on its point, kept on the sheet; one that would run into a neighbour is left out (the first, the
+  // last and the highlighted one stay)
+  const xr = xlabs.map((e, k) => { if (!e) return null; const w = e.offsetWidth, x = clamp(px(k) - w / 2, SX + 24, SX + SW - 24 - w); e.style.left = x + "px"; return { x, y: Y1 + 14, w, h: e.offsetHeight }; });
+  const xmust = k => k === 0 || k === pts.length - 1 || k === hk;
+  for (const pass of [true, false]) xr.forEach((r, k) => {
+    if (!r || xmust(k) !== pass) return;
+    if (xr.some((q, j) => q && j !== k && (pass ? xmust(j) && j < k : true) && overlaps(r, q, 14))) { xlabs[k].remove(); xlabs[k] = null; xr[k] = null; }
+  });
+  const keyK = new Set([0, pts.length - 1, vals.indexOf(Math.max(...vals)), hk]);
+  const vlabs = pts.map((p, k) => show[k] && (bars || keyK.has(k)) ? el("div", `position:absolute;white-space:nowrap;font-family:Anton;font-size:${bars ? 44 : 40}px;
+    color:${b.highlight && k === hk ? RED : INK};opacity:0`, esc(fmt(p.value)), view) : null);
+  // where a value sits by its point: above a peak, below a dip, and on a slope to the side the line
+  // isn't (above and behind a rise, above and ahead of a fall), always clear of the scale and on the sheet
+  const vr = vlabs.map((e, k) => {
+    if (!e) return null;
+    const w = e.offsetWidth, h = e.offsetHeight, x = px(k), y = py(pts[k].value);
+    const pv = k > 0 ? py(pts[k - 1].value) : null, nv = k < pts.length - 1 ? py(pts[k + 1].value) : null;
+    let dx = -w / 2, up = true;
+    if (!bars) {
+      if (pv === null || nv === null) up = (pv ?? nv) >= y;
+      else if (pv >= y && nv >= y) up = true;
+      else if (pv < y && nv < y) up = false;
+      else if (pv > y) dx = -w - 8;   // rising
+      else dx = 8;                    // falling
+    }
+    const r = { x: clamp(x + dx, X0 + 12, SX + SW - 24 - w), y: up ? y - h - 14 : y + 16, w, h };
+    e.style.left = r.x + "px"; e.style.top = r.y + "px";
+    return r;
+  });
   const at = k => show[k] ? show[k].at : Infinity;
   if (bars) {
     const pat = svgEl("pattern", { id: `hatch${i}`, width: 16, height: 16, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, svgEl("defs", {}, svg));
@@ -649,7 +682,7 @@ function buildChart(b, i) {
       UPDATES.push(t => {
         const u = pop(clamp((t - at(k)) / .7)), y = Y1 - (Y1 - py(p.value)) * Math.max(0, u);
         r.setAttribute("d", u > 0 ? `M${px(k) - bw / 2},${Y1} L${px(k) - bw / 2},${y} L${px(k) + bw / 2},${y} L${px(k) + bw / 2},${Y1}` : "");
-        if (vlabs[k]) { vlabs[k].style.top = (y - 60) + "px"; vlabs[k].style.opacity = clamp((t - at(k) - .4) / .3); }
+        if (vlabs[k]) { vlabs[k].style.top = (y - 60) + "px"; vlabs[k].style.opacity = clamp((t - at(k) - .4) / .3); if (vr[k]) vr[k].y = py(p.value) - 60; }
         if (xlabs[k]) xlabs[k].style.opacity = clamp((t - at(k)) / .3);
       });
     });
@@ -678,7 +711,7 @@ function buildChart(b, i) {
       xlabs.forEach((e, k) => e && (e.style.opacity = clamp((t - at(k)) / .3)));
       const lastAt = Math.max(...pts.map((_, k) => isFinite(at(k)) ? at(k) : -Infinity));
       // a value label waits while the riding tag is on its point (the last one: until the tag goes)
-      vlabs.forEach((e, k) => { if (!e) return; e.style.top = (py(pts[k].value) - (pts[k].value >= (pts[k + 1]?.value ?? -Infinity) ? 66 : -16)) + "px";
+      vlabs.forEach((e, k) => { if (!e) return;
         e.style.opacity = at(k) === lastAt && shownN > 1 ? clamp((t - lastAt - .7) / .3) : clamp((t - at(k) - .2) / .3) * (shownN > 1 && tip && Math.abs(tip[0] - px(k)) < 160 && t < lastAt + .6 ? 0 : 1); });
       if (tip && shownN > 1) {
         tag.textContent = money(tv, b.prefix, b.suffix, vals.some(v => v % 1) ? 1 : 0);
@@ -689,28 +722,55 @@ function buildChart(b, i) {
   }
   // notes pinned to points, with a hand-drawn arrow; the point that matters circled
   const nsvg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
+  // what a note mustn't cover: the line, the points, the values, the labels, the scale, the ring, other notes
+  const bwB = Math.min(150, (X1 - X0) / pts.length * .62);
+  const ink = [];
+  if (!bars) for (let k = 1; k < pts.length; k++) { const a = [px(k - 1), py(pts[k - 1].value)], z = [px(k), py(pts[k].value)], n = Math.ceil(Math.hypot(z[0] - a[0], z[1] - a[1]) / 10);
+    for (let j = 0; j <= n; j++) ink.push([lerp(a[0], z[0], j / n), lerp(a[1], z[1], j / n)]); }
+  const solid = [...vr.filter(Boolean), ...xr.filter(Boolean), { x: SX, y: Y0 - 40, w: X0 - SX, h: Y1 - Y0 + 80 }];
+  if (bars) pts.forEach((p, k) => show[k] && solid.push({ x: px(k) - bwB / 2, y: py(p.value) - 70, w: bwB, h: Y1 - py(p.value) + 70 }));
+  if (hk >= 0) { const r = vr[hk]; solid.push({ x: Math.min(px(hk), r ? r.x : px(hk)) - 70, y: Math.min(py(pts[hk].value), r ? r.y : 1e9) - 50, w: (r ? Math.max(r.w, 140) : 140) + 140, h: 200 }); }
+  const area = (a, q) => Math.max(0, Math.min(a.x + a.w, q.x + q.w) - Math.max(a.x, q.x)) * Math.max(0, Math.min(a.y + a.h, q.y + q.h) - Math.max(a.y, q.y));
   (b.notes ?? []).forEach((nt, k) => {
     const p = runIdx(nt.point); if (p < 0) return;
     const x = px(p), y = bars ? py(pts[p].value) - 70 : py(pts[p].value);
     const note = el("div", `position:absolute;background:#ffe066;color:${INK};font-family:Caveat;font-size:46px;line-height:1;padding:14px 18px;max-width:300px;
       filter:drop-shadow(0 8px 8px rgba(0,0,0,.32))`, esc(nt.text), view);
     const nw = note.offsetWidth, nh = note.offsetHeight, left = x > (X0 + X1) / 2;
-    const nx = clamp(left ? x - nw - 120 : x + 110, SX + 20, SX + SW - nw - 20), ny = clamp(y - nh - 120 + (y - Y0 < 200 ? 260 : 0), SY + 20, SY + SH - nh - 20);
+    let best = null;
+    for (const [ox, oy] of [[left ? -nw - 110 : 110, -nh - 100], [left ? 110 : -nw - 110, -nh - 100], [left ? -nw - 110 : 110, 90], [left ? 110 : -nw - 110, 90],
+                            [-nw / 2, -nh - 150], [-nw / 2, 130], [left ? -nw - 150 : 150, -nh / 2], [left ? 150 : -nw - 150, -nh / 2],
+                            [left ? -nw - 220 : 220, -nh - 200], [left ? -nw - 220 : 220, 180]]) {
+      const r = { x: clamp(x + ox, SX + 20, SX + SW - nw - 20), y: clamp(y + oy, SY + 20, SY + SH - nh - 20), w: nw, h: nh };
+      const g = { x: r.x - 14, y: r.y - 14, w: r.w + 28, h: r.h + 28 };
+      const score = ink.filter(([qx, qy]) => qx > g.x && qx < g.x + g.w && qy > g.y && qy < g.y + g.h).length * 400
+        + (x > r.x - 30 && x < r.x + r.w + 30 && y > r.y - 30 && y < r.y + r.h + 30 ? 1e5 : 0)
+        + solid.reduce((s, q) => s + area(g, q), 0) / 20 + Math.hypot(r.x + nw / 2 - x, r.y + nh / 2 - y) / 4;
+      if (!best || score < best.score) best = { ...r, score };
+    }
+    const nx = best.x, ny = best.y;
+    solid.push({ x: nx, y: ny, w: nw, h: nh });
     note.style.left = nx + "px"; note.style.top = ny + "px";
     slapIn(note, nt.at, (rnd(k + 9) - .5) * 8);
-    const sx = left ? nx + nw : nx, sy = ny + nh / 2;
+    const sx = nx + nw / 2 < x ? nx + nw : nx, sy = ny + nh / 2;
     const arrow = svgEl("path", { d: `M${sx},${sy} Q${(sx + x) / 2},${Math.min(sy, y) - 40} ${x + (left ? -14 : 14)},${y - 14}`, fill: "none", stroke: MARK, "stroke-width": 6, "stroke-linecap": "round" }, nsvg);
     drawOn(arrow, nt.at + .35, .4);
   });
   if (b.highlight) {
     const p = runIdx(b.highlight.i);
-    if (p >= 0) drawOn(svgEl("path", { d: ringPath(px(p), bars ? py(pts[p].value) - 30 : py(pts[p].value), 70, 58), fill: "none", stroke: MARK, "stroke-width": 8, "stroke-linecap": "round" }, nsvg), b.highlight.at, .55);
+    if (p >= 0) {   // round the point and its value together (a ring round the point alone crossed the value)
+      const y = bars ? py(pts[p].value) - 30 : py(pts[p].value), r = !bars && vr[p];
+      const cx = r ? (px(p) + r.x + r.w / 2) / 2 : px(p), cy = r ? (y + r.y + r.h / 2) / 2 : y;
+      const rx = r ? Math.max(70, Math.abs(px(p) - (r.x + r.w / 2)) / 2 + r.w / 2 + 34) : 70, ry = r ? Math.max(58, Math.abs(y - (r.y + r.h / 2)) / 2 + r.h / 2 + 26) : 58;
+      drawOn(svgEl("path", { d: ringPath(cx, cy, rx, ry), fill: "none", stroke: MARK, "stroke-width": 8, "stroke-linecap": "round" }, nsvg), b.highlight.at, .55);
+    }
   }
   const EV = pts.map((p, k) => show[k] && !bars ? [at(k), px(k), py(p.value), 1.12] : null).filter(Boolean);
   camera(b, view, EV, [SX, SY - 30, SX + SW, SY + SH], top);
 }
 
 // ---------------------------------------------------------------- webs: people pinned up, joined by red string
+const webTags = {};
 function buildWeb(b, i) {
   if (!(b.nodes ?? []).length) return captionOnly(b, i);
   const { layer, view } = graphicLayer(b, i);
@@ -727,6 +787,7 @@ function buildWeb(b, i) {
     pos[n.id] = [cx + Math.cos(a) * RX, cy + Math.sin(a) * RY];
   });
   const cards = {};
+  const strUnder = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);   // strings no route keeps off a card
   const strLayer = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);   // strings: under the tags, over the cards
   const cardLayer = el("div", "position:absolute;inset:0", "", view);
   view.appendChild(strLayer);
@@ -784,10 +845,26 @@ function buildWeb(b, i) {
   (b.strings ?? []).forEach((s, k) => {
     const a = cards[s.from], z = cards[s.to]; if (!a || !z) return;
     const [x1, y1] = a.pin, [x2, y2] = z.pin, dist = Math.hypot(x2 - x1, y2 - y1);
-    const sag = 40 + dist * .07, mx = (x1 + x2) / 2, my = (y1 + y2) / 2 + sag;
+    // a string across a card hides its name: of a few sags (and a bow to either side), the one that
+    // crosses the least card; if every one crosses some, it runs under the cards instead
+    const base = 40 + dist * .07, nx = -(y2 - y1) / (dist || 1), ny = (x2 - x1) / (dist || 1);
+    const crossing = ([cx, cy]) => {
+      let n = 0;
+      for (let u = .04; u <= .96; u += .02) {
+        const qx = (1 - u) ** 2 * x1 + 2 * u * (1 - u) * cx + u * u * x2, qy = (1 - u) ** 2 * y1 + 2 * u * (1 - u) * cy + u * u * y2;
+        for (const c of Object.values(cards)) if (!c.later && Math.abs(qx - c.x) < c.w / 2 - 6 && qy > c.y - c.h / 2 + 6 && qy < c.y + c.h / 2 - 6) n++;
+      }
+      return n;
+    };
+    const mx0 = (x1 + x2) / 2, my0 = (y1 + y2) / 2;
+    const routes = [[mx0, my0 + base], [mx0, my0 + base * 2.2], [mx0, my0 - base * 1.2], [mx0 + nx * dist * .35, my0 + ny * dist * .35], [mx0 - nx * dist * .35, my0 - ny * dist * .35], [mx0, my0 - base * 2.6]];
+    let [mx, my] = routes[0], cost = crossing(routes[0]);
+    for (const r of routes.slice(1)) { if (!cost) break; const c2 = crossing(r); if (c2 < cost) { cost = c2; [mx, my] = r; } }
+    const host = cost ? strUnder : strLayer;
+    if (cost) [mx, my] = routes[0];
     const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
-    const shadow = svgEl("path", { d, fill: "none", stroke: "#000", "stroke-opacity": .22, "stroke-width": 5, transform: "translate(3,6)" }, strLayer);
-    const str = svgEl("path", { d, fill: "none", stroke: "#b3262c", "stroke-width": 4.5, "stroke-linecap": "round" }, strLayer);
+    const shadow = svgEl("path", { d, fill: "none", stroke: "#000", "stroke-opacity": .22, "stroke-width": 5, transform: "translate(3,6)" }, host);
+    const str = svgEl("path", { d, fill: "none", stroke: "#b3262c", "stroke-width": 4.5, "stroke-linecap": "round" }, host);
     drawOn(str, s.at, .7); drawOn(shadow, s.at, .7);
     if (s.label) {
       const tag = el("div", `position:absolute;background:url(assets/paper.jpg) 0 0/300px;color:${INK};font-family:Caveat;font-size:40px;line-height:1;padding:8px 16px 10px;
@@ -795,8 +872,22 @@ function buildWeb(b, i) {
       // on the string, at the first spot near its middle that isn't over a card
       const tw = tag.offsetWidth, th = tag.offsetHeight;
       const on = u => [(1 - u) ** 2 * x1 + 2 * u * (1 - u) * mx + u * u * x2, (1 - u) ** 2 * y1 + 2 * u * (1 - u) * my + u * u * y2];
-      const clear = ([qx, qy]) => Object.values(cards).every(c => Math.abs(qx - c.x) > (c.w + tw) / 2 + 6 || Math.abs(qy - c.y) > (c.h + th) / 2 + 6);
-      const [qx, qy] = [.5, .4, .6, .3, .7, .22, .78].map(on).find(clear) || on(.5);
+      // where it covers least of the cards and the tags already up: on the string near its middle if
+      // that's clear, else beside it (a tag on a card hid the name under it)
+      const tg = webTags[i] = webTags[i] || [];
+      const cover = ([qx, qy]) => [...Object.values(cards).filter(c => !c.later).map(c => [c.x, c.y, c.w, c.h]), ...tg].reduce((s, [ox, oy, ow, oh]) =>
+        s + Math.max(0, (ow + tw) / 2 + 8 - Math.abs(qx - ox)) * Math.max(0, (oh + th) / 2 + 8 - Math.abs(qy - oy)), 0);
+      let best = null;
+      for (const u of [.5, .4, .6, .3, .7, .22, .78]) {
+        const [cx0, cy0] = on(u), [ax, ay] = on(Math.min(1, u + .01)), dl = Math.hypot(ax - cx0, ay - cy0) || 1, nx2 = -(ay - cy0) / dl, ny2 = (ax - cx0) / dl;
+        for (const o of [0, th * .7, -th * .7, th * 1.4, -th * 1.4, tw * .6, -tw * .6]) {
+          const q = [cx0 + nx2 * o, cy0 + ny2 * o], c = cover(q) + Math.abs(o) * 2;
+          if (!best || c < best.c) best = { q, c };
+        }
+        if (best.c < 1) break;
+      }
+      const [qx, qy] = best.q;
+      tg.push([qx, qy, tw, th]);
       tag.style.left = (qx - tw / 2) + "px"; tag.style.top = (qy - th / 2) + "px";
       slapIn(tag, s.at + .6, (rnd(k + 4) - .5) * 10);
     }

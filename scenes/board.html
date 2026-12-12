@@ -18,7 +18,7 @@
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1920px; height: 1080px; overflow: hidden; background: #2a1d12; }
   #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: url(assets/cork.jpg); background-size: 160px; }
-  #world { position: absolute; left: 0; top: 0; width: 20000px; height: 2000px; transform-origin: 0 0; background: url(assets/cork.jpg); background-size: 512px; }
+  #world { position: absolute; left: 0; top: 0; width: 20000px; height: 4000px; transform-origin: 0 0; background: url(assets/cork.jpg); background-size: 512px; }
   .item { position: absolute; transform-origin: 50% 50%; }
   .paper { background: url(assets/paper.jpg); background-size: 400px; }
   .photo { filter: drop-shadow(0 18px 22px rgba(0,0,0,.5)); }
@@ -109,6 +109,7 @@ function torn(amp = 1.4, n = 28) {
 function add(html, x, y, w, h, rot, cls = "item") {
   const d = document.createElement("div"); d.className = cls; d.innerHTML = html;
   Object.assign(d.style, { left: x + "px", top: y + "px", width: w ? w + "px" : "auto", height: h ? h + "px" : "auto", transform: `rotate(${rot}deg)` });
+  d.dataset.rot = rot;   // GSAP rewrites the transform: keep the tilt for measuring
   world.appendChild(d); ADDED.push(d); return d;
 }
 const ADDED = [];   // every item element, in order: an item's real size is measured from it
@@ -136,6 +137,28 @@ function ink(d, x, y, w, h, color, width, at, dur = .5, parent = world) {
   tl.to(el.querySelector("path"), { strokeDashoffset: 0, duration: dur, ease: "power1.inOut" }, at);
   return el;
 }
+const _probe = document.createElement("div");
+_probe.className = "hand"; _probe.style.cssText = "position:absolute;left:-9999px;top:0;white-space:nowrap;visibility:hidden";
+function textWidth(text, size, font = "Caveat") {
+  if (!_probe.parentNode) document.body.appendChild(_probe);
+  _probe.style.fontFamily = font; _probe.style.fontSize = size + "px"; _probe.textContent = String(text); return _probe.offsetWidth;
+}
+// a paper whose writing outgrew its box gets taller
+function grow(el, b) {
+  const inner = el.children[1];
+  if (inner && inner.offsetHeight + 30 > el.offsetHeight) { el.style.height = (inner.offsetHeight + 40) + "px"; b.h = el.offsetHeight; }
+}
+// what an element covers on the board, its tilt included
+function footprint(el) {
+  let l, t, w, h;
+  if (el instanceof SVGElement) { l = parseFloat(el.style.left) || 0; t = parseFloat(el.style.top) || 0; w = +el.getAttribute("width") || 0; h = +el.getAttribute("height") || 0; }
+  else { l = el.offsetLeft; t = el.offsetTop; w = el.offsetWidth; h = el.offsetHeight; }
+  if (!w || !h) return null;
+  const a = Math.abs(+(el.dataset?.rot ?? 0) * Math.PI / 180), W2 = w * Math.cos(a) + h * Math.sin(a), H2 = w * Math.sin(a) + h * Math.cos(a);
+  const cx = l + w / 2, cy = t + h / 2;
+  return [cx - W2 / 2, cy - H2 / 2, cx + W2 / 2, cy + H2 / 2];
+}
+const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 function tape(el, w) { const t = document.createElement("div"); t.className = "tape"; t.style.cssText += `left:${w / 2 - 75}px;top:-18px;transform:rotate(${(rnd() - .5) * 10}deg)`; el.appendChild(t); }
 function paperBox(inner, x, y, w, h, rot, at, bg = "") {
   const el = add(`<div class="paper" style="position:absolute;inset:0;clip-path:${torn(1, 20)};${bg}"></div><div style="position:relative">${inner}</div>`, x, y, w, h, rot, "item photo");
@@ -157,12 +180,13 @@ const R = {
       tl.fromTo(img, { filter: "sepia(.18) contrast(1.05) brightness(1.9)" }, { filter: "sepia(.18) contrast(1.05) brightness(1)", duration: .7, ease: "power2.out" }, it.at);
     }
     tl.fromTo(el.querySelector("img"), { scale: 1 }, { scale: 1.09, duration: 9, ease: "none" }, it.at);
-    if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14, 54, rot * .6, it.at + .5, SURF_INK);
+    if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14, 54, rot * .6, it.at + .5, SURF_INK, String(it.caption).length > 28 ? b.w - 60 : 0);
     if (it.credit) { const c = add(`<div style="font:500 16px Inter;color:rgba(255,255,255,.75);white-space:nowrap">${esc(it.credit)}</div>`, b.x + 20, b.y + b.h - 34, 0, 0, rot); tl.set(c, { opacity: 0 }, 0); tl.set(c, { opacity: 1 }, it.at + .3); }
   },
   note(it, b) { it._el = note(it.text, b.x, b.y, it.size ?? 76, it.rot ?? -2, it.at, it.color === "red" ? BRED : it.color === "blue" ? BBLUE : SURF_INK, b.w); },
   stamp(it, b) {
     const el = add(`<div class="stamp" style="font-size:${it.size ?? 120}px">${esc(it.text)}</div>`, b.x, b.y, 0, 0, it.rot ?? -12);
+    el.style.zIndex = 50; it._el = el;
     hide(el); tl.fromTo(el, { opacity: 0, scale: 2.2 }, { opacity: .92, scale: 1, duration: .18, ease: "power4.in" }, it.at);
   },
   sticky(it, b) {
@@ -172,10 +196,17 @@ const R = {
   },
   quote(it, b) { R.sticky({ ...it, text: `“${it.text}”` }, b); },
   number(it, b) {
-    const el = paperBox(`<div style="text-align:center;padding-top:50px;font-family:Anton;font-size:${it.size ?? 150}px;color:${INK}" class="num">${esc(it.prefix ?? "")}0</div>
-      ${it.label ? `<div class="hand" style="text-align:center;font-size:58px;margin-top:6px">${esc(it.label)}</div>` : ""}`, b.x, b.y, b.w, b.h, it.rot ?? 2, it.at);
+    const lab = String(it.label ?? "");
+    const el = paperBox(`<div style="text-align:center;padding-top:50px;font-family:Anton;font-size:${it.size ?? 150}px;line-height:1.15;color:${INK}" class="num">${esc(it.prefix ?? "")}0</div>
+      ${lab ? `<div class="hand" style="text-align:center;font-size:${lab.length > 60 ? 44 : lab.length > 32 ? 50 : 58}px;margin-top:6px;padding:0 50px 40px">${esc(lab)}</div>` : ""}`, b.x, b.y, b.w, b.h, it.rot ?? 2, it.at);
     const n = el.querySelector(".num"), o = { v: it.from ?? 0 };
     const show = () => n.textContent = (it.prefix ?? "") + fmt(o.v, it.decimals ?? decOf(it.value)) + (it.suffix ?? "");
+    // the final figure, the widest the count reaches, fits the card
+    o.v = it.value; show(); n.style.display = "inline-block";
+    const room = b.w - 100, fw = n.offsetWidth;
+    if (fw > room) n.style.fontSize = Math.floor((it.size ?? 150) * room / fw) + "px";
+    n.style.display = ""; o.v = it.from ?? 0;
+    grow(el, b);
     show(); tl.to(o, { v: it.value, duration: it.dur ?? 1.6, ease: "power2.out", onUpdate: show }, it.at + .2);
   },
   dots(it, b) {
@@ -217,12 +248,25 @@ const R = {
     el.appendChild(svg);
     const draw = Math.min(2.4, (it.dur ?? 2.2));
     tl.to(svg.querySelector("path"), { strokeDashoffset: 0, duration: draw, ease: "power1.inOut" }, it.at + .4);
+    // x labels that would run into each other are left out (the first, the last and the highlighted one stay)
+    const must = i => i === 0 || i === pts.length - 1 || i === it.highlight, shownX = [];
+    pts.forEach((p, i) => {
+      const w = textWidth(p[0], 40) + 16;
+      const clash = k => Math.abs(px(k) - px(i)) < (w + textWidth(pts[k][0], 40) + 16) / 2 + 6;
+      if (must(i)) { for (let j = shownX.length - 1; j >= 0; j--) if (!must(shownX[j]) && clash(shownX[j])) shownX.splice(j, 1); if (!shownX.some(clash)) shownX.push(i); }
+      else if (!shownX.some(clash) && !pts.some((_, k) => must(k) && k !== i && clash(k))) shownX.push(i);
+    });
     pts.forEach((p, i) => {
       const at = it.at + .4 + draw * (px(i) - X0) / (W || 1);
-      const lab = document.createElement("div"); lab.className = "hand"; lab.style.cssText = `position:absolute;left:${px(i) - 60}px;top:${Y0 + H + 16}px;width:120px;text-align:center;font-size:40px`;
-      lab.textContent = p[0]; el.appendChild(lab); tl.set(lab, { opacity: 0 }, 0); tl.set(lab, { opacity: 1 }, at);
+      if (shownX.includes(i)) {
+        const lab = document.createElement("div"); lab.className = "hand"; lab.style.cssText = `position:absolute;left:${px(i) - 80}px;top:${Y0 + H + 16}px;width:160px;text-align:center;font-size:40px;white-space:nowrap`;
+        lab.textContent = p[0]; el.appendChild(lab); tl.set(lab, { opacity: 0 }, 0); tl.set(lab, { opacity: 1 }, at);
+      }
       if (i === pts.length - 1 || i === it.highlight || (pts.length <= 6)) {
-        const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${px(i) - 120}px;top:${py(+p[1]) - 70}px;width:240px;text-align:center;font-size:52px;color:${i === pts.length - 1 || i === it.highlight ? RED : INK}`;
+        // above its point, or below it at a dip (the line climbs away on both sides), kept on the paper
+        const y = py(+p[1]), dip = (i > 0 ? py(+pts[i - 1][1]) < y : true) && (i < pts.length - 1 ? py(+pts[i + 1][1]) < y : true) && i > 0;
+        const vx = Math.max(10, Math.min(b.w - 250, px(i) - 120)), vy = dip ? Math.min(y + 14, Y0 + H - 50) : Math.max(Y0 - 40, y - 70);
+        const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${vx}px;top:${vy}px;width:240px;text-align:center;font-size:52px;color:${i === pts.length - 1 || i === it.highlight ? RED : INK}`;
         v.textContent = (it.prefix ?? "") + fmt(p[1], it.decimals ?? decOf(p[1])) + (it.suffix ?? ""); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
       }
     });
@@ -246,11 +290,14 @@ const R = {
   },
   list(it, b) {
     b.h = b.h || listHeight(it);
+    const widest = Math.max(0, ...(it.items ?? []).map(r => textWidth(r.text ?? r, 58)));
+    b.w = Math.max(b.w, Math.min(1300, widest + 170));
     const el = paperBox(`${it.title ? `<div class="hand" style="font-size:60px;padding:30px 0 0 60px;color:#5a4a2a">${esc(it.title)}</div>` : ""}`, b.x, b.y, b.w, b.h, 2, it.at,
       "background:#fbf8ef;background-image:linear-gradient(#e4b9b9 2px,transparent 2px);background-size:100% 96px;background-position:0 70px");
     (it.items ?? []).forEach((row, i) => {
       const text = row.text ?? row, at = row.at ?? it.at + .5 + i * .8, cross = row.mark === "cross", y = b.y + (it.title ? 120 : 60) + i * 100;
-      const row_el = note(text, b.x + 110, y, 58, 2, at, cross ? RED : INK), w = Math.max(60, row_el.offsetWidth - 14);
+      const fs = Math.max(38, Math.min(58, Math.floor(58 * (b.w - 160) / Math.max(1, textWidth(text, 58)))));
+      const row_el = note(text, b.x + 110, y, fs, 2, at, cross ? RED : INK, textWidth(text, fs) > b.w - 150 ? b.w - 150 : 0), w = Math.max(60, Math.min(b.w - 150, row_el.offsetWidth - 14));
       if (cross) ink(`M0,30 C${w * .2},14 ${w * .42},46 ${w * .62},22 C${w * .8},6 ${w * .9},38 ${w},30`, b.x + 110, y + 26, w, 60, RED, 8, at + .9, .5);
       else if (row.mark !== "none") ink("M5,30 L25,52 L60,5", b.x + 40, y + 6, 70, 60, "#2b8a3e", 7, at + .6, .3);
     });
@@ -359,36 +406,77 @@ if (DATA.print) {
   else if (PS === "left") CAM.push([0, X + 500, 590, 1.86, 0], [.9, X + 700, 620, .9, 0]);
   X += drop ? 900 : 1250;
 }
+const SIDE = ["note", "sticky", "quote"], AFTER = ["stamp", "strike"];
 for (const beat of DATA.beats) {
-  const items = beat.items ?? [];
-  const boxes = [];
-  // big items stack in a column on the left; small ones (notes, stickies, stamps) go beside them
-  let colX = X, colY = 180, sideX = 0, sideY = 220, maxW = 0;
-  const big = items.filter(i => !["note", "sticky", "quote", "stamp", "strike"].includes(i.type));
-  for (const it of items) {
+  // each beat is laid out from what its items really measure once drawn: big items stack in a
+  // column, notes and stickies go beside them, a stamp lands on the lower edge of the item it marks
+  const items = beat.items ?? [], boxes = items.map(() => null), c = { beat, items, boxes }, ext = [];
+  const isBig = it => !SIDE.includes(it.type) && !AFTER.includes(it.type);
+  const anyBig = items.some(isBig), startEl = world.children.length;
+  const owner = i => { for (let k = i - 1; k >= 0; k--) if (!AFTER.includes(items[k].type)) return k; return -1; };
+  const place = (it, i, box) => {
+    boxes[i] = box;
+    const before = world.children.length;
+    (R[it.type] || R.note)(it, box, c);
+    const el = world.children[before];
+    if (el && box && !box.h) box.h = el.offsetHeight || 0;   // a note or list grows with its text: use its real height
+    let e = null;
+    for (let k = before; k < world.children.length; k++) e = union(e, footprint(world.children[k]));
+    return ext[i] = e;
+  };
+  const stamp = (i, e, x, y) => {   // e: what it marks (null: it stands on its own at x, y)
+    const it = items[i], el = (place(it, i, { x: 0, y: 0, w: 0, h: 0 }), it._el), rot = it.rot ?? -12;
+    const room = e ? Math.max(420, (e[2] - e[0]) * .85) : 760;
+    if (el.offsetWidth > room) el.style.fontSize = Math.max(56, Math.floor((it.size ?? 120) * room / el.offsetWidth)) + "px";
+    const w = el.offsetWidth, h = el.offsetHeight, a = Math.abs(rot) * Math.PI / 180;
+    if (e) {   // its high end just bites into the paper's lower margin, clear of the writing
+      const cy = e[3] - 34 + h / 2 * Math.cos(a) + w / 2 * Math.sin(a);
+      x = rot < 0 ? e[2] - w - 10 : e[0] + 10; y = cy - h / 2;
+    }
+    el.style.left = x + "px"; el.style.top = y + "px";
+    Object.assign(boxes[i], { x, y, w, h });
+    return ext[i] = footprint(el);
+  };
+  // the stamps right after item i
+  const stampsOf = (i, e) => { let low = e ? e[3] : 0; for (let k = i + 1; k < items.length && AFTER.includes(items[k].type); k++) if (items[k].type === "stamp") low = Math.max(low, stamp(k, e)[3]); return low; };
+  let colY = 180;
+  items.forEach((it, i) => {
+    if (it.type === "stamp" && owner(i) < 0) { colY = stamp(i, null, X, colY)[3] + 110; return; }
+    if (AFTER.includes(it.type) || (anyBig && !isBig(it))) return;
     let [w, h] = it.w ? [it.w, it.h ?? 0] : SIZES[it.type] ?? [800, 0];
     if (it.type === "list" && !h) h = listHeight(it);   // its rows are written on the paper: it is as tall as they need
-    let box;
-    if (it.type === "stamp") { const ref = boxes.filter(Boolean).slice(-1)[0] ?? { x: X, y: 300, w: 600, h: 300 }; box = { x: ref.x + ref.w * .35, y: ref.y + (ref.h || 200) * .35, w, h }; }
-    else if (it.type === "strike") box = { x: 0, y: 0, w: 0, h: 0 };
-    else if (["note", "sticky", "quote"].includes(it.type) && big.length) { sideX = sideX || X + Math.max(...big.map(i => (i.w ?? SIZES[i.type]?.[0] ?? 800))) + 70; box = { x: sideX, y: sideY, w, h }; sideY += (it.type === "note" ? 150 : 380); }
-    else { box = { x: colX, y: colY, w, h }; colY += (h || 300) + 160; maxW = Math.max(maxW, w); }
-    boxes.push(box);
+    const e = place(it, i, { x: X, y: colY, w, h });
+    colY = Math.max(e ? e[3] : colY + (h || 300), stampsOf(i, e)) + 110;
+  });
+  if (anyBig) {
+    const sideX = Math.max(X, ...ext.filter(Boolean).map(e => e[2])) + 80;
+    let sideY = 180;
+    items.forEach((it, i) => {
+      if (!SIDE.includes(it.type)) return;
+      const [w, h] = it.w ? [it.w, it.h ?? 0] : SIZES[it.type];
+      const e = place(it, i, { x: sideX, y: sideY, w, h });
+      sideY = Math.max(e ? e[3] : sideY + 150, stampsOf(i, e)) + 50;
+    });
   }
-  const right = Math.max(X + maxW, ...boxes.map(b => b.x + b.w));
-  const bottom = Math.max(900, ...boxes.map(b => b.y + (b.h || 300)));
-  const cx = (X + right) / 2, cy = Math.min(1100, (180 + bottom) / 2 + 40), zoom = Math.min(1.1, 1800 / (right - X + 120), 1000 / (bottom - 140));
-  clusters.push({ beat, items, boxes, cx, cy, zoom });
-  X = right + 500;
+  items.forEach((it, i) => { if (it.type === "strike") place(it, i, { x: 0, y: 0, w: 0, h: 0 }); });
+  // framed on everything drawn, with room for the drift, the sway and the tilt the camera adds
+  const E = ext.reduce(union, null) ?? [X, 180, X + 800, 900], bw = E[2] - E[0], bh = E[3] - E[1];
+  c.zoom = Math.min(1.1, 1920 / (1.03 * (bw + 240)), 1080 / (1.03 * (bh + 180)));
+  // a wide-framed beat would show the edge of the one before: the whole beat moves right, clear of it
+  const half = 960 / (c.zoom * .96) + 40, last = clusters[clusters.length - 1];
+  if (last) {
+    const dx = Math.max(0, last.ext[2] + Math.max(500, last.bleed, half - bw / 2 - 20) - E[0]);
+    if (dx) {
+      for (let k = startEl; k < world.children.length; k++) { const q = world.children[k]; q.style.left = (parseFloat(q.style.left) || 0) + dx + "px"; }
+      boxes.forEach(b => { if (b && b.w) b.x += dx; }); E[0] += dx; E[2] += dx;
+    }
+  }
+  c.cx = (E[0] + E[2]) / 2 - 20; c.cy = (E[1] + E[3]) / 2 - 5; c.ext = E; c.bleed = half - bw / 2 + 20;
+  clusters.push(c);
+  X = E[2] + Math.max(500, c.bleed);
 }
 let prev = CAM.length ? CAM[CAM.length - 1] : null;
 clusters.forEach((c, k) => {
-  c.items.forEach((it, i) => {
-    const before = ADDED.length;
-    (R[it.type] || R.note)(it, c.boxes[i], c);
-    const el = ADDED[before], b = c.boxes[i];
-    if (el && b && !b.h) b.h = el.offsetHeight || 0;   // a note or list grows with its text: use its real height
-  });
   // an article's highlighted line: once the marker is across it, the camera pushes in to read it
   c.items.forEach((it, i) => {
     const el = it.type === "article" ? it._el : null;   // this item's own clipping
@@ -418,10 +506,9 @@ clusters.forEach((c, k) => {
 });
 // the whole board as a recap: once the last piece is up, the camera pulls back to show it all
 if (DATA.recap && clusters.length) {
-  const all = clusters.flatMap(c => c.boxes.filter(b => b.w > 0));
-  if (printBox) all.push(printBox);
-  const x0 = Math.min(...all.map(b => b.x)), x1 = Math.max(...all.map(b => b.x + b.w));
-  const y0 = Math.min(...all.map(b => b.y)), y1 = Math.max(...all.map(b => b.y + (b.h || 200)));
+  let all = clusters.map(c => c.ext).reduce(union, null);
+  if (printBox) all = union(all, [printBox.x, printBox.y, printBox.x + printBox.w, printBox.y + printBox.h]);
+  const [x0, y0, x1, y1] = all;
   const last = Math.max(...clusters.flatMap(c => c.items.map(it => it.at ?? 0)));
   const z = Math.max(.12, Math.min(.9, 1700 / (x1 - x0 + 200), 950 / (y1 - y0 + 200)));
   const tr = Math.max(last + 1.4, D - 4), end = DATA.exit_whip ? D - .25 : D;

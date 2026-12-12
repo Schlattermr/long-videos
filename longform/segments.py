@@ -481,6 +481,30 @@ def _enrich_sparse(items: list, say: str, at: float) -> list:
     return [it for k, it in enumerate(out) if not (it.get("type") == "strike" and (it.get("target") in (None, notes[0]) and k == notes[0] + 1))]
 
 
+NOTE_LIKE = ("note", "sticky", "quote", "stamp", "strike")
+
+
+def _drop_missing_photos(items: list) -> list:
+    """Items without the notes that stand in for photos that weren't found. A stamp or strike right
+    after one (it would mark it) goes too; a strike's numeric target is renumbered."""
+    gone, keep = set(), []
+    for k, it in enumerate(items):
+        if it.get("_no_photo"):
+            gone.add(k)
+        elif it.get("type") in ("stamp", "strike") and k - 1 in gone and it.get("target") is None:
+            gone.add(k)
+    for k, it in enumerate(items):
+        if k in gone:
+            continue
+        t = it.get("target")
+        if isinstance(t, int):
+            if t in gone:
+                continue
+            it = {**it, "target": t - sum(1 for g in gone if g < t)}
+        keep.append(it)
+    return keep
+
+
 def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
     timing = ep.load("audio/timing.json")
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
@@ -502,7 +526,8 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
             if q.get("type") == "photo":
                 m = media.get(f"{bid}:{i}")
                 if not m:   # no photo found: the caption (or the query) becomes a handwritten note
-                    q = {"type": "note", "text": it.get("caption") or it.get("fallback") or it.get("query", ""), "at": q["at"]}
+                    q = {"type": "note", "text": it.get("caption") or it.get("fallback") or it.get("query", ""), "at": q["at"],
+                         "_no_photo": True}
                 else:
                     name = f"photos/{bid}-{i}.jpg"
                     files[name] = ep.dir / m["file"]
@@ -526,6 +551,12 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                     row.pop("on", None)
                     row["at"] = _row_at(at, j, len(rows), rows[j - 1]["at"] if j else q["at"] + .3, clk.end)
             items.append(q)
+        # beside something else to look at, a missing photo's caption is a label pointing at nothing
+        # (the visual check's most common board fault): it goes, with a stamp or strike aimed at it
+        if any(x.get("type") not in NOTE_LIKE for x in items):
+            items = _drop_missing_photos(items)
+        for x in items:
+            x.pop("_no_photo", None)
         items = _enrich_sparse(items, str(beat.get("say") or ""), clk.start)
         beats.append({"start": clk.start, "end": clk.end, "items": items,
                       "whip": (beat.get("edit") or {}).get("transition") == "whip"})
