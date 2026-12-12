@@ -116,6 +116,8 @@ def check(ep: Episode, revoice: bool | None = None) -> dict:
             for b, _ in beats:   # forget the take, so the chapter is voiced afresh
                 timing.pop(b, None)
                 ep.path("audio", b + ".wav").unlink(missing_ok=True)
+            for f in (f"take-{ci:02d}.raw.mp3", f"take-{ci:02d}.raw.json"):   # and the kept raw take, or it is only cut again
+                ep.path("audio", f).unlink(missing_ok=True)
             ep.save("audio/timing.json", timing)
             voice.voice_episode(ep)
             report["revoiced"].append(ci)

@@ -170,7 +170,11 @@ jobs:
           if ls "$D"/audio/*.raw.mp3 > /dev/null 2>&1 && [ -f "$D/script.json" ]; then
             cd private
             mkdir -p "takes/$SLUG/audio"
-            cp "../$D/script.json" "takes/$SLUG/"
+            # the script and the stages that shape it: a reuse run then skips them (a fact check run again
+            # could change a line, and that chapter would be voiced, and billed, again)
+            for f in script.json topic.json competition.json research.json factcheck.json; do
+              if [ -f "../$D/$f" ]; then cp "../$D/$f" "takes/$SLUG/"; fi
+            done
             cp ../"$D"/audio/*.raw.mp3 ../"$D"/audio/*.raw.json "takes/$SLUG/audio/"
             ls -1d takes/*/ | sort | head -n -8 | xargs -r git rm -r -q
             git config user.name "github-actions[bot]"
