@@ -36,7 +36,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 from . import llm, segments, shots
-from .config import SCENES
+from .config import SCENES, STATE
 from .episode import Episode, beat_id
 
 BATCH = 20          # frames per Claude call
@@ -49,6 +49,25 @@ SYSTEMIC = 0.4      # this share of frames seriously broken means a renderer fau
 REPAIR_MINUTES = float(os.getenv("VISUAL_REPAIR_MINUTES", "45"))
 RENDER_COST = {"scene": 60.0, "board": 3.0, "diagram": 3.0}   # render seconds per second of video on a 4-core runner (scenes: ~28 flat, ~2.4x that with shallow focus on most shots)
 RANK = {None: 0, "minor": 1, "serious": 2}
+# What kind of fault a finding is, so the faults that keep coming back can be counted across episodes
+# (state/repair_history.json) and fixed once in the renderers instead of repaired every run.
+KINDS = {
+    "stamp_over_text": "a stamp covering text",
+    "cut_off": "something cut off by the edge of the frame",
+    "text_overflow": "text wider than its card, paper or box",
+    "labels_collide": "labels, values or notes on top of each other or of the data",
+    "overlap": "items covering each other (cards, notes, photos)",
+    "missing_photo": "an empty spot or a caption where a photo should be",
+    "wrong_photo": "a photo that doesn't show what the line is about",
+    "figure_clipping": "a 3D figure inside a wall or object, or badly cut",
+    "framing": "a 3D shot whose subject is off-frame, tiny or hidden",
+    "missing_content": "the shot's main content not there",
+    "blank_or_broken": "a blank, black, frozen or glitched picture",
+    "other": "anything else",
+}
+CONTENT_KINDS = {"wrong_photo", "missing_content", "other"}   # a matter of what the script asked for, not of layout code
+HISTORY = STATE / "repair_history.json"
+HISTORY_EPISODES = 40   # episodes kept in the history
 SYSTEM = "You are the last check on a documentary video before it goes to YouTube. You spot broken visuals."
 FIXER = ("You fix shots in an automated documentary video: each shot is JSON that a renderer draws. You see a frame "
          "that came out wrong and write a corrected shot that shows the same idea and will draw cleanly.")
@@ -111,7 +130,7 @@ def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | No
         if video is None or not _frame(video, local, f):
             continue
         text = screen_texts(shot)
-        out.append({"id": t["id"], "time": round(at, 2), "file": f, "say": beat.get("say", ""),
+        out.append({"id": t["id"], "time": round(at, 2), "file": f, "say": beat.get("say", ""), "scene": str(shot.get("kind") or "?"),
                     "meant": _visual(shot) + ("; on-screen text: " + "; ".join(text) if text else "")})
     return out
 
@@ -158,7 +177,8 @@ def scan(ep: Episode, only: set | None = None, group: list | None = None) -> lis
                 continue
             out[t["id"]] = {"id": t["id"], "time": round(mid, 2), "at": _clock(mid), "severity": "serious",
                             "what": f"the picture is {what} for {b - a:.1f} s ({_clock(a)}-{_clock(b)}; found by the frame scan)",
-                            "say": (beats.get(t["id"]) or {}).get("say", "")[:160], "file": str(f), "scan": True}
+                            "say": (beats.get(t["id"]) or {}).get("say", "")[:160], "file": str(f), "scan": True,
+                            "kind": "blank_or_broken", "scene": str(((beats.get(t["id"]) or {}).get("shot") or {}).get("kind") or "?")}
     return list(out.values())
 
 
@@ -182,7 +202,8 @@ def _judge(batch: list) -> list:
                                             f"Meant to show: {fr['meant'][:300]}"},
                    llm.image_block(fr["file"], max_side=WIDTH)]
     blocks.append({"type": "text", "text": 'Reply with JSON: {"problems":[{"frame":<number>,"severity":"serious|minor",'
-                                            '"what":"what is wrong, briefly"}]} (an empty list if all is well).'})
+                                            '"kind":"<one of the kinds below>","what":"what is wrong, briefly"}]} (an empty list if all is well).\n'
+                                            "Kinds: " + "; ".join(f"{k} = {v}" for k, v in KINDS.items())})
     ans = llm.ask_json(SYSTEM, blocks, max_tokens=6000)
     out = []
     for p in ans.get("problems", []) if isinstance(ans, dict) else []:
@@ -194,7 +215,8 @@ def _judge(batch: list) -> list:
             continue
         fr = batch[k - 1]
         out.append({"id": fr["id"], "time": fr["time"], "at": _clock(fr["time"]), "severity": "serious" if p.get("severity") == "serious" else "minor",
-                    "what": str(p.get("what", ""))[:200], "say": fr["say"][:160], "file": str(fr["file"])})
+                    "what": str(p.get("what", ""))[:200], "say": fr["say"][:160], "file": str(fr["file"]),
+                    "kind": p.get("kind") if p.get("kind") in KINDS else "other", "scene": fr.get("scene", "?")})
     return out
 
 
@@ -536,7 +558,64 @@ def _finish_report(ep: Episode, report: dict) -> dict:
     except Exception as e:
         print(f"  visual check sheets skipped ({str(e)[:160]})", flush=True)
     ep.save("final/visual-check.json", report)
+    try:
+        remember(ep, report)
+    except Exception as e:
+        print(f"  repair history not updated ({str(e)[:160]})", flush=True)
     return report
+
+
+def remember(ep: Episode, report: dict) -> None:
+    """Every finding of this episode (what was found before the repairs) into state/repair_history.json,
+    with the code it was rendered with and how its repair went; a re-run of the episode replaces its own."""
+    if not report.get("checked"):
+        return
+    outcome = {r["id"]: r["result"] for r in report.get("repairs") or []}
+    found = report.get("first") or report.get("problems") or []
+    today = time.strftime("%Y-%m-%d")
+    rows = [{"episode": ep.slug, "date": today, "code": (os.getenv("GITHUB_SHA") or "")[:7],
+             "kind": p.get("kind") or "other", "scene": p.get("scene") or "?", "severity": p["severity"],
+             "what": p["what"][:200], "result": outcome.get(p.get("id"), "not repaired")} for p in found]
+    hist = json.loads(HISTORY.read_text()) if HISTORY.exists() else []
+    hist = [h for h in hist if h["episode"] != ep.slug]
+    # an episode with nothing found still counts as an episode (so a fault that stopped shows as stopped)
+    hist += rows or [{"episode": ep.slug, "date": today, "code": (os.getenv("GITHUB_SHA") or "")[:7], "kind": None}]
+    keep = list(dict.fromkeys(h["episode"] for h in hist))[-HISTORY_EPISODES:]
+    hist = [h for h in hist if h["episode"] in keep]
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    HISTORY.write_text(json.dumps(hist, indent=1, ensure_ascii=False))
+
+
+def recurring(episodes: int = 5, latest: str | None = None) -> str:
+    """Markdown: the faults found in more than one of the last few episodes, the ones the renderers
+    should be fixed for ('' when there's no history)."""
+    if not HISTORY.exists():
+        return ""
+    hist = json.loads(HISTORY.read_text())
+    eps = list(dict.fromkeys(h["episode"] for h in hist))[-episodes:]
+    if len(eps) < 2:
+        return ""
+    latest = latest or eps[-1]
+    groups = {}
+    for h in hist:
+        if h["episode"] in eps and h.get("kind"):
+            groups.setdefault((h["scene"], h["kind"]), []).append(h)
+    rows = []
+    for (scene, kind), hs in groups.items():
+        n_eps = len({h["episode"] for h in hs})
+        if n_eps < 2:
+            continue
+        here = sum(h["episode"] == latest for h in hs)
+        fixed = sum(h["result"].startswith("fixed") for h in hs)
+        tag = "content, not code" if kind in CONTENT_KINDS else "fix in code" if here else "not seen this run (fixed?)"
+        example = next((h["what"] for h in reversed(hs)), "")
+        rows.append((kind in CONTENT_KINDS, -len(hs), f"- **{scene}: {KINDS.get(kind, kind)}**: {len(hs)} time(s) in {n_eps} of the last "
+                     f"{len(eps)} episodes, {here} this run, {fixed} repaired by Claude ← {tag}. E.g. \"{example[:110]}\""))
+    if not rows:
+        return f"**Recurring repairs:** nothing found in more than one of the last {len(eps)} episodes."
+    rows.sort()
+    return "\n".join([f"**Recurring repairs** (last {len(eps)} episodes; the full list is state/repair_history.json in the private repository):"]
+                     + [r[2] for r in rows])
 
 
 def check(ep: Episode) -> dict:
@@ -642,6 +721,12 @@ def summary(ep: Episode) -> str:
     head = (f"**Visual check:** {serious} serious and {len(probs) - serious} minor problem(s) left in {r['checked']} frames "
             "(the frames are in visual-check.jpg):")
     return "\n".join(lines + [head] + [f"- {p['at']} **{p['severity']}**: {p['what']} (said: \"{p['say'][:80]}\")" for p in probs])
+
+
+def summary_with_recurring(ep: Episode) -> str:
+    """The release notes' visual check section and, after it, the faults that keep coming back."""
+    parts = [summary(ep), recurring(latest=ep.slug)]
+    return "\n\n".join(x for x in parts if x)
 
 
 def serious(ep: Episode) -> int:

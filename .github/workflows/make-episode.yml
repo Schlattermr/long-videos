@@ -341,8 +341,8 @@ jobs:
             echo; echo "Upload captions.srt as English subtitles, and tick 'Altered or synthetic content' (AI voice)."
             NC=$(python -c "from longform.episode import Episode; from longform import voice_check; print(voice_check.summary(Episode('$SLUG')))" 2>/dev/null || true)
             [ -n "$NC" ] && { echo; echo "**$NC**"; }
-            VC=$(python -c "from longform.episode import Episode; from longform import visual_check; print(visual_check.summary(Episode('$SLUG')))" 2>/dev/null || true)
-            [ -n "$VC" ] && { echo; echo "$VC"; }
+            VC=$(python -c "from longform.episode import Episode; from longform import visual_check; print(visual_check.summary_with_recurring(Episode('$SLUG')))" 2>/dev/null || true)
+            [ -n "$VC" ] && { echo; echo "$VC"; echo "$VC" >> "$GITHUB_STEP_SUMMARY"; }
             if [ -f "episodes/$SLUG/usage.json" ]; then echo; echo "**Claude usage:**"; echo '```'; python -c "import json;print(json.dumps(json.load(open('episodes/$SLUG/usage.json'))['by_stage'], indent=1))"; echo '```'; fi
           } > notes.md
           # A draft: on a public repository only people with write access (you) can see it, so the
