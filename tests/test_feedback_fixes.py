@@ -209,10 +209,11 @@ class CinemaReview(unittest.TestCase):
         from longform import cinema
         d = Path(tempfile.mkdtemp())
         it = iter(replies)
-        t = {"ok": True, "sheet": "s.png", "mid": 5, "last": 9, "check": "fine", "error": ""}
+        t = {"ok": True, "sheet": "s.png", "mid": 5, "last": 9, "rest": [1, 9], "check": "fine", "error": ""}
         with mock.patch.object(cinema, "_call", lambda *a, **k: next(it)), \
              mock.patch.object(cinema, "test", lambda *a, **k: dict(t, ok=tests_ok)), \
-             mock.patch.object(cinema, "_brief", lambda *a, **k: "brief"):
+             mock.patch.object(cinema, "_brief", lambda *a, **k: "brief"), \
+             mock.patch.object(cinema, "preview", lambda *a, **k: {"why": "", "blank": False}):
             return cinema._build_one(None, {"id": sid, "frames": 10}, "", d, None, False)
 
     EDIT = "<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE"

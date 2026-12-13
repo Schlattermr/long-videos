@@ -66,3 +66,52 @@ def test_edges_tell_a_flat_blur_from_a_page_of_type():
         page[row:row + 6, 60:300:3] = 40
     assert cinema._edges(blur) < cinema.EMPTY
     assert cinema._edges(page) > cinema.EMPTY
+
+
+def test_test_frames_spread_through_the_shot_with_the_middle_as_hero():
+    fs = cinema.test_frames(276)
+    assert fs[0] == 1 and fs[-1] == 276 and len(fs) == cinema.TEST_FRAMES
+    assert fs[len(fs) // 2] == 138
+
+
+def test_frame_runs_read_as_ranges():
+    assert cinema._runs([3, 4, 5, 9, 11, 12]) == "3-5, 9, 11-12"
+
+
+def _fake_preview(tmp_path, monkeypatch, paint):
+    """preview() with a Blender run that writes `paint(frame)` (a 270x480 grey array) for every frame."""
+    import subprocess
+    from PIL import Image
+
+    def run(shot_dir, mode, out, frame=0, timeout=0, frames=(), extra=None):
+        assert mode == "render" and extra["CINEMA_SCALE"] == str(cinema.PREVIEW_SCALE)
+        for f in range(1, 91):
+            Image.fromarray(paint(f).astype(np.uint8)).save(out.replace("####", f"{f:04d}") + ".png")
+        return subprocess.CompletedProcess([], 0, "", "")
+    monkeypatch.setattr(cinema, "run_blender", run)
+    return cinema.preview(tmp_path, 90, 1)
+
+
+def _scene(f):
+    a = np.full((270, 480), 90.0)
+    a[60:200, 100 + f:220 + f] = 200   # a lit box moving across
+    a[::20, :] = 30                    # and lines with sharp edges
+    return a
+
+
+def test_preview_passes_a_clean_moving_shot(tmp_path, monkeypatch):
+    assert _fake_preview(tmp_path, monkeypatch, _scene) == {"why": "", "blank": False}
+
+
+def test_preview_finds_a_blank_stretch(tmp_path, monkeypatch):
+    r = _fake_preview(tmp_path, monkeypatch, lambda f: np.full((270, 480), 150.0) if 20 <= f <= 60 else _scene(f))
+    assert r["blank"] and "show nothing" in r["why"]
+
+
+def test_preview_finds_flicker(tmp_path, monkeypatch):
+    def flick(f):
+        a = _scene(10)
+        a[0:60, :] = 70 if f % 2 else 110   # the horizon band jumping between two brightnesses, frame to frame
+        return a
+    r = _fake_preview(tmp_path, monkeypatch, flick)
+    assert not r["blank"] and r["why"].startswith("flicker")

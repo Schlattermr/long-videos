@@ -441,12 +441,13 @@ BRIEF
 
 WRITE = """Write build.py for this shot. Reply with the whole script in one ```python block and nothing else."""
 
-REVIEW = """Here is build.py and its test: {sheet} shows the hero frame {mid} on top, and frames 1 and {last}
-below.{refline} In-frame check: {check}
+REVIEW = """Here is build.py and its test: {sheet} shows the hero frame {mid} on top, and frames {rest} below it in
+order (left to right, top row first), so you can see how the shot moves.{refline} In-frame check: {check}
 
 This is look {look} of {looks}. The aim is a shot good enough to air, not a perfect one. Only a fault a viewer would
 notice and mind is worth an edit: a word misspelled or unreadable, the subject missing, cut off or tiny, a black or
-empty frame, something clipping through something else, the camera showing nothing of the story, light so dark that
+empty frame, something clipping through something else, something popping in or out between frames that should move
+smoothly, a light or surface flashing, the camera showing nothing of the story, light so dark that
 the picture is lost. Taste is not a fault: the amount of haze, a slightly different angle, colours a little off the
 brief, small spacing. Leave all of that alone.{earlier}
 - No such fault: reply with exactly: OK
@@ -551,11 +552,11 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
 
 
 def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 3600,
-                frames: tuple = ()) -> subprocess.CompletedProcess:
+                frames: tuple = (), extra: dict | None = None) -> subprocess.CompletedProcess:
     meta = json.loads((shot_dir / "shot.json").read_text())
     env = {**{k: v for k, v in os.environ.items() if k.startswith("CINEMA_")}, "CINEMA_KIT": str(KIT), "CINEMA_SHOT": str(shot_dir), "CINEMA_MODE": mode,
            "CINEMA_FRAMES": str(meta["frames"]), "CINEMA_FRAME": str(frame or meta["frames"] // 2), "CINEMA_OUT": out,
-           "CINEMA_RANGE": f"{frames[0]}-{frames[1]}" if frames else ""}
+           "CINEMA_RANGE": f"{frames[0]}-{frames[1]}" if frames else "", **(extra or {})}
     with GPU:
         return _run_modal(shot_dir, env, timeout)
 
@@ -567,7 +568,7 @@ def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
     try:
         r = run_blender(shot_dir, "still", str(pattern), ",".join(str(f) for f in frames), timeout=1200)
     except subprocess.TimeoutExpired:
-        return False, "not run", "Blender took over 20 minutes for 3 test frames: the scene is far too heavy."
+        return False, "not run", f"Blender took over 20 minutes for {len(frames)} test frames: the scene is far too heavy."
     log = (r.stdout or "") + (r.stderr or "")
     check = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("IN_FRAME_CHECK")), "not run")
     cam = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("CAMERA_CHECK ")), "")
@@ -580,34 +581,126 @@ def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
     return True, check, ""
 
 
+TEST_FRAMES = 7   # frames rendered in each test: the first, the last and five between (the middle is the hero)
+
+
+def test_frames(frames: int) -> list:
+    """The frames a test renders, in order: spread evenly from the first to the last."""
+    return sorted({max(1, round(1 + k * (frames - 1) / (TEST_FRAMES - 1))) for k in range(TEST_FRAMES)})
+
+
 def test(shot_dir: Path, frames: int, n: int) -> dict:
-    """Test round n: frames 1, the middle and the last, and one small contact sheet of them to look at
-    (the middle one large, so text can be read)."""
+    """Test round n: seven frames spread through the shot, and one contact sheet of them to look at: the
+    middle one large (so text can be read), the other six small below it in order. (Three frames let a
+    light flashing or a thing popping in between them through.)"""
     shot_dir = shot_dir.resolve()
     tdir = shot_dir / "tests"
     tdir.mkdir(exist_ok=True)
-    mid, last = frames // 2, frames
+    fs = test_frames(frames)
+    mid = fs[len(fs) // 2]
+    last = fs[-1]
+    rest = [f for f in fs if f != mid]
     pattern = tdir / f"t{n}_f####.png"
-    ok, check, err = _test_frames(shot_dir, [mid, 1, last], pattern)
+    ok, check, err = _test_frames(shot_dir, fs, pattern)
     if not ok:
         return {"ok": False, "error": err}
-    png = {f: Path(str(pattern).replace("####", f"{f:04d}")) for f in (mid, 1, last)}
+    png = {f: Path(str(pattern).replace("####", f"{f:04d}")) for f in fs}
     sheet = tdir / f"t{n}_sheet.jpg"
     sheet.unlink(missing_ok=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(png[mid]), "-i", str(png[1]), "-i", str(png[last]),
-                    "-filter_complex", "[0]scale=960:540[m];[1]scale=480:270[a];[2]scale=480:270[b];"
-                                       "[a][b]hstack[r];[m][r]vstack", "-q:v", "4", str(sheet)],
-                   capture_output=True)
+    row = len(rest) // 2 or 1   # two rows of small frames under the hero
+    w = 960 // row
+    h = w * 9 // 16
+    graph = [f"[{i + 1}]scale={w}:{h}[s{i}]" for i in range(len(rest))]
+    rows = [rest[i:i + row] for i in range(0, len(rest), row)]
+    k = 0
+    for r, frames_ in enumerate(rows):
+        ins = "".join(f"[s{k + j}]" for j in range(len(frames_)))
+        k += len(frames_)
+        graph.append(f"{ins}hstack=inputs={len(frames_)}[r{r}]" if len(frames_) > 1 else f"{ins}null[r{r}]")
+    graph.append("[0]scale=960:540[m];[m]" + "".join(f"[r{r}]" for r in range(len(rows))) + f"vstack=inputs={len(rows) + 1}")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(png[mid]), *[a for f in rest for a in ("-i", str(png[f]))],
+                    "-filter_complex", ";".join(graph), "-q:v", "4", str(sheet)], capture_output=True)
     if not sheet.exists():
         return {"ok": False, "error": "the test frames could not be read (empty or broken images)"}
     # A shot that shows nothing is never passed on to the review (the Las Vegas episode's opening shot rendered
     # 9 s of flat, out-of-focus tan: the camera was staring at the desk): its build gets fixed first.
-    empty = [mid] if _flat(png[mid]) else []   # (frame 1 and the last may fade from or to black)
+    empty = [f for f in fs[1:-1] if _flat(png[f])]   # (frame 1 and the last may fade from or to black)
     if "\nCAMERA: " in check or empty:
         why = check.split("\nCAMERA: ", 1)[1] if "\nCAMERA: " in check else ""
-        why += ("; " if why else "") + (f"test frame {mid} shows nothing: a flat colour" if empty else "")
+        why += ("; " if why else "") + (f"test frame(s) {', '.join(map(str, empty))} show nothing: a flat colour" if empty else "")
         return {"ok": False, "blank": True, "error": BLANK.format(why=why)}
-    return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last}
+    return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last, "rest": rest}
+
+
+PREVIEW_SCALE, PREVIEW_SAMPLES = 25, 16   # the whole-shot preview: 480x270, few samples (a minute or two at Modal)
+
+
+def _runs(frames: list) -> str:
+    """[3, 4, 5, 9] -> "3-5, 9"."""
+    out, a = [], None
+    for f in sorted(frames):
+        if a is not None and f == b + 1:
+            b = f
+            continue
+        if a is not None:
+            out.append(f"{a}-{b}" if b > a else str(a))
+        a = b = f
+    if a is not None:
+        out.append(f"{a}-{b}" if b > a else str(a))
+    return ", ".join(out)
+
+
+def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
+    """Every frame of the shot at low resolution, checked the way the final clip is: stretches with nothing in
+    the picture, and flicker. Test frames are stills, so neither shows in them (the Las Vegas episode's tan shot
+    and its flashing outro both passed their tests). {"why": what is wrong, or "", "blank": bool}, or None when
+    the preview could not be made (the shot then goes on as it was)."""
+    shot_dir = shot_dir.resolve()
+    pdir = shot_dir / "tests" / f"p{n}"
+    shutil.rmtree(pdir, ignore_errors=True)
+    pdir.mkdir(parents=True)
+    try:
+        r = run_blender(shot_dir, "render", str(pdir / "frame_####"), timeout=max(1200, frames * 6),
+                        extra={"CINEMA_SCALE": str(PREVIEW_SCALE), "CINEMA_SAMPLES": str(PREVIEW_SAMPLES)})
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode or len(list(pdir.glob("frame_*.png"))) < frames:
+        return None
+    mp4 = pdir / "preview.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", str(pdir / "frame_%04d.png"),
+                    "-vf", "scale=480:270,format=yuv420p", "-c:v", "libx264", "-crf", "14", str(mp4)], capture_output=True)
+    if not mp4.exists():
+        return None
+    f = clip_faults(mp4)
+    for png in pdir.glob("frame_*.png"):
+        png.unlink()
+    why = []
+    for start, secs in f["blank"]:
+        a = int(start * FPS) + 1
+        why.append(f"frames {a}-{a + int(secs * FPS) - 1} show nothing: one flat colour, nothing in focus or in view")
+    if f["flicker"] > FLICKER:
+        why.append(f"flicker: a patch of the picture jumps bright and straight back, again and again, in frames "
+                   f"{_runs(f['flicks'])[:300]} (surfaces at the same depth fighting, a light or emission changing frame "
+                   f"to frame, a hot spot that comes and goes as the camera moves)")
+    return {"why": "\n".join(why), "blank": bool(f["blank"])}
+
+
+MOTION = """Every frame of build.py's shot was rendered at low resolution, and the motion has a fault the still test
+frames can't show:
+{why}
+Fix that (and change nothing else), so every frame shows the subject and nothing flashes.
+Reply with edits to build.py, as one or more blocks of
+<<<<<<< SEARCH
+(lines copied exactly from build.py)
+=======
+(their replacement)
+>>>>>>> REPLACE
+and nothing else.
+
+build.py:
+```python
+{script}
+```"""
 
 
 def still(shot_dir: Path, frame: int | None):
@@ -706,7 +799,7 @@ def clip_faults(mp4: Path) -> dict:
     a = _gray(mp4)
     n, h, w = a.shape
     if n < 3:
-        return {"blank": [], "flicker": 0.0}
+        return {"blank": [], "flicker": 0.0, "flicks": []}
     empty = _edges(_gray(mp4, 480, 270)) < EMPTY
     edge = FPS // 2   # (a shot may open on dark or settle at its end)
     blank, k = [], edge
@@ -727,7 +820,9 @@ def clip_faults(mp4: Path) -> dict:
     lo = np.minimum(np.abs(d[:-1]), np.abs(d[1:]))
     flick = (d[:-1] * d[1:] < 0) & (lo > 10) & (np.abs(d[:-1] + d[1:]) < .5 * lo)
     again = flick.sum(axis=0) >= 4
-    return {"blank": blank, "flicker": round(float((flick & again).any(axis=(1, 2)).mean()), 3)}
+    bad = (flick & again).any(axis=(1, 2))
+    return {"blank": blank, "flicker": round(float(bad.mean()), 3),
+            "flicks": [int(i) + 2 for i in np.flatnonzero(bad)]}   # (frame numbers, from 1, of the frames that flick)
 
 
 def render_shot(ep: Episode, s: dict) -> Path | None:
@@ -760,12 +855,15 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
         ["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", str(frames_dir / "frame_%04d.png"),
          "-filter_complex", f"[0:v]{extra}{finish_filter(shot_dir)},scale=1920:1080,setsar=1,format=yuv420p",
          "-frames:v", str(s["frames"]), *ENC, str(clip)], check=True)
+    (shot_dir / "clip.blank.mp4").unlink(missing_ok=True)
+    (shot_dir / "render_faults.json").unlink(missing_ok=True)
     encode("")
     faults = clip_faults(clip)
     if faults["blank"]:
         where = ", ".join(f"{d:.1f}s from {t:.1f}s" for t, d in faults["blank"])
-        print(f"  {s['id']}: the render goes blank ({where}); not used, its beats keep their normal visuals", flush=True)
+        print(f"  {s['id']}: the render goes blank ({where}); not used as it is", flush=True)
         clip.rename(shot_dir / "clip.blank.mp4")
+        (shot_dir / "render_faults.json").write_text(json.dumps(faults))
         shutil.rmtree(frames_dir, ignore_errors=True)
         return None
     if faults["flicker"] > FLICKER:   # a temporal median takes out a flick that lasts a frame or two; slow moves keep
@@ -779,6 +877,33 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
     print(f"  {s['id']}: rendered {s['frames']} frames in {time.time() - t0:.0f}s "
           f"({(time.time() - t0) / s['frames']:.1f}s a frame)", flush=True)
     return clip
+
+
+RENDERED = MOTION.replace("Every frame of build.py's shot was rendered at low resolution, and the motion has a fault the still test\nframes can't show:",
+                          "build.py's shot was rendered in full, and part of it shows nothing:")
+
+
+def _remake(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage, wait: bool) -> bool:
+    """A full render that came out blank gets one more go: Claude is shown which frames went blank and fixes
+    build.py; the fix is tested (stills and the whole-shot preview) and rendered again. False: not fixed
+    (its beats keep their normal visuals)."""
+    faults = json.loads((shot_dir / "render_faults.json").read_text())
+    why = "\n".join(f"frames {int(t * FPS) + 1}-{int((t + d) * FPS)} ({d:.1f} s) show nothing: one flat colour"
+                    for t, d in faults["blank"])
+    script = (shot_dir / "build.py").read_text(encoding="utf-8")
+    print(f"  {s['id']}: asking for a fix of the blank render", flush=True)
+    reply = _call(f"{_brief(ep, s, recipe)}\n\n" + RENDERED.format(why=why, script=script), shot_dir, False, usage, wait)
+    fixed = _apply_edits(script, reply or "")
+    if fixed:
+        (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
+        if test(shot_dir, s["frames"], 90)["ok"]:
+            m = preview(shot_dir, s["frames"], 90)
+            if m is None or not m["blank"]:
+                if render_shot(ep, s):
+                    return True
+    print(f"  {s['id']}: the blank render could not be fixed; its beats keep their normal visuals", flush=True)
+    (shot_dir / "build.py").write_text(script, encoding="utf-8")
+    return False
 
 
 class _Usage:
@@ -843,22 +968,38 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             earlier = ("\nEarlier looks already asked for: " + " | ".join(seen[-3:])
                        + "\nDon't ask for those again, and don't undo them.") if seen else ""
             reply = _call(f"{brief}\n\n" + REVIEW.format(
-                sheet=t["sheet"], mid=t["mid"], last=t["last"], refline=refline, check=t["check"], script=script,
+                sheet=t["sheet"], mid=t["mid"], rest=", ".join(map(str, t["rest"])), refline=refline, check=t["check"], script=script,
                 look=n, looks=FIX_ROUNDS + 1, earlier=earlier),
                 shot_dir, True, usage, wait)
             if reply is None:
                 return True, "review failed; the shot as it was is used", n
             print(f"  {s['id']} look {n}: {reply.strip().splitlines()[0][:160] if reply.strip() else '(empty)'}", flush=True)
             if reply.strip().upper().startswith("OK"):
-                return True, "", n
-            seen.append(re.sub(r"\s+", " ", reply.strip())[:200])
+                # the stills look right: now the motion, every frame at low resolution
+                m = preview(shot_dir, s["frames"], n)
+                if m is None or not m["why"]:
+                    return True, "" if m is not None else "preview could not be made; the shot as it was is used", n
+                print(f"  {s['id']} preview {n}: {m['why'].splitlines()[0][:160]}", flush=True)
+                seen.append("motion: " + m["why"][:200])
+                if last_round:
+                    if m["blank"]:
+                        return False, "the shot still goes blank in its preview", n
+                    return True, "flicker left in its preview (smoothed after the render)", n
+                reply = _call(f"{brief}\n\n" + MOTION.format(why=m["why"], script=script), shot_dir, False, usage, wait)
+            else:
+                seen.append(re.sub(r"\s+", " ", reply.strip())[:200])
             if last_round:   # the last look: its edits are used if the shot still renders, else the last good one
                 fixed = _apply_edits(script, reply)
                 if fixed:
                     (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
                     if test(shot_dir, s["frames"], n + 1)["ok"]:
-                        return True, "last fixes applied without another look", n + 1
+                        m = preview(shot_dir, s["frames"], n + 1)
+                        if m is None or not m["blank"]:
+                            return True, "last fixes applied without another look", n + 1
                 (shot_dir / "build.py").write_text(script, encoding="utf-8")
+                m = preview(shot_dir, s["frames"], n)
+                if m is not None and m["blank"]:
+                    return False, "the shot goes blank in its preview", n
                 return True, "last look's fixes didn't apply; the shot as it was is used", n
         if reply is None:
             if good:
@@ -957,6 +1098,13 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         t0 = time.time()
         try:
             entry["ok"] = bool(render_shot(ep, s))
+            # a render that went blank anyway: one fix and one more render, if there's time
+            if not entry["ok"] and (shot_dir / "render_faults.json").exists() and not stop.is_set() and not _past(45):
+                entry["ok"] = entry["remade"] = _remake(ep, s, recipes.get(s.get("recipe", "").lower(), ""),
+                                                        shot_dir.resolve(), usage, wait_for_limits)
+                entry["cost_usd_equivalent"] = round(usage.cost, 3)
+        except _OutOfTime:
+            entry["ok"] = False
         except Exception as e:
             print(f"  {s['id']}: render failed ({str(e)[:300]})", flush=True)
             entry["ok"] = False
