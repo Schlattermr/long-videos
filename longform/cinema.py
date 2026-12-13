@@ -87,8 +87,10 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
 - No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall: lift one a
   few centimetres), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
   no bright hot spot that comes and goes as the camera moves. Every frame is checked for flicker.
-- The camera never passes into or behind anything: the whole move stays in open air with the subject in view
-  (a shot whose camera ended up inside a wall showed one flat colour for 8 seconds and was thrown away)."""
+- The camera never passes into or behind anything: the whole move stays in open air with the subject in view,
+  and the focus point is on what fills the frame (focus far from it, at a low fstop, melts everything into one
+  colour: a coin shot focused past the desk showed 9 seconds of flat, blurred tan). What the camera sees is checked
+  about 24 times through the shot; a shot that shows nothing somewhere is sent back to be fixed."""
 
 
 def enabled() -> bool:
@@ -461,6 +463,12 @@ build.py:
 {script}
 ```"""
 
+BLANK = """build.py runs, but the camera sees nothing in part of the shot, so it would render as a flat, empty colour:
+{why}
+Usual causes: the camera (or a push, orbit or move) ends up inside or right against an object or the floor; the focus point
+is far from what fills the frame (with a low fstop everything melts into one colour); a big object sits between the
+camera and the subject. Fix it so the subject is in view, and in focus, in every frame."""
+
 FIX = """build.py failed in Blender:
 {error}
 
@@ -562,6 +570,9 @@ def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
         return False, "not run", "Blender took over 20 minutes for 3 test frames: the scene is far too heavy."
     log = (r.stdout or "") + (r.stderr or "")
     check = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("IN_FRAME_CHECK")), "not run")
+    cam = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("CAMERA_CHECK ")), "")
+    if cam.startswith("["):   # stretches where the camera sees nothing: the shot would render as a flat colour
+        check += "\nCAMERA: " + "; ".join(f"frames {p['from']}-{p['to']}: {p['why']}" for p in json.loads(cam))
     missing = [f for f in frames if not Path(str(pattern).replace("####", f"{f:04d}")).exists()]
     if r.returncode or missing:
         err = "\n".join(ln for ln in log.splitlines() if "Error" in ln or "Traceback" in ln or ln.startswith("  "))
@@ -589,6 +600,13 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
                    capture_output=True)
     if not sheet.exists():
         return {"ok": False, "error": "the test frames could not be read (empty or broken images)"}
+    # A shot that shows nothing is never passed on to the review (the Las Vegas episode's opening shot rendered
+    # 9 s of flat, out-of-focus tan: the camera was staring at the desk): its build gets fixed first.
+    empty = [mid] if _flat(png[mid]) else []   # (frame 1 and the last may fade from or to black)
+    if "\nCAMERA: " in check or empty:
+        why = check.split("\nCAMERA: ", 1)[1] if "\nCAMERA: " in check else ""
+        why += ("; " if why else "") + (f"test frame {mid} shows nothing: a flat colour" if empty else "")
+        return {"ok": False, "blank": True, "error": BLANK.format(why=why)}
     return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last}
 
 
@@ -652,7 +670,22 @@ def finish_filter(shot_dir: Path) -> str:
 
 # The finished clip, looked at frame by frame (the build's review only ever sees frames 1, middle and last):
 BLANK_S = 1.0     # this long with nothing in the picture (one flat colour, or black) and the shot is not used
+EMPTY = 0.0005    # a frame with sharp edges on fewer than this share of its pixels shows nothing
 FLICKER = 0.04    # this share of frames with a patch of the picture flicking bright-dark-bright: smoothed
+
+
+def _edges(a):
+    """Per frame, the share of pixels on a sharp edge (a 480x270 grey picture). Anything that can be made out
+    (an object, a line of text, a coin) has edges; a flat colour or an out-of-focus surface has none
+    (the tan shot: 0.0%; a page with a few lines of type: 0.8%; an ordinary shot: 2-5%)."""
+    import numpy as np
+    g = np.maximum(np.abs(np.diff(a, axis=-1))[..., :-1, :], np.abs(np.diff(a, axis=-2))[..., :, :-1])
+    return (g > 12).mean(axis=(-2, -1))
+
+
+def _flat(png: Path) -> bool:
+    """A frame with nothing in it: the same test as a blank stretch of a rendered clip."""
+    return bool(_edges(_gray(png, 480, 270)[0]) < EMPTY)
 
 
 def _gray(mp4: Path, w: int = 160, h: int = 90):
@@ -665,7 +698,7 @@ def _gray(mp4: Path, w: int = 160, h: int = 90):
 def clip_faults(mp4: Path) -> dict:
     """What is wrong with a rendered clip that three test frames can't show:
     blank: [(start, seconds)] stretches with nothing in the picture (the Las Vegas episode's opening shot went to a flat tan
-           for 8.5 s: the camera had ended up inside something);
+           for 8.5 s: the camera was staring at an out-of-focus desk; the tests now catch that before the render);
     flicker: the share of frames where some patch of the picture jumps bright and straight back (a band of the
            outro's horizon flickered between two brightnesses frame to frame: surfaces fighting for the same depth,
            or noisy lighting)."""
@@ -674,9 +707,7 @@ def clip_faults(mp4: Path) -> dict:
     n, h, w = a.shape
     if n < 3:
         return {"blank": [], "flicker": 0.0}
-    centre = a[:, h // 4:3 * h // 4, w // 4:3 * w // 4].std(axis=(1, 2))
-    grad = np.abs(np.diff(a, axis=2)).mean(axis=(1, 2)) + np.abs(np.diff(a, axis=1)).mean(axis=(1, 2))
-    empty = (centre < 8) & (grad < 2.5)
+    empty = _edges(_gray(mp4, 480, 270)) < EMPTY
     edge = FPS // 2   # (a shot may open on dark or settle at its end)
     blank, k = [], edge
     while k < n - edge:
@@ -800,8 +831,12 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 if good:   # the fixes broke it: ship the last version that rendered
                     (shot_dir / "build.py").write_text(good, encoding="utf-8")
                     return True, "the last fixes broke the render; the last good version is used", n
-                return False, "still fails in Blender: " + t["error"][-200:], n
-            reply = _call(f"{brief}\n\n" + FIX.format(error=t["error"], script=script), shot_dir, False, usage, wait)
+                return False, ("the camera still sees nothing in part of the shot" if t.get("blank")
+                               else "still fails in Blender: " + t["error"][-200:]), n
+            fix = (FIX.replace("build.py failed in Blender:\n", "") if t.get("blank") else FIX).format(error=t["error"], script=script)
+            if t.get("blank"):   # it ran: what is wrong is what the camera sees
+                print(f"  {s['id']} test {n}: the camera sees nothing in part of the shot; fixing", flush=True)
+            reply = _call(f"{brief}\n\n" + fix, shot_dir, False, usage, wait)
         else:
             good = script
             refline = f" {ref} is the reference." if ref.exists() else ""

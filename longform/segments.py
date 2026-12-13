@@ -486,6 +486,21 @@ def _enrich_sparse(items: list, say: str, at: float) -> list:
 
 
 NOTE_LIKE = ("note", "sticky", "quote", "stamp", "strike")
+FIRST_WAIT = 1.5   # the first thing on a board or graphic beat is up by this many seconds into it
+MAX_WAIT = 2.5     # and the next never waits longer than this after the one before
+
+
+def _no_long_waits(pieces: list, key: str, start: float) -> None:
+    """A piece timed to a word late in the line left the screen empty, or one small note on a bare board,
+    for seconds (the Las Vegas episode: a graphic's title alone over the felt for 3 s; "2024 race: ticket
+    sales lag" alone for 7 s before its number came). Pieces come earlier where they would wait longer than
+    that, in the order they were going to come; one that is already early enough keeps its word."""
+    prev = None
+    for p in sorted((p for p in pieces if isinstance(p.get(key), (int, float))), key=lambda p: p[key]):
+        cap = start + FIRST_WAIT if prev is None else prev + MAX_WAIT
+        if p[key] > cap:
+            p[key] = round(cap, 3)
+        prev = p[key]
 
 
 def _drop_missing_photos(items: list) -> list:
@@ -561,6 +576,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
             items = _drop_missing_photos(items)
         for x in items:
             x.pop("_no_photo", None)
+        _no_long_waits(items, "at", clk.start)
         items = _enrich_sparse(items, str(beat.get("say") or ""), clk.start)
         beats.append({"start": clk.start, "end": clk.end, "items": items,
                       "whip": (beat.get("edit") or {}).get("transition") == "whip"})
@@ -721,6 +737,7 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
         order = _ordered(shot)
         for i, piece in enumerate(order):
             piece["_at"] = clk.at(piece, i, len(order))
+        _no_long_waits(order, "_at", clk.start)
         # every piece has time to finish drawing before the beat ends (a late "on" word or "at": 1 would cut it off)
         late = lambda at, need: round(min(at, max(clk.start, clk.end - need)), 3)   # noqa: E731
         b = {"start": clk.start, "end": clk.end, "kind": shot.get("kind"), "title": str(shot.get("title") or ""),

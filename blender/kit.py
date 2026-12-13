@@ -490,6 +490,88 @@ def check_frame(objs=None, margin: float = 0.04) -> list:
     return problems
 
 
+def _ray(s, dg, origin, d, far: float = 1000.0):
+    """The first surface a ray from the camera meets: haze boxes and objects hidden from the render
+    are looked through. (distance, object name) or None."""
+    o, gone = origin.copy(), 0.0
+    for _ in range(6):
+        hit, loc, _n, _i, ob, _m = s.ray_cast(dg, o, d, distance=far - gone)
+        if not hit:
+            return None
+        gone += (loc - o).length
+        if ob is not None and (ob.name.startswith("haze") or ob.hide_render):
+            o = loc + d * 1e-3
+            continue
+        return gone, ob.name if ob else ""
+    return None
+
+
+def check_camera(blur: float = 0.015, near: float = 0.12, share: float = 0.85) -> list:
+    """What the camera actually sees, about 24 times through the shot (not only at the test frames):
+    a frame where nearly all of the view is a surface right against the lens, or is so far out of
+    focus that nothing can be made out, renders as a flat, empty colour. Prints and returns the
+    problems ([] = all good)."""
+    s = bpy.context.scene
+    cam = s.camera
+    if not cam:
+        return []
+    step = max(1, FRAMES // 24)
+    grid = [(x / 6, y / 4) for x in range(1, 6) for y in range(1, 4)]   # 15 points spread over the frame
+    bad = []
+    for f in list(range(1, FRAMES + 1, step)) + [FRAMES]:
+        s.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = cam.evaluated_get(dg)
+        mw, data = ev.matrix_world, ev.data
+        origin = mw.translation
+        fwd = (mw.to_3x3() @ Vector((0, 0, -1))).normalized()
+        tl, tr, br, bl = [Vector(c) for c in (data.view_frame(scene=s)[i] for i in (3, 0, 1, 2))]   # local corners (view_frame: TR, BR, BL, TL)
+        focus = fo = None
+        if data.dof.use_dof:
+            fo = data.dof.focus_object
+            focus = (fo.evaluated_get(dg).matrix_world.translation - origin).dot(fwd) if fo else data.dof.focus_distance
+        lens = data.lens / 1000
+        aperture = lens / max(data.dof.aperture_fstop, 0.1)
+        sensor = data.sensor_width / 1000
+        close = soft = hits = 0
+        sharp = False   # something is in focus: the focus point itself in view, or a sampled point
+        if focus and fo:
+            to = fo.evaluated_get(dg).matrix_world.translation - origin
+            r = _ray(s, dg, origin, to.normalized(), data.clip_end)
+            sharp = to.dot(fwd) > 0 and r is not None and abs(r[0] - to.length) < max(0.05, 0.1 * to.length)
+        for gx, gy in grid:
+            local = tl.lerp(tr, gx).lerp(bl.lerp(br, gx), gy)
+            d = (mw.to_3x3() @ local).normalized()
+            r = _ray(s, dg, origin, d, data.clip_end)
+            if r is None:
+                continue   # sky or background: not a surface against the lens
+            hits += 1
+            depth = r[0] * d.dot(fwd)
+            if depth < near:
+                close += 1
+            elif focus and focus > lens:
+                c = aperture * lens * abs(depth - focus) / (depth * (focus - lens))   # blur circle on the sensor
+                if c / sensor > blur:
+                    soft += 1
+                else:
+                    sharp = True
+        n = len(grid)
+        if close >= share * n:
+            bad.append((f, "the camera is right up against a surface"))
+        elif not sharp and close + soft >= share * n:   # (a shallow-focus shot with a sharp subject is fine)
+            bad.append((f, "nearly everything in view is far out of focus (the focus point is not what fills the frame)"))
+    s.frame_set(1)
+    problems, run = [], None   # runs of frames with the same problem
+    for f, why in bad:
+        if run and run["why"] == why and f - run["to"] <= step:
+            run["to"] = f
+        else:
+            run = {"from": f, "to": f, "why": why}
+            problems.append(run)
+    print("CAMERA_CHECK", json.dumps(problems) if problems else "the camera sees the scene throughout", flush=True)
+    return problems
+
+
 def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth: float = 0.0):
     """End of build.py. Saves the finish (applied after rendering: bloom on bright parts 0-1,
     film grain 0-0.06 and keep it low, vignette 0-1, warmth -1 cool to +1 warm), runs the
@@ -497,6 +579,8 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
     (SHOT_DIR / "finish.json").write_text(json.dumps(
         {"bloom": bloom, "grain": min(grain, 0.06), "vignette": vignette, "warmth": warmth}))
     check_frame()
+    if MODE == "still":   # (tests only: the final render has passed it)
+        check_camera()
     s = bpy.context.scene
     bpy.ops.wm.save_as_mainfile(filepath=str(SHOT_DIR / "shot.blend"))
     if MODE == "still":   # CINEMA_FRAME may list several ("6,1,12"): CINEMA_OUT then has #### for the number

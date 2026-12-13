@@ -320,20 +320,27 @@ def _web_photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
 
 def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
     """Photos are found per item position: when a repaired board moves or drops items, the
-    downloaded pictures follow their query; a photo with no picture becomes its caption as a note.
+    downloaded pictures follow their query; a photo with no picture goes, or, alone on the board, becomes its caption as a note.
     (the shot, media/index.json as it should then be)"""
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
     for k in [k for k in media if k.startswith(bid + ":")]:
         media.pop(k)
     items = []
-    for i, it in enumerate(new.get("items") or []):
-        if it.get("type") == "photo":
-            if it.get("query") in pool:
-                media[f"{bid}:{i}"] = pool[it["query"]]
-            else:
-                it = {"type": "note", "text": it.get("caption") or it.get("query") or ""}
+    raw = [x for x in new.get("items") or [] if isinstance(x, dict)]
+    # beside something else to look at, a photo with no picture goes (as on a first render: the Las Vegas
+    # episode's repaired board wrote "the guest" alone, where a hotel guest's photo should have been)
+    others = any(x.get("type") not in ("photo", "note", "sticky", "quote", "stamp", "strike") for x in raw)
+    for it in raw:
+        if it.get("type") == "photo" and it.get("query") not in pool:
+            if others:
+                continue
+            it = {"type": "note", "text": it.get("caption") or it.get("query") or ""}
+        if it.get("type") == "note" and not str(it.get("text", "")).strip():
+            continue
+        if it.get("type") == "photo":   # photos are found by their place on the board
+            media[f"{bid}:{len(items)}"] = pool[it["query"]]
         items.append(it)
-    return dict(new, items=[it for it in items if it.get("type") != "note" or str(it.get("text", "")).strip()]), media
+    return dict(new, items=items), media
 
 
 def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
