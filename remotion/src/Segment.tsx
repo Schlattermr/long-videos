@@ -99,6 +99,21 @@ const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(
 const _view = new THREE.PerspectiveCamera(), _pv = new THREE.Matrix4(), _bsize = new THREE.Vector3();
 type OccCfg = {cams: Cam[]; targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number; front?: number; base?: number};
 // others: the other shots in the same place: set dressing any of them hides goes in this one too
+// The other shots in the same place, as Occlude needs them: they don't change during a shot (shots don't
+// overlap, so each is seen at its own start or end), so they are worked out once per shot, not every frame.
+const OTHERS = new WeakMap<ShotSpec, OccCfg[]>();
+const othersFor = (shots: ShotSpec[], found: ShotSpec): OccCfg[] => {
+	let o = OTHERS.get(found);
+	if (!o) {
+		o = shots.filter((s) => s !== found && s.set === found.set && s.camera?.preset !== 'detail').map((s) => {
+			const p = prepare(s), g = stage(p, Math.min(Math.max(found.start, p.start), p.end - .001));
+			return {cams: g.camSamples, ...occlusion(p, g.spots, g.things)};
+		});
+		OTHERS.set(found, o);
+	}
+	return o;
+};
+
 const Occlude: React.FC<OccCfg & {others?: OccCfg[]}> = ({others = [], ...main}) => {
 	const {scene} = useThree();
 	React.useLayoutEffect(() => {
@@ -691,7 +706,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	// in one angle and back in the next, a cup on a desk seemed to pop in from nowhere at each cut (the Las
 	// Vegas episode's Desert Inn office). (People and the story's props are still judged shot by shot, and an
 	// insert's close look, which clears everything in front of its prop, stays its own.)
-	const others = shots.filter((s) => s !== found && s.set === found.set && s.camera?.preset !== 'detail').map((s) => { const p = prepare(s), g = stage(p, Math.min(Math.max(t, p.start), p.end - .001)); return {cams: g.camSamples, ...occlusion(p, g.spots, g.things)}; });
+	const others = othersFor(shots, found);
 	// shallow focus on the shots that look at someone (or something): sharp on them, the room behind soft
 	const BLUR: Record<string, number> = {medium: .8, close: 1, low: .8, over_shoulder: 1, two_shot: .55, detail: .6};
 	const blur = dof ? BLUR[shot.camera?.preset ?? 'wide'] ?? 0 : 0;

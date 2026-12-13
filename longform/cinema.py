@@ -637,7 +637,7 @@ PREVIEW_SCALE, PREVIEW_SAMPLES = 25, 16   # the whole-shot preview: 480x270, few
 
 def _runs(frames: list) -> str:
     """[3, 4, 5, 9] -> "3-5, 9"."""
-    out, a = [], None
+    out, a, b = [], None, None
     for f in sorted(frames):
         if a is not None and f == b + 1:
             b = f

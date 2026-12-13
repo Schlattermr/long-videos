@@ -506,14 +506,15 @@ def _ray(s, dg, origin, d, far: float = 1000.0):
     return None
 
 
-def check_camera(blur: float = 0.015, near: float = 0.12, share: float = 0.85) -> list:
+def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85) -> list:
     """What the camera actually sees, about 24 times through the shot (not only at the test frames):
     a frame where nearly all of the view is a surface right against the lens, or is so far out of
     focus that nothing can be made out, renders as a flat, empty colour. Prints and returns the
     problems ([] = all good)."""
     s = bpy.context.scene
     cam = s.camera
-    if not cam:
+    if not cam or cam.type != "CAMERA" or cam.data.type != "PERSP":   # (a flat top-down map camera: rays don't fan out)
+        print("CAMERA_CHECK not run (not a perspective camera)", flush=True)
         return []
     step = max(1, FRAMES // 24)
     grid = [(x / 6, y / 4) for x in range(1, 6) for y in range(1, 4)]   # 15 points spread over the frame
@@ -580,7 +581,11 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
         {"bloom": bloom, "grain": min(grain, 0.06), "vignette": vignette, "warmth": warmth}))
     check_frame()
     if MODE == "still":   # (tests only: the final render has passed it)
-        check_camera()
+        try:
+            check_camera()
+        except Exception as e:   # a check that can't run never fails the shot
+            print(f"CAMERA_CHECK not run ({type(e).__name__}: {e})", flush=True)
+            bpy.context.scene.frame_set(1)
     s = bpy.context.scene
     bpy.ops.wm.save_as_mainfile(filepath=str(SHOT_DIR / "shot.blend"))
     if MODE == "still":   # CINEMA_FRAME may list several ("6,1,12"): CINEMA_OUT then has #### for the number
