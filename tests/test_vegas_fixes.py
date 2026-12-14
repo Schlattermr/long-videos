@@ -288,3 +288,11 @@ def test_copy_paper_uses_the_looks_paper(tmp_path):
     assert (tmp_path / "assets" / "paper.jpg").read_bytes() == (segments.SCENES / "assets" / "paper_news.jpg").read_bytes()
     segments.copy_paper({"paper": "nonsense"}, tmp_path)   # an unknown paper falls back to the cream one
     assert (tmp_path / "assets" / "paper.jpg").read_bytes() == (segments.SCENES / "assets" / "paper.jpg").read_bytes()
+
+
+def test_floorplan_is_current():
+    """The committed floor plans match the set code: otherwise every render machine takes them again."""
+    import json
+    from longform.segments import REMOTION, floorplan_hash
+    plan = json.loads((REMOTION / "src" / "lowpoly" / "floorplan.json").read_text())
+    assert plan.get("hash") == floorplan_hash(), "sets changed: run `node floorplan.mjs` (see segments.remotion_bundle)"
