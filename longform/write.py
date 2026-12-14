@@ -545,10 +545,12 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "the video opens 'Tether is a scam, and I'm going to show you why.' Never open on something else (a "
                 "scene-setting moment, a side fact, background), even something interesting: until the click is confirmed "
                 "the viewer is deciding whether to leave. No greeting, no channel name, no 'in this video'.\n"
-                "- Chapter 0 is the cold open (title 'Intro'), under 40 seconds: the hook (the expectation met), then at "
-                "once a line that exceeds it, a specific extra the story really delivers later that they didn't click "
-                "for ('But the scam isn't the strangest part: ...'), then the central question. No background before "
-                "those three.\n"
+                "- Chapter 0 is the cold open (title 'Intro'), about 20-25 seconds and three spoken lines, no more: the hook "
+                "(the expectation met), then at once a line that exceeds it, a specific extra the story really delivers "
+                "later that they didn't click for ('But the scam isn't the strangest part: ...'), then the central "
+                "question, and straight to the title. No background, no scene-setting and no framing device ('so we will "
+                "read the file the way an investigator would', 'let's open the case') before or between those three: "
+                "a fourth line makes the story feel already started before the title.\n"
                 "- The structure: choose the one of these that tells this story best, and shape the chapters to it "
                 "(the recent episodes used the others, so every episode feels different):\n"
                 + "".join(f"  {k}: {v}\n" for k, v in allowed.items())
@@ -616,7 +618,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                  f"The first beat is the hook, word for word: \"{out.get('hook', '')}\", with the strongest visual of the "
                  "episode, showing what the thumbnail shows (its number slamming onto the board, its scene, its photo), "
                  "so what they clicked on is on screen as it's said. Straight after it, the line that exceeds the "
-                 "expectation (a specific extra the story delivers later), then the central question. "
+                 "expectation (a specific extra the story delivers later), then the central question: three spoken beats "
+                 "in all, nothing between them. After the hook everything stays on one board (the extra and the question "
+                 "land on it as cards: no new 3D scene, no new place), so the intro reads as one thought, not a tour. "
                  "End with the title beat (\"say\": \"\", \"hold\": 3.5, a board 'title' item). ")
         if last:
             first += (f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). The very last spoken line "

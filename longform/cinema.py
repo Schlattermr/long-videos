@@ -74,16 +74,24 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
 - No flat glow halos: a thin bright edge plus haze. Light beams need haze to show.
 - Callouts: a thin white leader line from a point on the subject to a label, a bold line over a lighter
   sub-line. Cards and labels stay square to the camera, readable and fully inside the frame for the whole
-  move (kit.check_frame() checks first, middle and last frame).
+  move, and nothing stands in front of them (kit.check_frame() checks seven frames through the shot).
 - Fonts by role: interface text "ui"; titles "title" with "heavy" beneath; documents "type"; anything
   handwritten "hand", never a typed font.
 - Floating displays are real panels at different depths, not a flat overlay. Anything that turns shows
   a designed back. A page with things on it slides away, never flips.
 - Never model a person, animal or hand from scratch: it looks childish. Show people as silhouettes,
-  shadows, faceted statues, or by what they leave behind (a desk, a coat, a signature).
+  shadows, faceted statues, or by what they leave behind (a desk, a coat, a signature). But when the narration
+  has someone there (speaking at a podium, sitting in the chair), a dark silhouette figure stands in that place: an
+  empty podium reads as nobody turning up.
+- Contrast: every word and every shape that carries the point stands out from what is behind it at a glance:
+  dark on light or light on dark, never white on white or pale on pale. In a chart or diagram the part the
+  narration is about is in a strong accent colour (a white pie with a white slice taken out could barely be seen).
+  Text is big: a line of it at least a twentieth of the frame's height.
 - Every logo, name, cover and document is an original design; no real logos or brands.
 - On-screen text must say only what the narration and brief support: no invented facts, figures or
   dates.
+- Many small things changing (tiles going dark, lights going out, boxes appearing): each fades over at least
+  half a second and they go one after another in waves, never dozens snapping at once: snapping reads as flicker.
 - No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall: lift one a
   few centimetres), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
   no bright hot spot that comes and goes as the camera moves. Every frame is checked for flicker.
@@ -126,7 +134,7 @@ def _recipes() -> list:
 
 def _eligible(ep: Episode) -> list:
     """Beats a shot may cover: spoken, not the first or last (they fade), no chapter card, title or
-    rewind, in order with their timeline entries."""
+    rewind, and in the cold open only the hook; in order with their timeline entries."""
     from .render import is_chapter_card
     tl = {t["id"]: t for t in ep.load("timeline.json")}
     beats = ep.beats()
@@ -137,7 +145,10 @@ def _eligible(ep: Episode) -> list:
         items = (b.get("shot") or {}).get("items") or []
         ok = (t and t["spoken"] and 0 < k < len(beats) - 1 and not is_chapter_card(b)
               and not any(isinstance(i, dict) and i.get("type") == "title" for i in items)
-              and (b.get("edit") or {}).get("transition") != "rewind")
+              and (b.get("edit") or {}).get("transition") != "rewind"
+              # in the cold open only the hook gets a 3D shot: two more there made the intro jump between four places
+              # before the title (the Dollar Tree episode)
+              and (ci > 0 or not any(bb.get("say") for _, _, bb in beats[:k])))
         out.append({"id": bid, "chapter": ci, "seconds": t["seconds"] if t else 0, "start": t["start"] if t else 0,
                     "frames": t["frames"] if t else 0, "say": b.get("say", ""), "ok": bool(ok)})
     return out
@@ -268,6 +279,11 @@ beats in the same chapter, {MIN_S:.0f}-{MAX_S:.0f} seconds long in total, all el
 episode. Choose lines with a concrete picture in them (a place, an object, a document, a moment, a
 number that can become a physical thing), not abstract linking lines.
 
+The shot shows what the line says, literally: a viewer hearing the line must see the connection within a second,
+without being told. Show the thing, the place, the document or the number the line names, not a metaphor or a
+mood for it. An empty white hallway under "the rival in the chair" and a sheet-draped shape under a line about a
+sale meant nothing to viewers. If a line has no concrete picture, don't pick it. This comes before variety.
+
 Beats (id | chapter | length | narration):
 {chr(10).join(lines)}
 
@@ -289,7 +305,9 @@ For each shot write:
 - "brief": the shot brief, 80-150 words: what is in frame and where; every piece of on-screen text in
   quotes (short, and only what the narration supports); each move with its timing in seconds; the
   lighting (key, rim, fill, practicals, haze); the finish (palette, bloom, grain, vignette). One idea.
-  No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
+  No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead (where the line
+  has someone speaking or acting, a silhouette stands there: never the empty podium). Text and the shapes that
+  carry the point in colours that stand out from what is behind them.
 - "frame_prompt": a prompt for an image model to paint the hero moment of the shot as a reference
   frame: the composition, lighting, materials and palette, photographic and cinematic. No text, letters,
   numbers or logos in it (the image model garbles them).
@@ -442,13 +460,16 @@ BRIEF
 WRITE = """Write build.py for this shot. Reply with the whole script in one ```python block and nothing else."""
 
 REVIEW = """Here is build.py and its test: {sheet} shows the hero frame {mid} on top, and frames {rest} below it in
-order (left to right, top row first), so you can see how the shot moves.{refline} In-frame check: {check}
+order (left to right, top row first), so you can see how the shot moves.{refline} In-frame check (text it lists as
+cut off or hidden is a fault to fix: move the text, the camera or what stands in front): {check}
 
 This is look {look} of {looks}. The aim is a shot good enough to air, not a perfect one. Only a fault a viewer would
 notice and mind is worth an edit: a word misspelled or unreadable, the subject missing, cut off or tiny, a black or
 empty frame, something clipping through something else, something popping in or out between frames that should move
 smoothly, a light or surface flashing, the camera showing nothing of the story, light so dark that
-the picture is lost. Taste is not a fault: the amount of haze, a slightly different angle, colours a little off the
+the picture is lost, a word or a shape too close in colour to what is behind it to read at a glance (a white chart on
+a white table, pale text on a pale wall), a place where someone acts (a podium, a desk, a chair) standing empty when
+the narration has someone there. Taste is not a fault: the amount of haze, a slightly different angle, colours a little off the
 brief, small spacing. Leave all of that alone.{earlier}
 - No such fault: reply with exactly: OK
 - Otherwise reply with edits to build.py, as one or more blocks of
@@ -1197,6 +1218,9 @@ def covered(ep: Episode) -> list:
     return [(s["start"], s["start"] + s["frames"] / FPS) for s in delivered(ep)]
 
 
+TAIL_S = 0.4   # the shot's last frame held and faded out after it, over the graphic's own fade (0.35 s)
+
+
 def splice(ep: Episode, parts: list) -> list:
     """The segment files with each delivered shot laid over its stretch of the timeline (the
     originals are kept; the spliced copies are what gets joined)."""
@@ -1220,10 +1244,23 @@ def splice(ep: Episode, parts: list) -> list:
             lo, hi = max(a0, s0), min(a1, s1)
             off, at = lo - s0, lo - a0
             inputs += ["-i", str(ep.dir / "cinema" / s["id"] / "clip.mp4")]
-            graph.append(f"[{k}:v]setpts=N/({FPS}*TB),trim=start={off:.4f}:duration={hi - lo:.4f},"
+            # the graphic under the shot fades its own beat out after the beat ends (diagram.html FADE): a
+            # glimpse of what the shot replaced. The shot's last frame is held over that and fades out with it.
+            tail = min(TAIL_S, a1 - s1) if s1 < a1 - 1e-3 else 0
+            src = f"{k}:v"
+            if tail > 0:
+                graph.append(f"[{k}:v]setpts=N/({FPS}*TB),split[s{k}][h{k}]")
+                graph.append(f"[h{k}]trim=start={(s['frames'] - 1.5) / FPS:.4f},setpts=PTS-STARTPTS,"
+                             f"tpad=stop_mode=clone:stop_duration={tail:.4f},trim=duration={tail:.4f},format=yuva420p,"
+                             f"fade=t=out:st=0:d={tail:.4f}:alpha=1,setpts=PTS-STARTPTS+{s1 - a0:.4f}/TB[t{k}]")
+                src = f"s{k}"
+            graph.append(f"[{src}]setpts=N/({FPS}*TB),trim=start={off:.4f}:duration={hi - lo:.4f},"
                          f"setpts=PTS-STARTPTS+{at:.4f}/TB[c{k}]")
             graph.append(f"[{last}][c{k}]overlay=eof_action=pass:enable='between(t,{at - .001:.4f},{at + hi - lo - .001:.4f})'[o{k}]")
             last = f"o{k}"
+            if tail > 0:
+                graph.append(f"[{last}][t{k}]overlay=eof_action=pass:enable='between(t,{s1 - a0 - .001:.4f},{s1 - a0 + tail:.4f})'[f{k}]")
+                last = f"f{k}"
         spliced = Path(part).with_name(Path(part).stem + ".cinema.mp4")
         def run(pad: bool):
             g = graph + ([f"[{last}]tpad=stop_mode=clone:stop_duration=0.2[p]"] if pad else [])

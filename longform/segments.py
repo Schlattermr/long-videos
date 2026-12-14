@@ -703,6 +703,26 @@ def _ordered(shot: dict) -> list:
     return out
 
 
+def same_ids(shot: dict, before: list):
+    """Give a card the id it had in the beat before when only its id changed (the writer called Family Dollar
+    "fd" in one beat and "family_dollar" in the next): otherwise the flow is drawn again from scratch over itself
+    instead of building on the last one. Links follow. Changes shot in place."""
+    by_label = {str(n.get("label", "")).strip().lower(): n["id"] for n in before if str(n.get("label", "")).strip()}
+    taken = {n.get("id") for n in shot.get("nodes") or []}
+    rename = {}
+    for n in shot.get("nodes") or []:
+        old = by_label.get(str(n.get("label", "")).strip().lower())
+        if old and old != n.get("id") and old not in taken:
+            rename[n["id"]] = old
+            taken.add(old)
+    for n in shot.get("nodes") or []:
+        n["id"] = rename.get(n["id"], n["id"])
+    for x in shot.get("links") or []:
+        x["from"], x["to"] = rename.get(x.get("from"), x.get("from")), rename.get(x.get("to"), x.get("to"))
+    if shot.get("highlight") in rename:
+        shot["highlight"] = rename[shot["highlight"]]
+
+
 def carry_flow(prev: dict, nodes: list, links: list, when: dict, start: float) -> tuple:
     """A flow that builds on the one before it keeps that one's cards: a card the beat before had, that this
     beat doesn't mention, stays on the board with the money still running into it (a build adds to the picture
@@ -743,6 +763,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
         b = {"start": clk.start, "end": clk.end, "kind": shot.get("kind"), "title": str(shot.get("title") or ""),
              "title_at": clk.start}
         if shot.get("kind") == "flow":
+            if prev and prev.get("kind") == "flow":   # the same card under a new id is still the same card
+                same_ids(shot, prev["nodes"])
             nodes = [{"id": n["id"], "label": n.get("label", ""), "value": str(n.get("value") or ""),
                       "icon": n.get("icon", ""), "at": late(n["_at"], 1.2)} for n in shot.get("nodes") or []]
             when = {n["id"]: n["at"] for n in nodes}
@@ -753,6 +775,10 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             # building on the flow before it: what was already there stays put, and the change is a cut
             if prev and prev.get("kind") == "flow" and {n["id"] for n in prev["nodes"]} & set(when):
                 had = {n["id"]: n["label"] for n in prev["nodes"]}
+                worth = {n["id"]: n["value"] for n in prev["nodes"] if n["value"]}
+                for n in nodes:   # a card keeps its figure unless the beat gives it a new one (not wiped, then back)
+                    if not n["value"] and had.get(n["id"]) == n["label"]:
+                        n["value"] = worth.get(n["id"], "")
                 for n in nodes:
                     if had.get(n["id"]) == n["label"]:
                         n["at"] = when[n["id"]] = round(clk.start - 5, 3)

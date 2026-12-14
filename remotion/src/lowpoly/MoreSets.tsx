@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {glass} from './Finish';
 import * as D from './Detail';
 import {chartTex, boardTex} from './Surfaces';
-import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, flat, glow, Bg, Fog, SKY} from './Sets';
+import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, scrollTex, flat, glow, Bg, Fog, SKY} from './Sets';
 import type {SetDef, V3} from './Sets';
 import {Concept} from './Concept';
 
@@ -227,8 +227,7 @@ const Garage: SetDef['C'] = ({o, t}) => (
 );
 
 const Newsroom: SetDef['C'] = ({o, t}) => {
-	const tick = textTex(o.ticker ?? 'BREAKING NEWS   MARKETS REACT   MORE TO COME   ', '#b4121b', '#ffffff', 2048, 120, 'Inter');
-	tick.wrapS = THREE.RepeatWrapping; tick.offset.x = (t * .06) % 1;
+	const tick = scrollTex(textTex(o.ticker ?? 'BREAKING NEWS   MARKETS REACT   MORE TO COME   ', '#b4121b', '#ffffff', 2048, 120, 'Inter'), t * .06);
 	return (
 		<group>
 			<Bg c={'#05070f'} />

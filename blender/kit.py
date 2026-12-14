@@ -468,25 +468,46 @@ def _constant(idblock):
 # ------------------------------------------------------------------ checking and finishing
 
 def check_frame(objs=None, margin: float = 0.04) -> list:
-    """Every text (and any objects given) fully inside the frame, in front of the camera, at the
-    first, middle and last frame. Prints and returns the problems ([] = all good)."""
+    """Every text (and any objects given) fully inside the frame, in front of the camera, and not hidden
+    behind something else, at seven frames through the shot (while it is shown: a text scaled to nothing
+    is skipped). Prints and returns the problems ([] = all good)."""
     from bpy_extras.object_utils import world_to_camera_view
     s = bpy.context.scene
-    problems = []
-    for f in (1, FRAMES // 2, FRAMES):
+    problems, seen = [], set()
+    frames = sorted({max(1, min(FRAMES, round(1 + k * (FRAMES - 1) / 6))) for k in range(7)})
+    for f in frames:
         s.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
+        cam = s.camera.matrix_world.translation
         for o in (objs or []) + _labels:
             if o.name not in bpy.data.objects or not any(o.evaluated_get(dg).scale):
                 continue
             ev = o.evaluated_get(dg)
-            for corner in ev.bound_box:
-                x, y, z = world_to_camera_view(s, s.camera, ev.matrix_world @ Vector(corner))
+            pts = [ev.matrix_world @ Vector(c) for c in ev.bound_box]
+            for p in pts:
+                x, y, z = world_to_camera_view(s, s.camera, p)
                 if not (margin < x < 1 - margin and margin < y < 1 - margin and z > 0):
-                    problems.append({"object": o.name, "frame": f, "x": round(x, 2), "y": round(y, 2)})
+                    if (o.name, "out") not in seen:
+                        problems.append({"object": o.name, "frame": f, "x": round(x, 2), "y": round(y, 2),
+                                         "problem": "cut off by the frame edge"})
+                        seen.add((o.name, "out"))
                     break
+            else:
+                # something nearer the camera than the text, across most of it: the text is hidden (a storefront
+                # in front of the sign behind it). Gaps between letters see through to what is behind: not counted.
+                mid = sum(pts, Vector()) / 8
+                aims = [mid] + [mid.lerp(p, .5) for p in pts[::2]]
+                blocked, by = 0, ""
+                for a in aims:
+                    d = (a - cam)
+                    hit = _ray(s, dg, cam, d.normalized(), far=d.length + 1)
+                    if hit and hit[1] != o.name and hit[0] < d.length - .03:
+                        blocked, by = blocked + 1, hit[1]
+                if blocked >= 4 and (o.name, "hid") not in seen:
+                    problems.append({"object": o.name, "frame": f, "problem": f"hidden behind {by}"})
+                    seen.add((o.name, "hid"))
     s.frame_set(1)
-    print("IN_FRAME_CHECK", json.dumps(problems) if problems else "all inside the frame", flush=True)
+    print("IN_FRAME_CHECK", json.dumps(problems) if problems else "all inside the frame and in view", flush=True)
     return problems
 
 

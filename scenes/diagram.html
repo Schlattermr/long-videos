@@ -1655,7 +1655,10 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       const zm = Math.min(prev.z, v.view.z) / (1 + far / 600);
       KEYS.push([t0, prev], [t0 + .8, { x: (prev.x + v.view.x) / 2, y: (prev.y + v.view.y) / 2, z: Math.max(worldZ, zm) }], [t0 + 1.6, v.view]);
     }
-    KEYS.push([Math.max(t0 + 1.7, v.b.end), { ...v.view, z: v.view.z * 1.04 }]);
+    // then it keeps moving for the whole beat: a slow push and a sideways drift (a 4% push over ten seconds
+    // read as a frozen map); the longer the beat, the further it goes
+    const hold = Math.max(0, v.b.end - t0 - 1.6), go = Math.min(1, hold / 8);
+    KEYS.push([Math.max(t0 + 1.7, v.b.end), { ...v.view, x: v.view.x + (k % 2 ? -1 : 1) * W * .05 * go / v.view.z, z: v.view.z * (1 + .14 * go) }]);
   });
   KEYS.sort((a, b) => a[0] - b[0]);
   const camAt = t => {

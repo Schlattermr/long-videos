@@ -98,6 +98,14 @@ export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200
 	lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.1 + 4));
 	const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; texCache.set(k, t); return t;
 };
+// A scrolling strip (a ticker): its own copy of the cached text texture, so the scroll position belongs to this
+// set alone. Set on the shared texture, it was moved by any other copy of the set on screen at the same moment
+// (the next camera angle, mounted a little early): the Dollar Tree ticker jumped back every third frame.
+export const scrollTex = (base: THREE.Texture, at: number) => {
+	const t = useMemo(() => { const c = base.clone(); c.wrapS = THREE.RepeatWrapping; c.needsUpdate = true; return c; }, [base]);
+	t.offset.x = ((at % 1) + 1) % 1;
+	return t;
+};
 export const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: string; ink: string; on?: number}> = ({text, p, w, h, bg, ink, on = 1}) => (
 	<mesh position={p}><planeGeometry args={[w, h]} />
 		<meshBasicMaterial map={textTex(text, bg, ink, 1024, Math.round(1024 * h / w))} color={new THREE.Color(on, on, on)} toneMapped={false} /></mesh>
@@ -474,8 +482,7 @@ const Factory: SetDef['C'] = ({t}) => (
 );
 
 const TradingFloor: SetDef['C'] = ({o, t}) => {
-	const tick = textTex(o.ticker ?? 'DOW -2.3%   NASDAQ -3.1%   S&P 500 -2.7%   ', '#05070d', '#ff5a5a', 2048, 120, 'Inter');
-	tick.wrapS = THREE.RepeatWrapping; tick.offset.x = (t * .05) % 1;
+	const tick = scrollTex(textTex(o.ticker ?? 'DOW -2.3%   NASDAQ -3.1%   S&P 500 -2.7%   ', '#05070d', '#ff5a5a', 2048, 120, 'Inter'), t * .05);
 	return (
 		<group>
 			<Bg c={'#0d1018'} />
