@@ -651,6 +651,21 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                                   "evidence and graphics. Same JSON shape."), max_tokens=32000).get("beats"))
             if _spoken_words(longer) > got:
                 ch["beats"] = longer
+        if ci == 0:
+            # The intro's shape is what keeps a viewer past the first seconds, and the writer doesn't always keep
+            # to it (the Dollar Tree intro grew a fourth, framing line): checked here, rewritten once if broken.
+            faults = intro_faults(ch["beats"])
+            if faults:
+                print(f"  intro: {'; '.join(faults)}; writing it again", flush=True)
+                again = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + "\n\nYour draft of the intro:\n"
+                                     + json.dumps(ch["beats"], ensure_ascii=False) + "\n\nIt breaks the intro's rules: "
+                                     + "; ".join(faults) + ". Write it again in exactly the shape asked. Same JSON shape."),
+                                     max_tokens=32000).get("beats"))
+                if again and len(intro_faults(again)) < len(faults):
+                    ch["beats"] = again
+                ch["beats"] = trim_intro(ch["beats"])
+                left = intro_faults(ch["beats"])
+                print(f"  intro: {'; '.join(left) if left else 'now in shape'}", flush=True)
         spoken = [b for b in ch["beats"] if b.get("say", "").strip()]
         if ci == 0 and spoken and len(spoken[0]["say"].split()) > 16:
             # the hook must be speakable in about five seconds
@@ -664,6 +679,52 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     out.pop("_writing", None)
     ensure_ids(out)
     ep.save("script.json", out)
+    return out
+
+
+INTRO_LINES = 3      # the hook, the extra, the question
+INTRO_WORDS = 70     # about 25 seconds spoken
+FRAMING = re.compile(r"\b(let'?s|we'?ll|we will|we're going to|we are going to|in this video|join me|follow along|"
+                     r"the way an? \w+ would|open the (case|file|books))\b", re.I)
+
+
+def _is_title(beat: dict) -> bool:
+    return any(isinstance(it, dict) and it.get("type") == "title" for it in (beat.get("shot") or {}).get("items") or [])
+
+
+def intro_faults(beats: list) -> list:
+    """How chapter 0 breaks the cold open's shape (three spoken lines on one board, then the title): [] if it doesn't."""
+    out = []
+    beats = [b for b in beats if b.get("id") != "intro"]   # (the channel's opening sting, added later by shots.py)
+    spoken = [b for b in beats if str(b.get("say") or "").strip()]
+    if not spoken:
+        return ["no spoken lines"]
+    if beats and not str(beats[0].get("say") or "").strip():
+        out.append("a silent beat before the hook (the hook must be the very first beat)")
+    if len(spoken) > INTRO_LINES:
+        out.append(f"{len(spoken)} spoken lines (exactly three: the hook, the extra, the question)")
+    words = sum(len(b["say"].split()) for b in spoken)
+    if words > INTRO_WORDS:
+        out.append(f"{words} spoken words (at most {INTRO_WORDS}: about 20-25 seconds)")
+    for b in spoken[1:]:
+        m = FRAMING.search(b["say"])
+        if m:
+            out.append(f"a framing line ({m.group(0)!r} in {b['say'][:60]!r})")
+        if (b.get("shot") or {}).get("kind") == "scene":
+            out.append(f"a new 3D scene after the hook ({b['say'][:40]!r}): the extra and the question stay on the board")
+    if not beats or not _is_title(beats[-1]):
+        out.append("no title beat at the end")
+    return out
+
+
+def trim_intro(beats: list) -> list:
+    """Last resort when the rewrite still has too many lines: framing lines after the hook are dropped."""
+    out = list(beats)
+    for b in list(out[1:]):
+        if sum(1 for x in out if str(x.get("say") or "").strip()) <= INTRO_LINES:
+            break
+        if str(b.get("say") or "").strip() and FRAMING.search(b["say"]):
+            out.remove(b)
     return out
 
 

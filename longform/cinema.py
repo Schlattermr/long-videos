@@ -988,6 +988,19 @@ def clip_faults(mp4: Path) -> dict:
             "flicks": [int(i) + 2 for i in np.flatnonzero(bad)]}   # (frame numbers, from 1, of the frames that flick)
 
 
+def _bad_frames(frames_dir: Path, rng: tuple) -> list:
+    """Frame numbers in rng that are missing or don't decode."""
+    from PIL import Image
+    bad = []
+    for f in range(rng[0], rng[1] + 1):
+        try:
+            with Image.open(frames_dir / f"frame_{f:04d}.png") as im:
+                im.load()
+        except Exception:
+            bad.append(f)
+    return bad
+
+
 def render_shot(ep: Episode, s: dict) -> Path | None:
     """The whole animation rendered on this machine, finished and encoded to exactly the shot's frames."""
     from .segments import ENC
@@ -1008,8 +1021,15 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
         if runs[i].returncode:
             print(f"  {s['id']}: frames {rng[0]}-{rng[1]} failed; rendering them again", flush=True)
             runs[i] = one(rng)
+    for i, rng in enumerate(ranges):   # a frame that came back damaged would stop the encode there: its chunk again
+        if not runs[i].returncode and _bad_frames(frames_dir, rng):
+            print(f"  {s['id']}: frames {rng[0]}-{rng[1]} came back damaged; rendering them again", flush=True)
+            runs[i] = one(rng)
     r = next((x for x in runs if x.returncode), runs[-1])
     n = len(list(frames_dir.glob("frame_*.png")))
+    if not r.returncode and _bad_frames(frames_dir, (1, s["frames"])):
+        print(f"  {s['id']}: render failed: frames {_runs(_bad_frames(frames_dir, (1, s['frames'])))[:200]} are damaged", flush=True)
+        return None
     if r.returncode or n < s["frames"]:
         print(f"  {s['id']}: render failed ({n}/{s['frames']} frames): {(r.stderr or r.stdout)[-400:]}", flush=True)
         return None
@@ -1046,6 +1066,10 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
         if after["flicker"] > FLICKER_BAD:   # still flashing: worth one fix (the clip is kept meanwhile)
             (shot_dir / "render_faults.json").write_text(json.dumps({"blank": [], "flicker": after["flicker"], "flicks": after["flicks"]}))
     shutil.rmtree(frames_dir, ignore_errors=True)
+    if _frames(clip) != s["frames"]:   # never report a shot delivered that the splice will throw away
+        print(f"  {s['id']}: the clip came out {_frames(clip)} frames long, not {s['frames']}; not used", flush=True)
+        clip.unlink(missing_ok=True)
+        return None
     print(f"  {s['id']}: rendered {s['frames']} frames in {time.time() - t0:.0f}s "
           f"({(time.time() - t0) / s['frames']:.1f}s a frame)", flush=True)
     return clip

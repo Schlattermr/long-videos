@@ -296,3 +296,32 @@ def test_floorplan_is_current():
     from longform.segments import REMOTION, floorplan_hash
     plan = json.loads((REMOTION / "src" / "lowpoly" / "floorplan.json").read_text())
     assert plan.get("hash") == floorplan_hash(), "sets changed: run `node floorplan.mjs` (see segments.remotion_bundle)"
+
+
+def test_intro_shape_is_checked():
+    from longform.write import intro_faults, trim_intro
+    board = lambda *t: {"kind": "board", "items": [{"type": x} for x in t]}
+    good = [{"say": "Dollar Tree makes a fortune selling nothing over a dollar.", "shot": board("number")},
+            {"say": "But the strangest part is who pays for it.", "shot": board("note")},
+            {"say": "So how does a dollar store get rich?", "shot": board("note")},
+            {"say": "", "hold": 3.5, "shot": board("title")}]
+    assert intro_faults(good) == []
+    assert intro_faults([{"id": "intro", "say": "", "shot": {"kind": "scene"}}] + good) == []
+    framed = good[:2] + [{"say": "So we will read the file the way an investigator would.", "shot": board("note")}] + good[2:]
+    f = intro_faults(framed)
+    assert any("4 spoken lines" in x for x in f) and any("framing" in x for x in f)
+    assert intro_faults(trim_intro(framed)) == []
+    scene = [good[0], dict(good[1], shot={"kind": "scene"})] + good[2:]
+    assert any("3D scene" in x for x in intro_faults(scene))
+    assert any("title" in x for x in intro_faults(good[:3]))
+
+
+def test_damaged_or_missing_frames_are_found(tmp_path):
+    from PIL import Image
+    from longform.cinema import _bad_frames
+    for f in (1, 2, 3, 5):
+        Image.new("RGB", (64, 36), (f * 40, 0, 0)).save(tmp_path / f"frame_{f:04d}.png")
+    data = (tmp_path / "frame_0003.png").read_bytes()
+    (tmp_path / "frame_0003.png").write_bytes(data[: len(data) // 2])   # half-written
+    assert _bad_frames(tmp_path, (1, 5)) == [3, 4]
+    assert _bad_frames(tmp_path, (1, 2)) == []
