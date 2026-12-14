@@ -17,33 +17,35 @@ LOOKS = {
     "sunset":      {"grade": "sepia(.15) saturate(1.15)", "tint": "#ff9a5a", "tintK": .22, "vignette": "rgba(40,15,0,.45)",
                     "walls": ["#c9875a", "#d9a06b", "#b86b4a", "#e0b48a"], "floors": ["#6b4a33", "#7a5c44"], "board": "desk"},
     "noir":        {"grade": "grayscale(.5) contrast(1.06) brightness(1.12)", "tint": "#c0c6d4", "tintK": .25, "vignette": "rgba(0,0,0,.5)",
-                    "walls": ["#7a7a82", "#8a8a90", "#6a6a72"], "floors": ["#3a3a40", "#46464c"], "board": "cork"},
+                    "walls": ["#7a7a82", "#8a8a90", "#6a6a72"], "floors": ["#3a3a40", "#46464c"], "board": "concrete"},
     "teal_orange": {"grade": "saturate(1.2) hue-rotate(-6deg)", "tint": "#2a9d8f", "tintK": .18, "vignette": "rgba(0,25,30,.45)",
                     "walls": ["#2f6f73", "#e09a5a", "#3a7f7a", "#d98a4a"], "floors": ["#3a3530", "#2a3a3a"], "board": "blueprint"},
     "retro":       {"grade": "sepia(.3) saturate(1.1) contrast(.95)", "tint": "#e9c46a", "tintK": .2, "vignette": "rgba(40,25,5,.45)",
-                    "walls": ["#c9a24a", "#8a5a3a", "#6b8a5a", "#c96a4a"], "floors": ["#5a4030", "#6b5040"], "board": "cork"},
+                    "walls": ["#c9a24a", "#8a5a3a", "#6b8a5a", "#c96a4a"], "floors": ["#5a4030", "#6b5040"], "board": "kraft"},
     "clean":       {"grade": "", "tint": "", "tintK": 0, "vignette": "rgba(0,0,0,.35)",
-                    "walls": ["#e9e4da", "#d9dee6", "#e6e0d0", "#cfd8dc"], "floors": ["#9aa7b3", "#b8b0a0"], "board": "desk"},
+                    "walls": ["#e9e4da", "#d9dee6", "#e6e0d0", "#cfd8dc"], "floors": ["#9aa7b3", "#b8b0a0"], "board": "linen"},
     "neon":        {"grade": "saturate(1.35) contrast(1.08)", "tint": "#b04aff", "tintK": .22, "vignette": "rgba(20,0,35,.55)",
-                    "walls": ["#2a1f44", "#1f2a44", "#3a1f3a"], "floors": ["#15121f", "#1a1a2a"], "board": "slate"},
+                    "walls": ["#2a1f44", "#1f2a44", "#3a1f3a"], "floors": ["#15121f", "#1a1a2a"], "board": "felt"},
     "newsroom":    {"grade": "contrast(1.05) saturate(.9)", "tint": "#cfe0ff", "tintK": .15, "vignette": "rgba(0,10,25,.45)",
                     "walls": ["#8a96a8", "#a8b0bc", "#6a7688"], "floors": ["#4a5260", "#3a4250"], "board": "cork"},
 }
-# The boards' and diagrams' type and accent, per look: a headline font (cards, numbers, stamps), a handwriting
-# font (notes, captions) and an accent colour (stamps, key figures), with a lighter accent for dark boards. Every
-# episode used Anton, Caveat and red on the same board before: the charts all looked alike.
+# The boards' and diagrams' type and colour, per look: a headline font (cards, numbers, stamps), a handwriting
+# font (notes, captions), an accent colour (stamps, key figures) with a lighter one for dark boards, the paper the
+# cards are cut from (cream, white or newsprint) and the highlighter. Every episode used Anton, Caveat, red, cream
+# cards and yellow on the same green board before: the charts all looked alike.
 STYLE = {
-    "midnight":    ("Anton-Regular.ttf", "Caveat-Bold.woff2", "#c1272d", "#ff7466"),
-    "sunset":      ("BebasNeue-Regular.ttf", "PatrickHand-Regular.ttf", "#c2410c", "#ffa066"),
-    "noir":        ("FjallaOne-Regular.ttf", "Caveat-Bold.woff2", "#8b1a1a", "#ff8a7a"),
-    "teal_orange": ("FjallaOne-Regular.ttf", "PatrickHand-Regular.ttf", "#d4561c", "#ffab70"),
-    "retro":       ("BebasNeue-Regular.ttf", "Caveat-Bold.woff2", "#7a3008", "#f2b26b"),
-    "clean":       ("FjallaOne-Regular.ttf", "PatrickHand-Regular.ttf", "#1f4fa8", "#8fb8ff"),
-    "neon":        ("BebasNeue-Regular.ttf", "Caveat-Bold.woff2", "#b0186a", "#ff6fb5"),
-    "newsroom":    ("Anton-Regular.ttf", "PatrickHand-Regular.ttf", "#1f4fa8", "#7fb0ff"),
+    "midnight":    ("Anton-Regular.ttf", "Caveat-Bold.woff2", "#c1272d", "#ff7466", "paper", "rgba(255, 221, 51, .85)"),
+    "sunset":      ("BebasNeue-Regular.ttf", "PatrickHand-Regular.ttf", "#c2410c", "#ffa066", "paper", "rgba(255, 170, 90, .8)"),
+    "noir":        ("FjallaOne-Regular.ttf", "Caveat-Bold.woff2", "#8b1a1a", "#ff8a7a", "paper_news", "rgba(255, 221, 51, .85)"),
+    "teal_orange": ("FjallaOne-Regular.ttf", "PatrickHand-Regular.ttf", "#d4561c", "#ffab70", "paper", "rgba(120, 230, 170, .75)"),
+    "retro":       ("BebasNeue-Regular.ttf", "Caveat-Bold.woff2", "#7a3008", "#f2b26b", "paper", "rgba(255, 221, 51, .85)"),
+    "clean":       ("FjallaOne-Regular.ttf", "PatrickHand-Regular.ttf", "#1f4fa8", "#8fb8ff", "paper_white", "rgba(130, 200, 255, .7)"),
+    "neon":        ("BebasNeue-Regular.ttf", "Caveat-Bold.woff2", "#b0186a", "#ff6fb5", "paper_white", "rgba(255, 110, 190, .7)"),
+    "newsroom":    ("Anton-Regular.ttf", "PatrickHand-Regular.ttf", "#1f4fa8", "#7fb0ff", "paper_news", "rgba(255, 221, 51, .85)"),
 }
 # what's written straight onto each board surface (paper items stay dark ink)
-SURFACE_INK = {"cork": "#1d1b19", "desk": "#f4efe6", "slate": "#f0ece0", "blueprint": "#e6f0ff"}
+SURFACE_INK = {"cork": "#1d1b19", "desk": "#f4efe6", "slate": "#f0ece0", "blueprint": "#e6f0ff",
+               "kraft": "#1d1b19", "concrete": "#1d1b19", "felt": "#f0ece0", "linen": "#1d1b19"}
 
 
 def _h(*parts) -> int:
@@ -72,8 +74,8 @@ def look_for(slug: str, script: dict) -> dict:
 
 def style(look: dict) -> dict:
     """The look's type and accent, as board and diagram data."""
-    head, hand, accent, accent_dark = STYLE.get(look.get("name"), STYLE["midnight"])
-    return {"head_font": head, "hand_font": hand, "accent": accent, "accent_dark": accent_dark}
+    head, hand, accent, accent_dark, paper, hl = STYLE.get(look.get("name"), STYLE["midnight"])
+    return {"head_font": head, "hand_font": hand, "accent": accent, "accent_dark": accent_dark, "paper": paper, "highlight": hl}
 
 
 def dress(opts: dict, set_name: str, slug: str, look: dict) -> dict:

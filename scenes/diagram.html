@@ -125,7 +125,7 @@ const icon = (name, size, color) => ICONS[name] ? `<svg viewBox="0 0 48 48" widt
 const SURF = DATA.surface || "cork", SURF_INK = DATA.surface_ink || "#1d1b19";
 const DARKSURF = parseInt(SURF_INK.slice(1, 3), 16) > 128;   // slate, blueprint, desk: light ink on a dark board
 const INK = "#1d1b19", RED = DATA.accent || "#c1272d", MARK = DARKSURF ? (DATA.accent_dark || "#ff7466") : RED;
-const HL = "rgba(255, 221, 51, .85)";   // the boards' highlighter
+const HL = DATA.highlight || "rgba(255, 221, 51, .85)";   // the boards' highlighter
 // pushpin colours (one per step of a flow)
 const PINS = ["#d62828", "#f2b705", "#2a9d8f", "#3a6fd8", "#8e5cc8", "#3f9b4f"];
 const rnd = s => { const x = Math.sin(s * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };   // the same every frame
@@ -156,8 +156,10 @@ function counter(text) {
   const m = /\d[\d,]*\.?\d*/.exec(s); if (!m) return null;
   const raw = m[0].replace(/\.$/, ""), num = parseFloat(raw.replace(/,/g, "")), dec = (raw.split(".")[1] || "").length;
   if (!isFinite(num)) return null;
+  // a one-digit whole amount ($1B, 8 stores) counts in tenths, or it would sit on 0 and jump to the end
+  const step = dec === 0 && num < 10 && num > 0 ? 1 : dec;
   return u => {
-    let v = (num * u).toFixed(dec);
+    let v = (num * u).toFixed(u >= 1 ? dec : step);
     if (raw.includes(",")) v = Number(v).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
     return s.slice(0, m.index) + v + s.slice(m.index + raw.length);
   };
@@ -513,6 +515,11 @@ function camera(b, view, EV, box, top) {
     return { x, y, z };
   };
   EV = EV.filter(e => e[0] >= b.start - .01).sort((x, y) => x[0] - y[0]);
+  const hits = EV.map(e => e[0]);
+  // the camera sets off a little before each thing lands, so it is there when it does (setting off on
+  // the landing left the newest card half out of frame for its first second)
+  const LEAD = .4;
+  EV = EV.map(e => [Math.max(b.start + .05, e[0] - LEAD), ...e.slice(1)]);
   const last = EV.length ? EV[EV.length - 1][0] : b.start;
   const back = Math.max(b.start + .2, Math.min(Math.max(last + 1.3, b.start + (b.end - b.start) * .7), b.end - MOVE - .2));
   // no long stretch with nothing moving: in a gap between things landing, the camera drifts on toward
@@ -541,7 +548,6 @@ function camera(b, view, EV, box, top) {
     }
     return c;
   };
-  const hits = EV.map(e => e[0]);
   UPDATES.push(t => {
     const c = at(t);
     // never still: a slow push through the beat, and a small kick each time something lands
@@ -779,13 +785,31 @@ function buildWeb(b, i) {
   const all = union(i, "nodes", n => n.id), mine = new Map((b.nodes ?? []).map(n => [n.id, n]));
   const centre = runOf(i).map(x => x.center).find(Boolean);
   const cx = W / 2, cy = (top + H) / 2 + 10;
-  const ring = all.filter(n => n.id !== centre), pos = {};
+  let ring = all.filter(n => n.id !== centre);
+  const pos = {};
   if (centre && all.some(n => n.id === centre)) pos[centre] = [cx, cy];
   const RX = centre ? 640 : 560, RY = centre ? (H - top) / 2 - 150 : (H - top) / 2 - 170;
-  ring.forEach((n, k) => {
-    const a = ring.length === 1 ? 0 : ring.length === 2 && !centre ? Math.PI * k : -Math.PI / 2 + k * 2 * Math.PI / ring.length + (ring.length % 2 ? 0 : Math.PI / ring.length);
-    pos[n.id] = [cx + Math.cos(a) * RX, cy + Math.sin(a) * RY];
-  });
+  const angle = (k, m, off) => (m === 1 ? 0 : m === 2 && !centre ? Math.PI * k : -Math.PI / 2 + k * 2 * Math.PI / m + (m % 2 ? 0 : Math.PI / m)) + off;
+  {   // the ring's order and turn: cards joined by a string sit near each other, and no string between two
+      // outer cards runs across the middle card (a string from pin to pin over the centre read as a tangle)
+    const links = runOf(i).flatMap(x => x.strings ?? []), m = ring.length;
+    const pairs = links.map(l => [ring.findIndex(n => n.id === l.from), ring.findIndex(n => n.id === l.to)]).filter(([a, z]) => a >= 0 && z >= 0 && a !== z);
+    if (pairs.length && m >= 2 && m <= 7) {
+      const pinAt = (k, off) => { const a = angle(k, m, off); return [cx + Math.cos(a) * RX, cy + Math.sin(a) * RY - 140]; };
+      const crosses = (p, q) => { if (!centre) return 0; for (let u = .1; u < .95; u += .05) {
+        const x = lerp(p[0], q[0], u), y = lerp(p[1], q[1], u); if (Math.abs(x - cx) < 200 && y > cy - 200 && y < cy + 160) return 1; } return 0; };
+      const cost = (o, off) => { const at = []; o.forEach((r, k) => at[r] = k); return pairs.reduce((s, [a, z]) => {
+        const d = Math.abs(at[a] - at[z]); return s + Math.min(d, m - d) ** 2 + 100 * crosses(pinAt(at[a], off), pinAt(at[z], off)); }, 0); };
+      const offs = centre && m > 1 ? [0, 1, -1, 2, -2, 3].map(k => k * Math.PI / 6) : [0];
+      let best = [...Array(m).keys()], bo = 0, bc = cost(best, 0);
+      const perm = (o, rest) => { if (!rest.length) { for (const off of offs) { const c = cost(o, off); if (c < bc - 1e-9) { bc = c; best = o; bo = off; } } return; }
+        rest.forEach((r, k) => perm([...o, r], rest.filter((_, j) => j !== k))); };
+      perm([0], [...Array(m).keys()].slice(1));   // the first card stays first (the turn covers the rest)
+      ring = best.map(k => ring[k]);
+      ring.forEach((n, k) => { const a = angle(k, m, bo); pos[n.id] = [cx + Math.cos(a) * RX, cy + Math.sin(a) * RY]; });
+    }
+  }
+  ring.forEach((n, k) => { if (!pos[n.id]) { const a = angle(k, ring.length, 0); pos[n.id] = [cx + Math.cos(a) * RX, cy + Math.sin(a) * RY]; } });
   const cards = {};
   const strUnder = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);   // strings no route keeps off a card
   const strLayer = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);   // strings: under the tags, over the cards
@@ -1193,7 +1217,10 @@ function buildSheet(b, i) {
       } else { refs.forEach(f => f.style.opacity = 0); bar.textContent = t >= r.at ? r.value : ""; }
     } else { sel.style.opacity = 0; refs.forEach(f => f.style.opacity = 0); bar.textContent = ""; }
   });
-  const EV = rows.map(r => { const c = cells.find(c => c.r0.label + "|" + c.r0.value === r.label + "|" + r.value); return [r.at - (r.formula ? .95 : .4), SX + SW / 2, FY + (r.formula ? c.y / 2 : c.y), r.mark === "answer" ? 1.25 : 1.08]; });
+  // the camera keeps column B (the numbers, and the ring round the answer) in frame however far it pushes in
+  const aimX = z => Math.max(SX + SW / 2, SX + SW + 70 - (W / 2 / (z * 1.14) - 16));
+  const EV = rows.map(r => { const c = cells.find(c => c.r0.label + "|" + c.r0.value === r.label + "|" + r.value), z = r.mark === "answer" ? 1.25 : 1.08;
+    return [r.at - (r.formula ? .55 : 0), aimX(z), FY + (r.formula ? c.y / 2 : c.y), z]; });
   camera(b, view, EV, [SX, FY, SX + SW, FY + 156 + all.length * RH], top);
 }
 

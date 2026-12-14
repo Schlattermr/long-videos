@@ -641,13 +641,19 @@ def styled(html: str, data: dict) -> str:
     return html
 
 
+def copy_paper(data: dict, proj: Path) -> None:
+    """The look's card paper (cream, white or newsprint), as the assets/paper.jpg the pages use."""
+    src = SCENES / "assets" / f"{data.get('paper') or 'paper'}.jpg"
+    shutil.copy(src if src.exists() else SCENES / "assets" / "paper.jpg", proj / "assets" / "paper.jpg")
+
+
 def render_board(ep: Episode, seg: dict, out: Path, print_png: Path | None) -> Path:
     data, files = board_data(ep, seg, print_png)
     proj = out.with_suffix("")
     shutil.rmtree(proj, ignore_errors=True)
     (proj / "assets" / "photos").mkdir(parents=True)
-    for f in ("cork.jpg", "paper.jpg", "desk.jpg", "slate.jpg", "blueprint.jpg"):
-        shutil.copy(SCENES / "assets" / f, proj / "assets" / f)
+    shutil.copy(SCENES / "assets" / f"{data['surface']}.jpg", proj / "assets" / f"{data['surface']}.jpg")
+    copy_paper(data, proj)
     shutil.copytree(SCENES / "assets" / "fonts", proj / "assets" / "fonts")
     shutil.copy(ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", proj / "assets" / "gsap.min.js")
     for name, src in files.items():
@@ -1181,8 +1187,8 @@ def render_diagram(ep: Episode, seg: dict, out: Path) -> Path:
     shutil.rmtree(proj, ignore_errors=True)
     (proj / "assets").mkdir(parents=True)
     shutil.copytree(SCENES / "assets" / "fonts", proj / "assets" / "fonts")
-    for f in ("paper.jpg", f"{data['surface']}.jpg"):
-        shutil.copy(SCENES / "assets" / f, proj / "assets" / f)
+    shutil.copy(SCENES / "assets" / f"{data['surface']}.jpg", proj / "assets" / f"{data['surface']}.jpg")
+    copy_paper(data, proj)
     for name, src in data["files"].items():   # the web's photos
         (proj / "assets" / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(src, proj / "assets" / name)

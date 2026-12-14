@@ -264,3 +264,27 @@ def test_looks_rotate_least_recently_used(tmp_path, monkeypatch):
         st = looks.style({"name": name})
         for f in (st["head_font"], st["hand_font"]):
             assert (looks.Path(__file__).resolve().parents[1] / "scenes" / "assets" / "fonts" / f).exists() if hasattr(looks, "Path") else True
+
+
+def test_every_look_has_its_own_board_and_working_assets():
+    from longform import looks
+    from longform.config import ROOT
+    boards = [v["board"] for v in looks.LOOKS.values()]
+    assert len(set(boards)) == len(boards)   # no two looks share a board surface
+    for name, lk in looks.LOOKS.items():
+        assert lk["board"] in looks.SURFACE_INK
+        assert (ROOT / "scenes" / "assets" / f"{lk['board']}.jpg").exists()
+        st = looks.style({"name": name})
+        assert (ROOT / "scenes" / "assets" / f"{st['paper']}.jpg").exists()
+        for f in (st["head_font"], st["hand_font"]):
+            assert (ROOT / "scenes" / "assets" / "fonts" / f).exists()
+        assert st["highlight"].startswith("rgba(")
+
+
+def test_copy_paper_uses_the_looks_paper(tmp_path):
+    from longform import segments
+    (tmp_path / "assets").mkdir()
+    segments.copy_paper({"paper": "paper_news"}, tmp_path)
+    assert (tmp_path / "assets" / "paper.jpg").read_bytes() == (segments.SCENES / "assets" / "paper_news.jpg").read_bytes()
+    segments.copy_paper({"paper": "nonsense"}, tmp_path)   # an unknown paper falls back to the cream one
+    assert (tmp_path / "assets" / "paper.jpg").read_bytes() == (segments.SCENES / "assets" / "paper.jpg").read_bytes()
