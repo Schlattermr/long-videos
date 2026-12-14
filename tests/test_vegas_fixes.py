@@ -1,3 +1,4 @@
+import pytest
 """Fixes from the Las Vegas episode's review: no long empty waits on boards and graphics, no stand-in caption for a
 missing photo after a repair, and a picture with nothing in it caught by its edges.
 
@@ -152,3 +153,32 @@ def test_a_flashing_shot_whose_fix_fails_keeps_its_smoothed_clip(tmp_path, monke
     monkeypatch.setattr(cinema, "_call", limit)
     assert cinema._remake(ep, {"id": "s01", "frames": 90}, "", shot_dir, None, False)
     assert clip.read_bytes() == before and (shot_dir / "build.py").read_text() == "x = 1\n"
+
+
+def test_visual_check_skips_punches_and_recaps(monkeypatch):
+    from longform import visual_check as vc
+    segs = [{"kind": "diagram", "start": 10.0, "end": 30.0, "beats": []},
+            {"kind": "board", "start": 30.0, "end": 50.0,
+             "beats": [("b1", {"shot": {"recap": True}}, {})]},
+            {"kind": "board", "start": 50.0, "end": 60.0, "beats": [("b2", {"shot": {}}, {})]}]
+    monkeypatch.setattr(vc.segments, "plan_segments", lambda ep: segs)
+    monkeypatch.setattr(vc.segments, "diagram_data",
+                        lambda ep, seg: {"beats": [{"punches": [{"at": 6.0, "until": 8.0}]}]})
+    avoid = vc._deliberate(None)
+    assert avoid == [(15.7, 18.6), (46.0, 50.0)]
+    # a beat whose usual frame (17.4) lands on the punch looks just before it instead
+    assert vc._check_time(10.0, 8.0, avoid) == pytest.approx(15.6)
+    # the last board beat, usually looked at 0.6 s before the end, looks before the recap
+    assert vc._check_time(40.0, 10.0, avoid) == pytest.approx(45.8)
+    # a beat that is all recap isn't looked at
+    assert vc._check_time(47.0, 3.0, avoid) is None
+    # an ordinary beat is unchanged
+    assert vc._check_time(50.0, 10.0, avoid) == pytest.approx(59.4)
+
+
+def test_visual_check_runs_when_punch_times_fail(monkeypatch):
+    from longform import visual_check as vc
+    def boom(ep):
+        raise FileNotFoundError("timing.json")
+    monkeypatch.setattr(vc.segments, "plan_segments", boom)
+    assert vc._deliberate(None) == []

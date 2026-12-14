@@ -26,7 +26,7 @@ Settings (environment / repository variables):
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 3)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
   CINEMA_BUILDERS    shots Claude builds at once (default 3)
-  CINEMA_GPUS        Blender runs at once, each on its own GPU at Modal (default 6). Every Blender run goes
+  CINEMA_GPUS        Blender runs at once, each on its own GPU at Modal (default 10, the Starter plan's limit). Every Blender run goes
                      to Modal (blender/modal_render.py, deployed first; needs MODAL_TOKEN_ID/MODAL_TOKEN_SECRET)
   CINEMA_MINUTES     a time budget: no new shot is started in its last 45 minutes, and a usage limit is not
                      waited out past it; shots not built are set aside ("deferred") for the next job to
@@ -506,7 +506,7 @@ def _apply_edits(script: str, text: str) -> str | None:
 
 
 # Each Blender run gets its own GPU at Modal, CINEMA_GPUS at once.
-GPU = threading.Semaphore(max(1, int(os.getenv("CINEMA_GPUS") or 6)))
+GPU = threading.Semaphore(max(1, int(os.getenv("CINEMA_GPUS") or 10)))
 
 
 class _OutOfTime(Exception):

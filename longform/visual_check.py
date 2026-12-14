@@ -110,21 +110,58 @@ def _in_group(ep: Episode, group: list | None) -> set | None:
     return {bid for n in group if n < len(segs) for bid, _, _ in segs[n]["beats"]}
 
 
+PUNCH_PAD = (0.3, 0.6)   # a punch line fades in a little before its word and out after it
+RECAP_S = 4.0            # the board's recap pull-back takes up at most the segment's last 4 s
+
+
+def _deliberate(ep: Episode) -> list:
+    """[(start, end)] in episode time where the picture is meant to look odd: a punch line in big type
+    over a dimmed graphic, or the board pulling back to a recap of tiny cards. A frame taken there reads as
+    covered or unreadable to the judge, and its repair (a "plain version") can't change it."""
+    out = []
+    try:
+        for seg in segments.plan_segments(ep):
+            if seg["kind"] == "diagram":
+                for b in segments.diagram_data(ep, seg)["beats"]:
+                    for p in b.get("punches", []):
+                        out.append((seg["start"] + p["at"] - PUNCH_PAD[0], seg["start"] + p["until"] + PUNCH_PAD[1]))
+            elif seg["kind"] == "board" and any((b.get("shot") or {}).get("recap") for _, b, _ in seg["beats"]):
+                out.append((seg["end"] - RECAP_S, seg["end"]))
+    except Exception as e:   # the check still runs, on the usual frames
+        print(f"visual check: punch and recap times not found ({e})")
+    return out
+
+
+def _check_time(start: float, sec: float, avoid: list):
+    """When in a beat to look: late, once what comes on has come on (not mid-count), but outside a punch
+    or recap. None: the beat is all punch or recap."""
+    at = start + max(min(sec * 0.8, sec - 0.4), sec - 0.6, 0)
+    floor = start + min(sec * 0.3, 1.5)
+    while at >= floor - 1e-9:
+        if not any(a <= at <= b for a, b in avoid):
+            return at
+        at = round(at - 0.2, 3)
+    return None
+
+
 def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | None = None) -> list:
-    """[{id, time, file, say, meant}] one per beat, 0.6 s before its end (only: just these beats)."""
+    """[{id, time, file, say, meant}] one per beat, about 0.6 s before its end and clear of punch lines
+    and recaps (only: just these beats)."""
     from .package import _visual, screen_texts
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     srcs = _sources(ep, group)
     folder = ep.path("build", "check")
     folder.mkdir(parents=True, exist_ok=True)
     out = []
+    avoid = _deliberate(ep)
     for k, t in enumerate(ep.load("timeline.json")):
         if only is not None and t["id"] not in only:
             continue
         beat = beats.get(t["id"]) or {}
         shot = beat.get("shot") or {}
-        # (late, once what comes on in the beat has come on and stopped counting: not mid-count)
-        at = t["start"] + max(min(t["seconds"] * 0.8, t["seconds"] - 0.4), t["seconds"] - 0.6, 0)
+        at = _check_time(t["start"], t["seconds"], avoid)
+        if at is None:
+            continue
         f = folder / f"{tag}{k:03d}.jpg"
         video, local = _at(srcs, at)
         if video is None or not _frame(video, local, f):
