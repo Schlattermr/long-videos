@@ -9,6 +9,7 @@ import tempfile
 os.environ.setdefault("EPISODES_DIR", tempfile.mkdtemp(prefix="eps-"))
 
 import numpy as np  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
 from longform import cinema, segments, visual_check  # noqa: E402
 
@@ -115,3 +116,39 @@ def test_preview_finds_flicker(tmp_path, monkeypatch):
         return a
     r = _fake_preview(tmp_path, monkeypatch, flick)
     assert not r["blank"] and r["why"].startswith("flicker")
+
+
+def _render_flicker(tmp_path, monkeypatch, frames=90):
+    """render_shot on a fake Blender run whose top band jumps between two brightnesses every frame."""
+    import subprocess
+    from PIL import Image
+    ep = SimpleNamespace(dir=tmp_path)
+    shot_dir = tmp_path / "cinema" / "s01"
+    shot_dir.mkdir(parents=True)
+
+    def run(sd, mode, out, frame=0, timeout=0, frames=(), extra=None):
+        for f in range(frames[0], frames[1] + 1):
+            a = _scene(f % 40).astype(np.uint8)
+            a[0:60, :] = 70 if f % 2 else 110
+            Image.fromarray(a).resize((1920, 1080)).save(out.replace("####", f"{f:04d}") + ".png")
+        return subprocess.CompletedProcess([], 0, "", "")
+    monkeypatch.setattr(cinema, "run_blender", run)
+    return ep, shot_dir, cinema.render_shot(ep, {"id": "s01", "frames": frames})
+
+
+def test_smoothing_flicker_keeps_every_frame(tmp_path, monkeypatch):
+    _, shot_dir, clip = _render_flicker(tmp_path, monkeypatch)
+    assert clip is not None and cinema._frames(clip) == 90   # (two to four frames short, and the splice threw it away)
+
+
+def test_a_flashing_shot_whose_fix_fails_keeps_its_smoothed_clip(tmp_path, monkeypatch):
+    ep, shot_dir, clip = _render_flicker(tmp_path, monkeypatch)
+    (shot_dir / "build.py").write_text("x = 1\n")
+    (shot_dir / "render_faults.json").write_text('{"blank": [], "flicker": 0.5, "flicks": [3, 4]}')
+    before = clip.read_bytes()
+    monkeypatch.setattr(cinema, "_brief", lambda *a, **k: "brief")
+    def limit(*a, **k):
+        raise cinema._OutOfTime("usage limit")
+    monkeypatch.setattr(cinema, "_call", limit)
+    assert cinema._remake(ep, {"id": "s01", "frames": 90}, "", shot_dir, None, False)
+    assert clip.read_bytes() == before and (shot_dir / "build.py").read_text() == "x = 1\n"

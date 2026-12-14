@@ -765,6 +765,7 @@ def finish_filter(shot_dir: Path) -> str:
 BLANK_S = 1.0     # this long with nothing in the picture (one flat colour, or black) and the shot is not used
 EMPTY = 0.0005    # a frame with sharp edges on fewer than this share of its pixels shows nothing
 FLICKER = 0.04    # this share of frames with a patch of the picture flicking bright-dark-bright: smoothed
+FLICKER_BAD = 0.08   # still this much after smoothing: the shot gets one fix and one more render, if there's time
 
 
 def _edges(a):
@@ -867,12 +868,21 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
         shutil.rmtree(frames_dir, ignore_errors=True)
         return None
     if faults["flicker"] > FLICKER:   # a temporal median takes out a flick that lasts a frame or two; slow moves keep
+        # (tmedian drops `radius` frames at each end: the ends are held first, or the clip comes out short and
+        # is thrown away at the splice, as three shots of the Dollar Tree episode were)
+        after = faults
         for radius in (1, 2):
-            encode(f"tmedian=radius={radius},")
-            after = clip_faults(clip)["flicker"]
-            print(f"  {s['id']}: flicker in {faults['flicker']:.0%} of frames; smoothed (radius {radius}): {after:.0%}", flush=True)
-            if after <= FLICKER:
+            encode(f"tpad=start={radius}:start_mode=clone:stop={radius}:stop_mode=clone,tmedian=radius={radius},")
+            if _frames(clip) != s["frames"]:   # never trade the shot for the smoothing
+                print(f"  {s['id']}: smoothing changed the clip's length; used without it", flush=True)
+                encode("")
                 break
+            after = clip_faults(clip)
+            print(f"  {s['id']}: flicker in {faults['flicker']:.0%} of frames; smoothed (radius {radius}): {after['flicker']:.0%}", flush=True)
+            if after["flicker"] <= FLICKER:
+                break
+        if after["flicker"] > FLICKER_BAD:   # still flashing: worth one fix (the clip is kept meanwhile)
+            (shot_dir / "render_faults.json").write_text(json.dumps({"blank": [], "flicker": after["flicker"], "flicks": after["flicks"]}))
     shutil.rmtree(frames_dir, ignore_errors=True)
     print(f"  {s['id']}: rendered {s['frames']} frames in {time.time() - t0:.0f}s "
           f"({(time.time() - t0) / s['frames']:.1f}s a frame)", flush=True)
@@ -880,30 +890,50 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
 
 
 RENDERED = MOTION.replace("Every frame of build.py's shot was rendered at low resolution, and the motion has a fault the still test\nframes can't show:",
-                          "build.py's shot was rendered in full, and part of it shows nothing:")
+                          "build.py's shot was rendered in full, and it has a fault:")
 
 
 def _remake(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage, wait: bool) -> bool:
-    """A full render that came out blank gets one more go: Claude is shown which frames went blank and fixes
-    build.py; the fix is tested (stills and the whole-shot preview) and rendered again. False: not fixed
-    (its beats keep their normal visuals)."""
+    """A full render that came out blank, or still flashing after smoothing, gets one more go: Claude is shown
+    which frames are wrong and fixes build.py; the fix is tested (stills and the whole-shot preview) and rendered
+    again. A flashing shot keeps its smoothed clip unless the new one is better. True: there is a clip to use."""
     faults = json.loads((shot_dir / "render_faults.json").read_text())
+    blank = bool(faults["blank"])
     why = "\n".join(f"frames {int(t * FPS) + 1}-{int((t + d) * FPS)} ({d:.1f} s) show nothing: one flat colour"
                     for t, d in faults["blank"])
+    if not blank:
+        why = (f"flicker: a patch of the picture jumps bright and straight back, again and again, in {faults['flicker']:.0%} "
+               f"of frames ({_runs(faults['flicks'])[:300]}), even after smoothing (surfaces at the same depth fighting, "
+               f"a light or emission changing frame to frame, a hot spot that comes and goes as the camera moves)")
+    clip, kept = shot_dir / "clip.mp4", shot_dir / "clip.kept.mp4"
+    if not blank:
+        shutil.copy(clip, kept)
     script = (shot_dir / "build.py").read_text(encoding="utf-8")
-    print(f"  {s['id']}: asking for a fix of the blank render", flush=True)
-    reply = _call(f"{_brief(ep, s, recipe)}\n\n" + RENDERED.format(why=why, script=script), shot_dir, False, usage, wait)
-    fixed = _apply_edits(script, reply or "")
-    if fixed:
-        (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
-        if test(shot_dir, s["frames"], 90)["ok"]:
-            m = preview(shot_dir, s["frames"], 90)
-            if m is None or not m["blank"]:
-                if render_shot(ep, s):
-                    return True
-    print(f"  {s['id']}: the blank render could not be fixed; its beats keep their normal visuals", flush=True)
-    (shot_dir / "build.py").write_text(script, encoding="utf-8")
-    return False
+    print(f"  {s['id']}: asking for a fix of the {'blank' if blank else 'flashing'} render", flush=True)
+    new = None
+    try:
+        reply = _call(f"{_brief(ep, s, recipe)}\n\n" + RENDERED.format(why=why, script=script), shot_dir, False, usage, wait)
+        fixed = _apply_edits(script, reply or "")
+        if fixed:
+            (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
+            if test(shot_dir, s["frames"], 90)["ok"]:
+                m = preview(shot_dir, s["frames"], 90)
+                if m is None or not m["blank"]:
+                    new = render_shot(ep, s)
+    except Exception as e:   # (a usage limit or a failed run included: the shot is no worse off than before)
+        print(f"  {s['id']}: the fix could not be made ({type(e).__name__}: {str(e)[:200]})", flush=True)
+    finally:
+        better = new is not None and (blank or clip_faults(new)["flicker"] < faults["flicker"])
+        if better:
+            print(f"  {s['id']}: fixed and rendered again", flush=True)
+        else:
+            (shot_dir / "build.py").write_text(script, encoding="utf-8")
+            if not blank:   # the smoothed clip from before stays
+                shutil.copy(kept, clip)
+            print(f"  {s['id']}: the fix didn't help; " + ("its beats keep their normal visuals" if blank
+                                                            else "the smoothed clip from before is used"), flush=True)
+        kept.unlink(missing_ok=True)
+    return better or not blank
 
 
 class _Usage:
@@ -1098,10 +1128,10 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         t0 = time.time()
         try:
             entry["ok"] = bool(render_shot(ep, s))
-            # a render that went blank anyway: one fix and one more render, if there's time
-            if not entry["ok"] and (shot_dir / "render_faults.json").exists() and not stop.is_set() and not _past(45):
-                entry["ok"] = entry["remade"] = _remake(ep, s, recipes.get(s.get("recipe", "").lower(), ""),
-                                                        shot_dir.resolve(), usage, wait_for_limits)
+            # a render that went blank anyway, or still flashes after smoothing: one fix and one more render, if there's time
+            if (shot_dir / "render_faults.json").exists() and not stop.is_set() and not _past(45):
+                entry["remade"] = True
+                entry["ok"] = _remake(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(), usage, wait_for_limits)
                 entry["cost_usd_equivalent"] = round(usage.cost, 3)
         except _OutOfTime:
             entry["ok"] = False
