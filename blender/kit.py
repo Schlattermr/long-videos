@@ -506,6 +506,19 @@ def check_frame(objs=None, margin: float = 0.04) -> list:
                 if blocked >= 4 and (o.name, "hid") not in seen:
                     problems.append({"object": o.name, "frame": f, "problem": f"hidden behind {by}"})
                     seen.add((o.name, "hid"))
+    # still coming on in the last 0.4 s: the shot cuts away mid-reveal, before it can be read (a text that
+    # leaves at the end, down to nothing, is meant)
+    late = max(1, FRAMES - 12)
+    for o in (objs or []) + _labels:
+        if o.name not in bpy.data.objects:
+            continue
+        s.frame_set(FRAMES)
+        end = max(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).scale)
+        s.frame_set(late)
+        before = max(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).scale)
+        if end > 1e-4 and before < .9 * end:
+            problems.append({"object": o.name, "frame": late, "problem": "still appearing in the last 0.4 s: "
+                             "it comes on too late to be read before the cut"})
     s.frame_set(1)
     print("IN_FRAME_CHECK", json.dumps(problems) if problems else "all inside the frame and in view", flush=True)
     return problems

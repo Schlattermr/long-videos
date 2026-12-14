@@ -472,6 +472,9 @@ a white table, pale text on a pale wall), a place where someone acts (a podium, 
 the narration has someone there. Taste is not a fault: the amount of haze, a slightly different angle, colours a little off the
 brief, small spacing. Leave all of that alone.{earlier}
 - No such fault: reply with exactly: OK
+- The shot doesn't show what the narration says, and no edit could make it (it shows another thing altogether,
+  or a mood where the line names a thing): reply with exactly OFF TOPIC, then one line saying why. The shot is
+  dropped and the episode's own picture stays: better than a shot that leaves the viewer wondering why it's there.
 - Otherwise reply with edits to build.py, as one or more blocks of
 <<<<<<< SEARCH
 (lines copied exactly from build.py)
@@ -1025,6 +1028,8 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             if reply is None:
                 return True, "review failed; the shot as it was is used", n
             print(f"  {s['id']} look {n}: {reply.strip().splitlines()[0][:160] if reply.strip() else '(empty)'}", flush=True)
+            if reply.strip().upper().startswith("OFF TOPIC"):
+                return False, "off topic: " + re.sub(r"\s+", " ", reply.strip()[9:]).strip(" :-")[:200], n
             if reply.strip().upper().startswith("OK"):
                 # the stills look right: now the motion, every frame at low resolution
                 m = preview(shot_dir, s["frames"], n)

@@ -1647,7 +1647,8 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
   // the camera: pushes in on the first map, flies (pulling back a little) from one map beat to the next
   const KEYS = [];
   views.forEach((v, k) => {
-    const prev = k && views[k - 1].i === v.i - 1 ? views[k - 1].view : null;   // the beat before was a map too
+    // the beat before was a map too: start from where its drift ended (from its framing, the map jumped at the cut)
+    const prev = k && views[k - 1].i === v.i - 1 ? (views[k - 1].end ?? views[k - 1].view) : null;
     const t0 = v.b.start;
     if (!prev) KEYS.push([t0, { ...v.view, z: v.view.z * .82 }], [t0 + 1.6, v.view]);
     else {
@@ -1658,7 +1659,8 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
     // then it keeps moving for the whole beat: a slow push and a sideways drift (a 4% push over ten seconds
     // read as a frozen map); the longer the beat, the further it goes
     const hold = Math.max(0, v.b.end - t0 - 1.6), go = Math.min(1, hold / 8);
-    KEYS.push([Math.max(t0 + 1.7, v.b.end), { ...v.view, x: v.view.x + (k % 2 ? -1 : 1) * W * .05 * go / v.view.z, z: v.view.z * (1 + .14 * go) }]);
+    v.end = { ...v.view, x: v.view.x + (k % 2 ? -1 : 1) * W * .05 * go / v.view.z, z: v.view.z * (1 + .14 * go) };
+    KEYS.push([Math.max(t0 + 1.7, v.b.end), v.end]);
   });
   KEYS.sort((a, b) => a[0] - b[0]);
   const camAt = t => {
