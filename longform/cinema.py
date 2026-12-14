@@ -443,14 +443,57 @@ TOOLKIT (blender/kit.py)
 Font roles for kit.text(font=...): title, serif, ui, display, heavy, tall, hand, type."""
 
 
+def _word_frames(ep: Episode, s: dict) -> str:
+    """When each word of the shot's narration is said, as a frame of the shot ("Dollar 1, Tree 8, ...")."""
+    try:
+        timing = ep.load("audio/timing.json")
+        starts = {t["id"]: t["start"] for t in ep.load("timeline.json")}
+    except Exception:
+        return ""
+    out = []
+    for bid in s.get("beats") or []:
+        for w, at in (timing.get(bid) or {}).get("words") or []:
+            if bid in starts:
+                f = round((starts[bid] + at - s["start"]) * FPS) + 1
+                if 1 <= f <= s["frames"]:
+                    out.append(f"{w} {f}")
+    return ", ".join(out)
+
+
+def _palette(ep: Episode) -> str:
+    """The episode's look, as a suggestion for the shot's palette."""
+    try:
+        from .looks import look_for, style
+        lk = look_for(ep.slug, ep.load("script.json"))
+        lk = {**lk, **style(lk)}
+    except Exception:
+        return ""
+    bits = [f"the boards are {lk['board']}", f"walls {', '.join(lk['walls'][:3])}"]
+    if lk.get("tint"):
+        bits.append(f"light tint {lk['tint']}")
+    if lk.get("accent"):
+        bits.append(f"accent {lk['accent']}")
+    return f"'{lk['name']}': " + "; ".join(bits)
+
+
 def _brief(ep: Episode, s: dict, recipe: str) -> str:
     frames = s["frames"]
+    words = _word_frames(ep, s)
+    palette = _palette(ep)
     ref = ep.dir / "cinema" / s["id"] / "reference.png"
     return f"""SHOT: {frames} frames ({frames / FPS:.1f} s) at 30 fps, under this narration:
 "{s['say']}"
 
 BRIEF
 {s['brief']}
+{f"""
+WHEN EACH WORD IS SAID (word, then the frame of this shot):
+{words}
+Bring each piece of text on as its words are said (up to half a second before, never seconds early), so the
+viewer reads what they hear; anything the narration doesn't say comes on in the first second.""" if words else ""}
+{f"""
+THE EPISODE'S LOOK {palette}. A suggestion, not a rule: lean the shot's palette and light toward it where it
+suits the brief, so the 3D shots sit with the rest of the episode.""" if palette else ""}
 
 {f"REFERENCE: {ref} is the agreed look (made by an image model, so it has no text). Read it, then match its composition, light and palette, and add the brief's text yourself." if ref.exists() else "No reference image: build to the brief."}
 {f"PHOTOS: the episode's photos are in {ep.dir / 'media'}, if the brief needs a real photo on a print or screen (kit.image_plane / kit.sheet(image=...))." if (ep.dir / 'media').exists() else ""}
@@ -461,7 +504,8 @@ WRITE = """Write build.py for this shot. Reply with the whole script in one ```p
 
 REVIEW = """Here is build.py and its test: {sheet} shows the hero frame {mid} on top, and frames {rest} below it in
 order (left to right, top row first), so you can see how the shot moves.{refline} In-frame check (text it lists as
-cut off or hidden is a fault to fix: move the text, the camera or what stands in front): {check}
+cut off, hidden, coming on too late or seconds early, misspelled, with an invented figure or a character its font lacks is a fault to
+fix): {check}
 
 This is look {look} of {looks}. The aim is a shot good enough to air, not a perfect one. Only a fault a viewer would
 notice and mind is worth an edit: a word misspelled or unreadable, the subject missing, cut off or tiny, a black or
@@ -598,11 +642,105 @@ def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
     cam = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("CAMERA_CHECK ")), "")
     if cam.startswith("["):   # stretches where the camera sees nothing: the shot would render as a flat colour
         check += "\nCAMERA: " + "; ".join(f"frames {p['from']}-{p['to']}: {p['why']}" for p in json.loads(cam))
+    texts = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("TEXTS_ON_SCREEN ")), "")
+    if texts and (shot_dir / "words.json").exists():
+        try:
+            faults = text_faults(json.loads(texts), json.loads((shot_dir / "words.json").read_text()))
+        except Exception as e:   # a check that can't run never fails the shot
+            faults = []
+            print(f"  text check not run ({type(e).__name__}: {e})", flush=True)
+        if faults:
+            check += "\nTEXT: " + "; ".join(faults)
     missing = [f for f in frames if not Path(str(pattern).replace("####", f"{f:04d}")).exists()]
     if r.returncode or missing:
         err = "\n".join(ln for ln in log.splitlines() if "Error" in ln or "Traceback" in ln or ln.startswith("  "))
         return False, check, (err or log)[-2500:]
     return True, check, ""
+
+
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+
+
+def _num(tok: str) -> str:
+    """A figure as bare digits ("$1,007.5M" -> "1007.5", "8.50" -> "8.5")."""
+    t = re.sub(r"[^\d.]", "", tok).strip(".")
+    return t.rstrip("0").rstrip(".") if "." in t else t.lstrip("0") or "0"
+
+
+def allowed_words(texts: list) -> dict:
+    """What on-screen text may say: every word and figure in these texts (the episode's script, the shot's
+    brief and narration), with spoken numbers up to 99 ("thirty", "twenty five") as figures too."""
+    blob = " ".join(texts)
+    words = {w.lower().strip("'’-") for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", blob)}
+    nums = {_num(n) for n in re.findall(r"\d[\d,.]*", blob)}
+    toks = re.findall(r"[a-z]+", blob.lower())
+    for k, w in enumerate(toks):
+        if w in _ONES:
+            nums.add(str(_ONES.index(w)))
+        elif w in _TENS:
+            nxt = toks[k + 1] if k + 1 < len(toks) else ""
+            nums.add(str(_TENS[w] + (_ONES.index(nxt) if nxt in _ONES[1:10] else 0)))
+            nums.add(str(_TENS[w]))
+    return {"words": sorted(words), "numbers": sorted(nums)}
+
+
+def _font_file(name: str) -> Path | None:
+    for d in (KIT / "fonts", ROOT / "scenes" / "assets" / "fonts"):
+        if (d / name).exists():
+            return d / name
+    return None
+
+
+def text_faults(texts: list, allowed: dict) -> list:
+    """What is wrong with the shot's on-screen text, found without looking: a word that is in no dictionary and
+    nowhere in the episode's script (a typo: "Goodwil"), a figure of two or more digits that is nowhere in the
+    script (an invented number), a character the font can't draw (it shows as an empty box). Each a line."""
+    out, words, nums = [], set(allowed.get("words", [])), set(allowed.get("numbers", []))
+    try:
+        from spellchecker import SpellChecker
+        spell = SpellChecker()
+    except Exception:   # no word list: only the script's own words and figures are checked
+        spell = None
+    for t in texts:
+        body = t.get("body", "")
+        for w in re.findall(r"[A-Za-z][A-Za-z'’]*", body):
+            low = w.lower().removesuffix("'s").removesuffix("’s").strip("'’")
+            if len(low) > 2 and low not in words and spell is not None and spell.unknown([low]):
+                out.append(f"text {body!r}: {w!r} is not a word and not in the script: a typo? Spell it as the script does")
+        for n in re.findall(r"\d[\d,.]*\d|\d", body):
+            if len(re.sub(r"\D", "", n)) >= 2 and _num(n) not in nums:
+                out.append(f"text {body!r}: the figure {n!r} is not in the script or the narration: use the script's "
+                           "figure or take it out (no invented numbers)")
+        f = _font_file(t.get("font", ""))
+        if f is not None and f.suffix.lower() in (".ttf", ".otf"):
+            try:
+                from PIL import Image, ImageDraw, ImageFont
+                font = ImageFont.truetype(str(f), 40)
+
+                def ink(c):
+                    im = Image.new("L", (90, 90))
+                    ImageDraw.Draw(im).text((20, 10), c, font=font, fill=255)
+                    return im.tobytes()
+                box = ink(chr(0x10FFFD))   # what a missing character draws
+                gone = sorted({c for c in body if not c.isspace() and ink(c) == box})
+                if gone:
+                    out.append(f"text {body!r}: the font {f.name} has no {' '.join(gone)} (they show as empty "
+                               "boxes): use another font role for this text, or other characters")
+            except Exception:
+                pass
+    said = allowed.get("said") or []   # [word, frame] of the shot's narration
+    small = {"the", "a", "an", "of", "and", "to", "in", "on", "for", "at", "by", "it", "its", "is", "was", "with"}
+    for t in texts:
+        shows = t.get("shows")
+        keys = [w.lower() for w in re.findall(r"[A-Za-z]+", t.get("body", "")) if w.lower() not in small and len(w) > 2]
+        if not shows or not keys or not said:
+            continue
+        hit = next((f for w, f in said if re.sub(r"[^a-z]", "", str(w).lower()) in keys), None)
+        if hit is not None and shows < hit - FPS and shows > FPS // 2:
+            out.append(f"text {t['body']!r}: comes on at frame {shows}, {(hit - shows) / FPS:.1f} s before its words are "
+                       f"said (frame {hit}): bring it on with them")
+    return list(dict.fromkeys(out))
 
 
 TEST_FRAMES = 7   # frames rendered in each test: the first, the last and five between (the middle is the hero)
@@ -995,6 +1133,14 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
     """Write, test, review/fix, up to FIX_ROUNDS fixes. Returns (ok, notes, test rounds)."""
     brief = _brief(ep, s, recipe)
     ref = shot_dir / "reference.png"
+    # what the shot's text may say, for the text check of each test (the script's words and figures)
+    try:
+        story = ep.load("script.json") if ep.has("script.json") else {}
+        allowed = allowed_words([json.dumps(story, ensure_ascii=False), s.get("brief", ""), s.get("say", ""), s.get("title", "")])
+        allowed["said"] = [[w, int(f)] for w, f in (x.rsplit(" ", 1) for x in _word_frames(ep, s).split(", ") if " " in x)]
+        (shot_dir / "words.json").write_text(json.dumps(allowed))
+    except Exception as e:   # no word list: the text check is skipped, the shot is still built
+        print(f"  {s.get('id', '')} text check off ({type(e).__name__}: {e})", flush=True)
     reply = _call(f"{brief}\n\n{WRITE}", shot_dir, ref.exists(), usage, wait)
     script = _code(reply or "")
     if not script:

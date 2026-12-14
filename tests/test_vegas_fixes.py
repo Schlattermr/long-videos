@@ -221,3 +221,46 @@ def test_flow_cards_keep_their_figure_and_id():
     segments.same_ids(shot, before)
     assert [n["id"] for n in shot["nodes"]] == ["fd", "dt"]
     assert shot["links"] == [{"from": "fd", "to": "dt"}] and shot["highlight"] == "fd"
+
+
+def test_text_faults_spelling_figures_and_glyphs():
+    from longform import cinema
+    allowed = cinema.allowed_words(["Dollar Tree sold Family Dollar to Brigade and Macellum for $1,007.5M in 2025.",
+                                    "Goodwill was written down thirty times over."])
+    ok = [{"body": "Goodwill x30", "font": "Anton-Regular.ttf"}, {"body": "$1,007.5M", "font": "Anton-Regular.ttf"},
+          {"body": "Macellum, 2025", "font": "Inter-Variable.ttf"}, {"body": "Private owners since July", "font": "Inter-Variable.ttf"}]
+    assert cinema.text_faults(ok, allowed) == []
+    bad = cinema.text_faults([{"body": "Goodwil", "font": "Anton-Regular.ttf"},
+                              {"body": "$2.4B lost", "font": "Anton-Regular.ttf"},
+                              {"body": "Sold ★ 2025", "font": "Anton-Regular.ttf"}], allowed)
+    assert any("'Goodwil'" in b for b in bad)
+    assert any("'2.4'" in b for b in bad)
+    assert any("★" in b for b in bad)
+
+
+def test_text_faults_text_seconds_before_its_words():
+    from longform import cinema
+    allowed = {"words": ["goodwill", "written", "down"], "numbers": [], "said": [["Goodwill", 150], ["written", 160]]}
+    early = cinema.text_faults([{"body": "Goodwill", "font": "", "shows": 40}], allowed)
+    assert early and "before its words" in early[0]
+    assert cinema.text_faults([{"body": "Goodwill", "font": "", "shows": 140}], allowed) == []
+    # text up in the first second (a title over the whole shot) is fine
+    assert cinema.text_faults([{"body": "Goodwill", "font": "", "shows": 1}], allowed) == []
+
+
+def test_looks_rotate_least_recently_used(tmp_path, monkeypatch):
+    import json
+    from longform import looks
+    hist = [{"slug": f"e{k}", "look": n} for k, n in enumerate(["sunset", "noir", "midnight", "midnight", "neon", "midnight"])]
+    (tmp_path / "episodes.json").write_text(json.dumps(hist))
+    monkeypatch.setattr(looks, "STATE", tmp_path)
+    # the writer asks for a look one of the last three episodes had: ignored, a never-used look is picked
+    lk = looks.look_for("new", {"look": "midnight"})
+    assert lk["name"] in {"teal_orange", "retro", "clean", "newsroom"}
+    # a look not used lately is honoured
+    assert looks.look_for("new", {"look": "sunset"})["name"] == "sunset"
+    # every look has its type and accent, and their files exist
+    for name in looks.LOOKS:
+        st = looks.style({"name": name})
+        for f in (st["head_font"], st["hand_font"]):
+            assert (looks.Path(__file__).resolve().parents[1] / "scenes" / "assets" / "fonts" / f).exists() if hasattr(looks, "Path") else True

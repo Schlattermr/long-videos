@@ -42,6 +42,7 @@ MODE = os.getenv("CINEMA_MODE", "still")
 FRAMES = int(os.getenv("CINEMA_FRAMES", "240"))
 SHOT_DIR = Path(os.getenv("CINEMA_SHOT", "."))
 _labels = []   # objects check_frame() looks at
+_texts = []    # (body, font file) of every kit.text, for the spelling and glyph check outside Blender
 
 
 # ------------------------------------------------------------------ scene
@@ -261,6 +262,7 @@ def text(body: str, size: float = 0.1, at=(0, 0, 0), rot=(90, 0, 0), font: str =
     o.location, o.rotation_euler = at, [math.radians(r) for r in rot]
     o.data.materials.append(material(name + "_ink", colour, rough=0.5, emit=emit))
     _labels.append(o)
+    _texts.append({"body": str(body), "font": Path(str(FONTS.get(font, font))).name, "object": o.name})
     return o
 
 
@@ -614,6 +616,22 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
     (SHOT_DIR / "finish.json").write_text(json.dumps(
         {"bloom": bloom, "grain": min(grain, 0.06), "vignette": vignette, "warmth": warmth}))
     check_frame()
+    try:   # when each text first shows (a tenth of its final size), every third frame
+        sc = bpy.context.scene
+        first = {}
+        for f in range(1, FRAMES + 1, 3):
+            sc.frame_set(f)
+            dg = bpy.context.evaluated_depsgraph_get()
+            for t in _texts:
+                o = bpy.data.objects.get(t["object"])
+                if o is not None and t["object"] not in first and max(o.evaluated_get(dg).scale) > 1e-3:
+                    first[t["object"]] = f
+        for t in _texts:
+            t["shows"] = first.get(t["object"])
+        sc.frame_set(1)
+    except Exception as e:
+        print(f"text timing not measured ({e})", flush=True)
+    print("TEXTS_ON_SCREEN", json.dumps(_texts), flush=True)
     if MODE == "still":   # (tests only: the final render has passed it)
         try:
             check_camera()

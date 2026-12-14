@@ -587,7 +587,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
             # automatic pull-back after every long run read as one zoom-out too many)
             "recap": any((b.get("shot") or {}).get("recap") for _, b, _ in seg["beats"]),
             "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]],
-            "grade": look.get("grade", ""), "vignette": look.get("vignette", "")}
+            "grade": look.get("grade", ""), "vignette": look.get("vignette", ""), **looks.style(look)}
     if print_png:
         data["print"] = "assets/print.png"
         files["print.png"] = print_png
@@ -630,6 +630,17 @@ def _fill(q: dict, titles: dict, chapter) -> None:
         q["title"] = titles["episode"]
 
 
+def styled(html: str, data: dict) -> str:
+    """The page with the look's fonts: the pages name their headline font "Anton" and their handwriting
+    "Caveat" (as roles, used in dozens of places); this points those names at the look's own font files."""
+    head, hand = data.get("head_font"), data.get("hand_font")
+    if head and (SCENES / "assets" / "fonts" / head).exists():
+        html = html.replace('url("assets/fonts/Anton-Regular.ttf")', f'url("assets/fonts/{head}")')
+    if hand and (SCENES / "assets" / "fonts" / hand).exists():
+        html = html.replace('url("assets/fonts/Caveat-Bold.woff2")', f'url("assets/fonts/{hand}")')
+    return html
+
+
 def render_board(ep: Episode, seg: dict, out: Path, print_png: Path | None) -> Path:
     data, files = board_data(ep, seg, print_png)
     proj = out.with_suffix("")
@@ -643,6 +654,7 @@ def render_board(ep: Episode, seg: dict, out: Path, print_png: Path | None) -> P
         shutil.copy(src, proj / "assets" / name)
     html = (SCENES / "board.html").read_text().replace("__DURATION__", f"{data['duration']:.3f}") \
         .replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    html = styled(html, data)
     (proj / "index.html").write_text(html)
     raw = out.with_suffix(".raw.mp4")
     env = {**os.environ, "HYPERFRAMES_SKIP_SKILLS": "1", "PRODUCER_RENDER_READY_TIMEOUT_MS": "240000"}
@@ -825,7 +837,7 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
     data = {"duration": round(seg["frames"] / FPS, 4), "beats": beats,
             "colors": DIAGRAM_COLORS, "surface": look["board"], "surface_ink": looks.SURFACE_INK[look["board"]],
             "grade": look.get("grade", ""), "vignette": look.get("vignette", ""),
-            "rotate": map_centre(lons), "files": files}
+            "rotate": map_centre(lons), "files": files, **looks.style(look)}
     return data
 
 
@@ -1183,6 +1195,7 @@ def render_diagram(ep: Episode, seg: dict, out: Path) -> Path:
         data["world"] = json.loads(WORLD.read_text())
     html = (SCENES / "diagram.html").read_text().replace("__DURATION__", f"{data['duration']:.3f}") \
         .replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    html = styled(html, data)
     (proj / "index.html").write_text(html)
     raw = out.with_suffix(".raw.mp4")
     env = {**os.environ, "HYPERFRAMES_SKIP_SKILLS": "1", "PRODUCER_RENDER_READY_TIMEOUT_MS": "240000"}

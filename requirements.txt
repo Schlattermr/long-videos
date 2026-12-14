@@ -3,3 +3,4 @@ edge-tts
 requests
 pillow
 numpy
+pyspellchecker

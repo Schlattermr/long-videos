@@ -29,6 +29,19 @@ LOOKS = {
     "newsroom":    {"grade": "contrast(1.05) saturate(.9)", "tint": "#cfe0ff", "tintK": .15, "vignette": "rgba(0,10,25,.45)",
                     "walls": ["#8a96a8", "#a8b0bc", "#6a7688"], "floors": ["#4a5260", "#3a4250"], "board": "cork"},
 }
+# The boards' and diagrams' type and accent, per look: a headline font (cards, numbers, stamps), a handwriting
+# font (notes, captions) and an accent colour (stamps, key figures), with a lighter accent for dark boards. Every
+# episode used Anton, Caveat and red on the same board before: the charts all looked alike.
+STYLE = {
+    "midnight":    ("Anton-Regular.ttf", "Caveat-Bold.woff2", "#c1272d", "#ff7466"),
+    "sunset":      ("BebasNeue-Regular.ttf", "PatrickHand-Regular.ttf", "#c2410c", "#ffa066"),
+    "noir":        ("FjallaOne-Regular.ttf", "Caveat-Bold.woff2", "#8b1a1a", "#ff8a7a"),
+    "teal_orange": ("FjallaOne-Regular.ttf", "PatrickHand-Regular.ttf", "#d4561c", "#ffab70"),
+    "retro":       ("BebasNeue-Regular.ttf", "Caveat-Bold.woff2", "#7a3008", "#f2b26b"),
+    "clean":       ("FjallaOne-Regular.ttf", "PatrickHand-Regular.ttf", "#1f4fa8", "#8fb8ff"),
+    "neon":        ("BebasNeue-Regular.ttf", "Caveat-Bold.woff2", "#b0186a", "#ff6fb5"),
+    "newsroom":    ("Anton-Regular.ttf", "PatrickHand-Regular.ttf", "#1f4fa8", "#7fb0ff"),
+}
 # what's written straight onto each board surface (paper items stay dark ink)
 SURFACE_INK = {"cork": "#1d1b19", "desk": "#f4efe6", "slate": "#f0ece0", "blueprint": "#e6f0ff"}
 
@@ -37,17 +50,30 @@ def _h(*parts) -> int:
     return int(hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:8], 16)
 
 
+RECENT = 3   # a look the script asks for is used only if none of the last few episodes had it
+
+
 def look_for(slug: str, script: dict) -> dict:
+    """The episode's look. The script may ask for one, but not one of the last few episodes' (the writer chose
+    "midnight" six episodes out of seven); otherwise the look used longest ago (never used counts as longest),
+    ties broken by the episode, so every look comes round in turn."""
+    order = []
+    p = STATE / "episodes.json"
+    if p.exists():
+        order = [e.get("look") for e in json.loads(p.read_text()) if e.get("slug") != slug and e.get("look")]
     name = script.get("look")
-    if name not in LOOKS:
-        last = None
-        p = STATE / "episodes.json"
-        if p.exists():
-            done = [e for e in json.loads(p.read_text()) if e.get("slug") != slug]
-            last = done[-1].get("look") if done else None
-        names = [n for n in sorted(LOOKS) if n != last]
+    if name not in LOOKS or name in order[-RECENT:]:
+        ago = {n: next((k for k, x in enumerate(reversed(order)) if x == n), len(order) + 1) for n in LOOKS}
+        far = max(ago.values())
+        names = sorted(n for n in LOOKS if ago[n] == far)
         name = names[_h(slug) % len(names)]
     return {"name": name, **LOOKS[name]}
+
+
+def style(look: dict) -> dict:
+    """The look's type and accent, as board and diagram data."""
+    head, hand, accent, accent_dark = STYLE.get(look.get("name"), STYLE["midnight"])
+    return {"head_font": head, "hand_font": hand, "accent": accent, "accent_dark": accent_dark}
 
 
 def dress(opts: dict, set_name: str, slug: str, look: dict) -> dict:
