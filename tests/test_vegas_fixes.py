@@ -126,6 +126,7 @@ def _render_flicker(tmp_path, monkeypatch, frames=90):
     ep = SimpleNamespace(dir=tmp_path)
     shot_dir = tmp_path / "cinema" / "s01"
     shot_dir.mkdir(parents=True)
+    (shot_dir / "text_report.json").write_text('{"problems": [], "boxes": {}}')   # a shot with no text
 
     def run(sd, mode, out, frame=0, timeout=0, frames=(), extra=None):
         for f in range(frames[0], frames[1] + 1):
@@ -184,9 +185,8 @@ def test_visual_check_runs_when_punch_times_fail(monkeypatch):
     assert vc._deliberate(None) == []
 
 
-def test_splice_holds_over_the_graphics_own_fade(tmp_path, monkeypatch):
-    """A shot that ends mid-segment holds its last frame fully over the graphic's own fade (0.35 s), so the beat it
-    replaced never shows through, then fades out quickly to the next beat."""
+def test_splice_cuts_straight_from_the_shot_to_the_next_beat(tmp_path, monkeypatch):
+    """The beats under a shot are rendered empty, so the shot ends on a straight cut: no held frame, no fade."""
     import subprocess, numpy as np
     from longform import cinema, segments
     def make(path, color, secs):
@@ -205,11 +205,8 @@ def test_splice_holds_over_the_graphics_own_fade(tmp_path, monkeypatch):
                          capture_output=True).stdout
     a = np.frombuffer(raw, np.uint8).reshape(90, 90, 160, 3).astype(int)
     blue = lambda f: a[f, ..., 2].mean() - a[f, ..., 0].mean()
-    assert blue(10) < -100          # before the shot: the segment
-    assert blue(30) > 100           # the shot
-    assert all(blue(f) > 100 for f in range(15, 56))   # the shot, then its last frame held: none of the segment
-    assert blue(56) > blue(58) > blue(60)              # a quick fade
-    assert blue(60) < -200 and blue(70) < -100         # gone 0.5 s after the shot
+    assert all(blue(f) < -100 for f in range(0, 15)) and all(blue(f) > 100 for f in range(15, 45))
+    assert all(blue(f) < -100 for f in range(45, 90))
 
 
 def test_flow_cards_keep_their_figure_and_id():

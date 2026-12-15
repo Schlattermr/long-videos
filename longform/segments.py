@@ -525,6 +525,11 @@ def _drop_missing_photos(items: list) -> list:
     return keep
 
 
+def _hidden(ep: Episode) -> set:
+    from . import cinema
+    return cinema.hidden_beats(ep)
+
+
 def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
     timing = ep.load("audio/timing.json")
     media = ep.load("media/index.json") if ep.has("media/index.json") else {}
@@ -533,8 +538,12 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
     files = {}
     beats = []
     last_flash = -1e9
+    hidden = _hidden(ep)
     for bid, beat, t in seg["beats"]:
         clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
+        if bid in hidden:   # under a 3D shot: an empty stretch of board, so nothing of it shows around the shot
+            beats.append({"start": clk.start, "end": clk.end, "items": [], "whip": False})
+            continue
         items = []
         raw = copy.deepcopy((beat.get("shot") or {}).get("items", []))
         for i, it in enumerate(raw):
@@ -735,16 +744,17 @@ def same_label(a, b) -> bool:
 
 
 def same_ids(shot: dict, before: list):
-    """Give a card the id and the exact label it had in the beat before when only its id, or only the way its label is
-    written, changed (the writer called Family Dollar "fd" in one beat and "family_dollar" in the next; "BP and
-    Phillips 66" became "BP, Phillips 66"): otherwise the card fades out and back in, or the flow is drawn again from
-    scratch over itself, instead of building on the last one. Links follow. Changes shot in place."""
+    """A card, once on the board, never changes: a card under an id already there keeps the label it was placed
+    with, whatever this beat calls it ("Lower fuel bill" became "Delta's fuel bill" under the same id, and the card
+    swapped in place); and a card written another way under a new id ("fd" then "family_dollar"; "BP and Phillips 66"
+    then "BP, Phillips 66") is the card already there. A new figure still goes on it (its value). Otherwise the card
+    fades out and back in, or the flow is drawn again from scratch over itself. Links follow. Changes shot in place."""
     olds = [n for n in before if str(n.get("label", "")).strip()]
     taken = {n.get("id") for n in shot.get("nodes") or []}
     rename = {}
     for n in shot.get("nodes") or []:
         mine = next((o for o in olds if o["id"] == n.get("id")), None)
-        if mine and same_label(mine["label"], n.get("label")):
+        if mine:
             n["label"] = mine["label"]
             continue
         match = next((o for o in olds if label_key(o["label"]) == label_key(n.get("label"))), None) \
@@ -789,8 +799,14 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
     timing = ep.load("audio/timing.json")
     look = looks.look_for(ep.slug, ep.load("script.json"))
     beats, lons, prev, files = [], [], None, {}
+    hidden = _hidden(ep)
     for bid, beat, t in seg["beats"]:
         clk = Clock(t["start"], t["seconds"], timing.get(bid, {}).get("words"), seg["start"])
+        if bid in hidden:   # under a 3D shot: nothing drawn, and the graphic after it starts afresh, not half built
+            beats.append({"start": clk.start, "end": clk.end, "kind": "hidden", "title": "", "title_at": clk.start,
+                          "punches": []})
+            prev = None
+            continue
         shot = copy.deepcopy(beat.get("shot") or {})
         order = _ordered(shot)
         for i, piece in enumerate(order):
@@ -822,6 +838,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
                         n["at"] = when[n["id"]] = round(clk.start - 5, 3)
                 nodes, links = carry_flow(prev, nodes, links, when, clk.start)
                 b["cut"] = True
+                if prev["title"]:   # the same picture keeps its caption while it builds
+                    b["title"] = prev["title"]
             b.update(nodes=nodes, links=links)
             hl = shot.get("highlight")
             if hl in when:
@@ -1487,11 +1505,14 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
             continue
         prev_print = prev_out if (seg["kind"] == "board" and n and segs[n - 1]["kind"] == "scene"
                                   and print_style(seg) != "none") else None
-        spec = scene_props(ep, seg) if seg["kind"] == "scene" else \
+        under = sorted(_hidden(ep) & {bid for bid, _, _ in seg["beats"]})
+        covered = len(under) == len(seg["beats"])   # all of it under 3D shots: nothing to draw
+        spec = {"covered": seg["frames"]} if covered else scene_props(ep, seg) if seg["kind"] == "scene" else \
             diagram_data(ep, seg) if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
         fade = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
             (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "") + rewind_filter(seg)
-        sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None, fade)
+        sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None, fade,
+                   under)
         sig_file = out.with_suffix(".sig")
         kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free
         if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:
@@ -1504,7 +1525,11 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
             if out.exists() and sig_file.exists():   # keep the version being replaced
                 shutil.copy(out, ep.path("build", "segcache", f"{sig_file.read_text().strip()}.mp4"))
             print(f"  segment {n:02d} ({seg['kind']}, {len(seg['beats'])} beats, {seg['frames'] / FPS:.1f}s)", flush=True)
-            if seg["kind"] == "scene":
+            if covered:
+                raw = out.with_suffix(".covered.mp4")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s=1920x1080:r={FPS}",
+                                "-frames:v", str(seg["frames"]), "-pix_fmt", "yuv420p", str(raw)], check=True)
+            elif seg["kind"] == "scene":
                 raw = render_scene(ep, seg, out)
             elif seg["kind"] == "diagram":
                 raw = render_diagram(ep, seg, out)

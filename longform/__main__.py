@@ -185,6 +185,7 @@ def main(argv=None):
         print(f"{len(groups)} shards: {groups}", flush=True)
     elif a.cmd == "render-shard":
         from . import segments
+        cinema.ASSUME_PLANNED = True   # the planned 3D shots' beats are left empty; the finish redoes any that don't arrive
         ep = Episode(a.slug)
         groups = ep.load("shards.json")
         if a.k < len(groups):

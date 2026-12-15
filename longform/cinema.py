@@ -17,8 +17,9 @@
 Settings (environment / repository variables):
   CINEMA_SHOTS       shots per episode (0 = off; default 8)
   CINEMA_OUTRO       1 (default): the outro always gets its own shot, designed for this episode; 0 = off
-  CINEMA_INTRO       1 (default): the cold open gets one longer shot of its own (up to CINEMA_INTRO_MAX_S, 24 s)
-                     of what the episode is about, in place of the cartoon-scene sting; 0 = off
+  CINEMA_INTRO       1 (default): the cold open gets its own shots (CINEMA_INTRO_SHOTS, 3: one per line, up to
+                     CINEMA_INTRO_MAX_S, 24 s, in all) of what the episode is about, in place of the cartoon-scene
+                     sting; 0 = off
   CINEMA_SHARE       or: the share of the episode to cover, 0-0.9 (e.g. 0.5); wins over CINEMA_SHOTS
                      and works out the number of shots from the episode's length
   CINEMA_MIN_S/MAX_S a shot's length in seconds (6 / 12)
@@ -55,8 +56,8 @@ SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
 MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
 SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
 OUTRO = (os.getenv("CINEMA_OUTRO") or "1").strip().lower() not in ("0", "false", "no", "off")
-# The cold open gets one longer shot of its own (the opening sting and the spoken lines before the title), designed
-# around what the episode is about: the old 1.2 s cartoon-scene sting before the hook felt random.
+# The cold open gets shots of its own (the opening sting and the spoken lines before the title), designed around
+# what the episode is about: the old 1.2 s cartoon-scene sting before the hook felt random.
 INTRO = (os.getenv("CINEMA_INTRO") or "1").strip().lower() not in ("0", "false", "no", "off")
 INTRO_MAX_S = float(os.getenv("CINEMA_INTRO_MAX_S", "24"))
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
@@ -214,11 +215,13 @@ def plan(ep: Episode) -> dict:
     if ep.has("cinema/plan.json"):
         return ep.load("cinema/plan.json")
     n = target(ep)
-    first = _intro(ep) if INTRO else None
+    first = _intro(ep) if INTRO else []
     out = _plan_story(ep, n, intro=bool(first)) if n > 0 else {"shots": [], "model": MODEL, "target": 0}
     if first:
-        out["shots"] = [first] + [s for s in out["shots"] if s["start"] >= first["start"] + first["frames"] / FPS - 1e-3]
-        print(f"Cinema: the cold open gets its own shot ({first['title']}, {first['frames'] / FPS:.1f}s)", flush=True)
+        end = first[-1]["start"] + first[-1]["frames"] / FPS
+        out["shots"] = first + [s for s in out["shots"] if s["start"] >= end - 1e-3]
+        print(f"Cinema: the cold open gets {len(first)} shots of its own ("
+              + ", ".join(f"{s['title']} {s['frames'] / FPS:.1f}s" for s in first) + ")", flush=True)
     end = _outro(ep) if OUTRO else None
     if end:
         out["shots"] = [s for s in out["shots"] if s["start"] + s["frames"] / FPS <= end["start"] + 1e-3] + [end]
@@ -227,10 +230,36 @@ def plan(ep: Episode) -> dict:
     return out
 
 
-def _intro(ep: Episode) -> dict | None:
-    """The cold open's shot: from the first frame (the fade up) through the spoken lines before the title, up to
-    INTRO_MAX_S, at whole beats. One longer shot of the thing the episode is about, so the viewer knows at once what
-    they clicked into (a 1.2 s cartoon scene before the hook, then a 3D shot of a side detail, felt random)."""
+INTRO_SHOTS = int(os.getenv("CINEMA_INTRO_SHOTS", "3"))
+
+
+def _intro_groups(run: list, n: int) -> list:
+    """The cold open's beats [(beat, timeline entry)] in up to n consecutive groups, each ending on a spoken line
+    (the silent opening goes with the hook): one shot per line when there are n lines, else as even as they come."""
+    spoken = [k for k, (b, _) in enumerate(run) if str(b.get("say") or "").strip()]
+    if not spoken:
+        return []
+    n = max(1, min(n, len(spoken)))
+    total = sum(t["seconds"] for _, t in run)
+    ends, acc, want = [], 0.0, 1
+    for k, (b, t) in enumerate(run):   # the cut after the spoken line nearest each nth of the length
+        acc += t["seconds"]
+        if k in spoken and want < n and acc >= total * want / n - 1e-6 and len(spoken) - spoken.index(k) - 1 >= n - want:
+            ends.append(k)
+            want += 1
+    ends.append(spoken[-1])
+    out, a = [], 0
+    for e in ends:
+        out.append(run[a:e + 1])
+        a = e + 1
+    return out
+
+
+def _intro(ep: Episode) -> list:
+    """The cold open's shots: from the first frame (the fade up) through the spoken lines before the title, up to
+    INTRO_MAX_S, at whole beats, as INTRO_SHOTS shots (one per line: the hook, the extra, the question), each a
+    different view of the thing the episode is about, so the viewer knows at once what they clicked into (a 1.2 s
+    cartoon scene before the hook, then a 3D shot of a side detail, felt random). [] when there is no cold open."""
     from . import llm
     from .render import is_chapter_card
     tl = {t["id"]: t for t in ep.load("timeline.json")}
@@ -246,47 +275,55 @@ def _intro(ep: Episode) -> dict | None:
         secs += t["seconds"]
     while run and not str(run[-1][0].get("say") or "").strip():   # end on a spoken line
         run.pop()
-    if not any(str(b.get("say") or "").strip() for b, _ in run) or secs < MIN_S:
-        return None
-    frames = sum(t["frames"] for _, t in run)
-    secs = frames / FPS
-    say = " ".join(str(b.get("say") or "").strip() for b, _ in run if str(b.get("say") or "").strip())
+    groups = _intro_groups(run, INTRO_SHOTS)
+    if not groups:
+        return []
     script = ep.load("script.json")
     title = str(script.get("title", "")).strip()
     topic = ep.load("topic.json").get("topic", "") if ep.has("topic.json") else ""
     past = "\n".join(f"- {h['episode']}: " + "; ".join(h["shots"]) for h in history()) or "(none yet)"
-    system = ("You design the opening shot of a documentary YouTube channel's episode, built new in Blender for that "
-              "episode alone. It is the first thing the viewer sees, under the episode's opening lines.")
+    says = [" ".join(str(b.get("say") or "").strip() for b, _ in g if str(b.get("say") or "").strip()) for g in groups]
+    listing = "\n".join(f"Shot {k + 1}: {sum(t['frames'] for _, t in g)} frames ({sum(t['frames'] for _, t in g) / FPS:.1f} s) "
+                        f"under: \"{say}\"" for k, (g, say) in enumerate(zip(groups, says)))
+    system = ("You design the opening shots of a documentary YouTube channel's episode, built new in Blender for that "
+              "episode alone. They are the first thing the viewer sees, under the episode's opening lines.")
     user = f"""Episode title: {title}
 Topic: {topic}
-The opening narration, all of it under this one shot: "{say}"
 
-Design the OPENING shot: {frames} frames ({secs:.1f} s) at 30 fps.
-- Its hero is the thing the episode is about, the one the title names (the company's plant, the product, the place,
-  the document), shown so plainly that a viewer who sees only this shot knows what the video is about. No side
-  detail, no mood piece, no metaphor.
-- It fades up from black over the first second (lights coming on, or the camera rising out of darkness), then one
-  long, slow, continuous move that reveals more of the subject as the lines go on, and settles at the end.
-- On-screen text: only the key figures and names the lines say (at most three pieces, each short), each coming on
-  as its words are said, on a solid card or panel with its own backing, large and readable. No invented facts.
+Design the episode's {len(groups)} OPENING shot(s), at 30 fps, one after another with a cut between them:
+{listing}
+
+- All of them show the thing the episode is about, the one the title names (the company's plant, the product, the
+  place, the document), so plainly that a viewer knows at once what the video is about: no side detail, no mood
+  piece, no metaphor. Together they are one sequence in one world (the same subject, light and palette), each from
+  a clearly different view (wide establishing, then closer on what its line names, then the detail the question is
+  about), each showing what its own line says.
+- The first fades up from black over its first second (lights coming on, or the camera rising out of darkness).
+  Each has one slow, continuous camera move.
+- On-screen text: only the key figures and names its line says (at most two pieces a shot, each short), each coming
+  on as its words are said, on a solid card or panel with its own backing, large and readable. No invented facts.
 - Built from simple shapes that read at a glance (buildings, tanks, pipes, planes, ships, documents, screens).
 - No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
-Shots already used on this channel (make this one clearly different in set and look):
+Shots already used on this channel (make these clearly different in set and look):
 {past}
 
-Reply with JSON only: {{"title": "a few words naming the shot", "brief": "100-180 words: what is in frame and where; every piece of on-screen text in quotes; each move with its timing in seconds; the lighting; the finish", "frame_prompt": "an image-model prompt painting the shot's hero moment as a cinematic reference frame: composition, light, materials, palette; no text, letters, numbers or logos", "set": "the set and hero object in a few words", "move": "the camera move"}}"""
+Reply with JSON only: {{"shots": [{{"title": "a few words naming the shot", "brief": "80-150 words: what is in frame and where; every piece of on-screen text in quotes; each move with its timing in seconds; the lighting; the finish", "frame_prompt": "an image-model prompt painting the shot's hero moment as a cinematic reference frame: composition, light, materials, palette; no text, letters, numbers or logos", "set": "the set and hero object in a few words", "move": "the camera move"}}]}} with exactly {len(groups)} shots, in order."""
     llm.STAGE["name"] = "cinema intro"
     try:
-        r = llm.ask_json(system, user, max_tokens=3000)
+        got = llm.ask_json(system, user, max_tokens=2000 + 1200 * len(groups)).get("shots") or []
     except Exception as e:
-        print(f"Cinema: the cold open's shot design failed ({str(e)[:160]}); it keeps its board", flush=True)
-        return None
-    if not str(r.get("brief") or "").strip():
-        return None
-    return {"id": "intro", "beats": [t["id"] for _, t in run], "start": run[0][1]["start"], "frames": frames, "say": say,
-            "title": str(r.get("title") or "Opening")[:80], "brief": str(r["brief"]).strip(),
-            "frame_prompt": str(r.get("frame_prompt") or ""), "recipe": "none", "set": str(r.get("set") or "")[:120],
-            "move": str(r.get("move") or "slow push-in").strip().lower()[:40]}
+        print(f"Cinema: the cold open's shots failed ({str(e)[:160]}); it keeps its board", flush=True)
+        return []
+    out = []
+    for k, (g, say) in enumerate(zip(groups, says)):
+        r = got[k] if k < len(got) and isinstance(got[k], dict) else {}
+        if not str(r.get("brief") or "").strip():
+            continue   # that line keeps its board
+        out.append({"id": f"intro{k + 1}", "beats": [t["id"] for _, t in g], "start": g[0][1]["start"],
+                    "frames": sum(t["frames"] for _, t in g), "say": say, "title": str(r.get("title") or "Opening")[:80],
+                    "brief": str(r["brief"]).strip(), "frame_prompt": str(r.get("frame_prompt") or ""), "recipe": "none",
+                    "set": str(r.get("set") or "")[:120], "move": str(r.get("move") or "slow push-in").strip().lower()[:40]})
+    return out
 
 
 def _outro(ep: Episode) -> dict | None:
@@ -847,6 +884,118 @@ def test_frames(frames: int) -> list:
     return sorted({max(1, round(1 + k * (frames - 1) / (TEST_FRAMES - 1))) for k in range(TEST_FRAMES)})
 
 
+# ---------------------------------------------------------------- text readability (a hard gate)
+
+TEXT_CONTRAST = 3.0     # the text's ink against what is right behind it (as WCAG's 3:1 for large text)
+TEXT_LOW_SHARE = 0.2    # a text may fall below that in at most this share of the frames it is shown (a fade, a glint)
+
+
+def _rgb(src, frames: list | None = None, width: int = 1920):
+    """Frames as RGB arrays: from a PNG (frames None) or the given frame numbers (from 1) of a video."""
+    import numpy as np
+    h = width * 9 // 16
+    if frames is None:
+        cmd = ["ffmpeg", "-v", "error", "-i", str(src)]
+    else:
+        sel = "+".join(f"eq(n\\,{f - 1})" for f in frames)
+        cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-vf", f"select='{sel}'", "-fps_mode", "passthrough"]
+    raw = subprocess.run(cmd + ["-vf" if frames is None else "-s", f"scale={width}:{h}" if frames is None else f"{width}x{h}",
+                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, h, width, 3)
+
+
+def text_contrast(rgb, box: list, scale: float = 1.0) -> float | None:
+    """How far a text stands out from what is right behind it: the box it fills on screen split into its two
+    tones (Otsu), as a contrast ratio of their luminance (1 = invisible, 21 = black on white). None: too small
+    to measure (the size check covers that)."""
+    import numpy as np
+    x0, y0, x1, y1 = [int(round(v * scale)) for v in box[1:5]]
+    h, w = rgb.shape[:2]
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    if (x1 - x0) * (y1 - y0) < 60:
+        return None
+    c = rgb[y0:y1, x0:x1].reshape(-1, 3).astype(float) / 255
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    lum = lin @ np.array([0.2126, 0.7152, 0.0722])
+    g = np.clip((lum ** (1 / 2.2)) * 255, 0, 255).astype(int)
+    hist = np.bincount(g, minlength=256).astype(float)
+    total, best, cut = hist.sum(), -1.0, 128
+    cum, mu = np.cumsum(hist), np.cumsum(hist * np.arange(256))
+    for k in range(1, 255):   # Otsu: the split with the most between-class variance
+        w0, w1 = cum[k], total - cum[k]
+        if w0 < 1 or w1 < 1:
+            continue
+        m0, m1 = mu[k] / w0, (mu[-1] - mu[k]) / w1
+        v = w0 * w1 * (m0 - m1) ** 2
+        if v > best:
+            best, cut = v, k
+    lo, hi = lum[g <= cut], lum[g > cut]
+    if min(len(lo), len(hi)) < 0.02 * len(lum):   # one flat tone: the words don't show at all
+        return 1.0
+    return float((hi.mean() + 0.05) / (lo.mean() + 0.05))
+
+
+def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0, strict: bool = False) -> list:
+    """Every text fault of a shot: the geometry faults Blender found (cut off, turned away, too small, hidden), and
+    texts too close in tone to what is behind them in the rendered frames given ({frame: rgb}). strict: any frame
+    counts (the test frames, for the fix); else more than TEXT_LOW_SHARE of the frames each text is shown."""
+    if not report or report.get("error"):
+        return ["the text check could not run" + (f": {report['problems'][0]['problem']}" if report and report.get("problems") else "")]
+    out = [f"\"{p.get('body', '')}\" ({p['object']}), frames {p['frames']}: {p['problem']}" for p in report.get("problems") or []]
+    seen = {}
+    for f, rgb in rgb_by_frame.items():
+        for box in report.get("boxes", {}).get(str(f), []):
+            r = text_contrast(rgb, box, scale)
+            if r is not None:
+                seen.setdefault(box[0], []).append((f, r))
+    for name, rs in seen.items():
+        low = [(f, r) for f, r in rs if r < TEXT_CONTRAST]
+        if low and (strict or len(low) > TEXT_LOW_SHARE * len(rs)):
+            body = report.get("bodies", {}).get(name, name)
+            worst = min(r for _, r in low)
+            out.append(f"\"{body}\" ({name}): too close in tone to what is behind it to read (contrast {worst:.1f}:1, at least "
+                       f"{TEXT_CONTRAST:.0f}:1) in {len(low)} of {len(rs)} checked frames, e.g. frame {low[0][0]}: give it a "
+                       f"solid card or panel of a clearly different tone behind it, out of any beam, glare or haze")
+    return out
+
+
+def _script_hash(shot_dir: Path) -> str:
+    import hashlib
+    return hashlib.sha1((shot_dir / "build.py").read_bytes()).hexdigest()[:16]
+
+
+TEXTFIX = """build.py's shot has text a viewer can't read (measured in the rendered test frames; none of it may stay):
+{why}
+
+Fix every one: text wholly inside the frame for the whole time it is shown, facing the camera, large, on a solid
+backing of a clearly different tone, with nothing ever passing in front of it. Reply with edits to build.py, as one
+or more blocks of
+<<<<<<< SEARCH
+(lines copied exactly from build.py)
+=======
+(their replacement)
+>>>>>>> REPLACE
+and nothing else.
+
+build.py:
+```python
+{script}
+```"""
+
+
+def text_gate(shot_dir: Path, frames: int) -> list:
+    """The text faults of the build.py as it is now ([] = every text readable): from its last test when that test
+    was of this very script, else from a new test."""
+    v = shot_dir / "tests" / "text_verdict.json"
+    got = json.loads(v.read_text()) if v.exists() else {}
+    if got.get("hash") != _script_hash(shot_dir):
+        t = test(shot_dir, frames, 95)
+        if not t["ok"]:
+            return ["the shot no longer renders its test frames"]
+        got = json.loads(v.read_text()) if v.exists() else {}
+    return got.get("unreadable", ["the text check did not run"])
+
+
 def test(shot_dir: Path, frames: int, n: int) -> dict:
     """Test round n: seven frames spread through the shot, and one contact sheet of them to look at: the
     middle one large (so text can be read), the other six small below it in order. (Three frames let a
@@ -859,6 +1008,7 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     last = fs[-1]
     rest = [f for f in fs if f != mid]
     pattern = tdir / f"t{n}_f####.png"
+    (shot_dir / "text_report.json").unlink(missing_ok=True)   # only this run's report counts
     ok, check, err = _test_frames(shot_dir, fs, pattern)
     if not ok:
         return {"ok": False, "error": err}
@@ -887,7 +1037,15 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
         why = check.split("\nCAMERA: ", 1)[1] if "\nCAMERA: " in check else ""
         why += ("; " if why else "") + (f"test frame(s) {', '.join(map(str, empty))} show nothing: a flat colour" if empty else "")
         return {"ok": False, "blank": True, "error": BLANK.format(why=why)}
-    return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last, "rest": rest}
+    report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
+    try:
+        unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs}, strict=True)
+    except Exception as e:   # the measurement itself failed: never counted as readable
+        unreadable = [f"the text check could not be measured ({type(e).__name__}: {e})"]
+    (tdir / "text_verdict.json").write_text(json.dumps({"hash": _script_hash(shot_dir), "unreadable": unreadable}))
+    if unreadable:
+        check += "\nTEXT UNREADABLE (the shot is not used while any of this remains): " + "; ".join(unreadable)
+    return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last, "rest": rest, "unreadable": unreadable}
 
 
 PREVIEW_SCALE, PREVIEW_SAMPLES = 25, 16   # the whole-shot preview: 480x270, few samples (a minute or two at Modal)
@@ -1162,6 +1320,18 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
         if after["flicker"] > FLICKER_BAD:   # still flashing: worth one fix (the clip is kept meanwhile)
             (shot_dir / "render_faults.json").write_text(json.dumps({"blank": [], "flicker": after["flicker"], "flicks": after["flicks"]}))
     shutil.rmtree(frames_dir, ignore_errors=True)
+    # the hard text gate on the clip itself, as it will air: every text Blender reports, in every 6th frame it shows
+    try:
+        report = json.loads((shot_dir / "text_report.json").read_text())
+        check_at = sorted({int(f) for f in report.get("boxes", {}) if int(f) % 6 == 1 or len(report["boxes"]) < 20})
+        got = _rgb(clip, check_at, 960) if check_at else []
+        bad = text_unreadable(report, dict(zip(check_at, got)), scale=0.5)
+    except Exception as e:
+        bad = [f"the text check could not run on the render ({type(e).__name__}: {str(e)[:200]})"]
+    if bad:
+        print(f"  {s['id']}: not used, text unreadable in the render: {'; '.join(bad)[:300]}", flush=True)
+        clip.rename(shot_dir / "clip.unreadable.mp4")
+        return None
     if _frames(clip) != s["frames"]:   # never report a shot delivered that the splice will throw away
         print(f"  {s['id']}: the clip came out {_frames(clip)} frames long, not {s['frames']}; not used", flush=True)
         clip.unlink(missing_ok=True)
@@ -1296,7 +1466,13 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             print(f"  {s['id']} look {n}: {reply.strip().splitlines()[0][:160] if reply.strip() else '(empty)'}", flush=True)
             if reply.strip().upper().startswith("OFF TOPIC"):
                 return False, "off topic: " + re.sub(r"\s+", " ", reply.strip()[9:]).strip(" :-")[:200], n
-            if reply.strip().upper().startswith("OK"):
+            if reply.strip().upper().startswith("OK") and t.get("unreadable"):
+                # the look passed it, the measurement didn't: the text is fixed first
+                print(f"  {s['id']} text {n}: {t['unreadable'][0][:160]}", flush=True)
+                seen.append("text: " + "; ".join(t["unreadable"])[:200])
+                reply = _call(f"{brief}\n\n" + TEXTFIX.format(why="\n".join("- " + u for u in t["unreadable"]), script=script),
+                              shot_dir, False, usage, wait)
+            elif reply.strip().upper().startswith("OK"):
                 # the stills look right: now the motion, every frame at low resolution
                 m = preview(shot_dir, s["frames"], n)
                 if m is None or not m["why"]:
@@ -1414,6 +1590,15 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
               f"{usage.tokens['input_tokens'] + usage.tokens['cache_read_input_tokens'] + usage.tokens['cache_creation_input_tokens']} "
               f"tokens read, {usage.tokens['output_tokens']} written, ~${usage.cost:.2f} API-equivalent"
               + (f": {notes[:200]}" if notes else "") + ("; rendering" if ok else ""), flush=True)
+        if ok:   # hard gate: no shot is rendered while any of its text can't be read
+            try:
+                bad = text_gate(shot_dir.resolve(), s["frames"])
+            except Exception as e:
+                bad = [f"the text check failed ({type(e).__name__}: {str(e)[:200]})"]
+            if bad:
+                ok, entry["ok"] = False, False
+                entry["notes"] = "text unreadable: " + "; ".join(bad)[:400]
+                print(f"  {s['id']}: dropped, text unreadable: {'; '.join(bad)[:300]}", flush=True)
         save(s["id"], entry)
         if not ok:
             return
@@ -1453,7 +1638,7 @@ def _modal_ready() -> bool:
 
 # ---------------------------------------------------------------- splice (finish)
 
-def delivered(ep: Episode) -> list:
+def delivered(ep: Episode, quiet: bool = False) -> list:
     """Planned shots whose clip arrived with exactly the right length."""
     if not ep.has("cinema/plan.json"):
         return []
@@ -1462,9 +1647,34 @@ def delivered(ep: Episode) -> list:
         clip = ep.dir / "cinema" / s["id"] / "clip.mp4"
         if clip.exists() and _frames(clip) == s["frames"]:
             out.append(s)
-        elif clip.exists():
+        elif clip.exists() and not quiet:
             print(f"Cinema: {s['id']} has the wrong length; its beats keep their normal visuals", flush=True)
     return out
+
+
+# The render machines run beside the Blender jobs, so they can't know which shots will arrive: they take the planned
+# ones as delivered and leave those beats empty. The finish then knows; a segment whose shot didn't arrive (or
+# wouldn't splice: DROPPED) differs from what was rendered, so it is rendered again there with its own graphic.
+ASSUME_PLANNED = False
+DROPPED: set = set()
+
+
+def shots_over(ep: Episode) -> list:
+    """The shots laid over the picture: the planned ones on a render machine, else the delivered ones."""
+    if not ep.has("cinema/plan.json"):
+        return []
+    shots = ep.load("cinema/plan.json")["shots"] if ASSUME_PLANNED else delivered(ep, quiet=True)
+    return [s for s in shots if s["id"] not in DROPPED]
+
+
+def hidden_beats(ep: Episode) -> set:
+    """The beats under a 3D shot: nothing of their own graphic is drawn (it would only show around the shot's
+    edges, a frame before it or ghosting after it), and the beat after a shot starts its graphic afresh."""
+    try:
+        return {b for s in shots_over(ep) for b in s["beats"]}
+    except Exception as e:   # never lose the episode's own picture over this
+        print(f"Cinema: shots not read ({e}); every beat keeps its graphic", flush=True)
+        return set()
 
 
 def _frames(mp4: Path) -> int:
@@ -1486,13 +1696,7 @@ def _probe(mp4: Path) -> str:
 
 def covered(ep: Episode) -> list:
     """[(start, end)] seconds of the episode that cinema shots replace (their sound effects go too)."""
-    return [(s["start"], s["start"] + s["frames"] / FPS) for s in delivered(ep)]
-
-
-# After a shot that ends inside a segment, the graphic it covered fades out under the next beat for FADE (diagram.html,
-# 0.35 s). The shot's last frame is held fully over that, so none of what the shot replaced shows, then fades in
-# TAIL_FADE to the next beat, which is fully on screen by then.
-GRAPHIC_FADE, TAIL_FADE = 0.35, 0.15
+    return [(s["start"], s["start"] + s["frames"] / FPS) for s in shots_over(ep)]
 
 
 def _shot_frames(seg_start: float, seg_frames: int, shot_start: float, shot_frames: int) -> tuple:
@@ -1514,32 +1718,25 @@ def splice(ep: Episode, parts: list) -> list:
         return parts
     segs = plan_segments(ep)
     out = []
-    for seg, part in zip(segs, parts):
+    for idx, (seg, part) in enumerate(zip(segs, parts)):
         a0, a1 = seg["start"], seg["end"]
         hits = [s for s in shots if s["start"] < a1 - 1e-3 and s["start"] + s["frames"] / FPS > a0 + 1e-3]
         if not hits:
             out.append(part)
             continue
-        # Everything on one exact 30 fps clock, and every window in whole frames.
+        # Everything on one exact 30 fps clock, and every window in whole frames. The beats under the shot were
+        # rendered empty, so the shot cuts straight to the next beat: nothing of what it replaced shows either side.
         inputs, graph, last = ["-i", str(part)], [f"[0:v]setpts=N/({FPS}*TB)[m]"], "m"
         for k, s in enumerate(hits, 1):
             lo, hi, off = _shot_frames(a0, seg["frames"], s["start"], s["frames"])
             if hi <= lo:
                 continue
             inputs += ["-i", str(ep.dir / "cinema" / s["id"] / "clip.mp4")]
-            n = hi - lo
-            ends_inside = hi < seg["frames"] and lo - off + s["frames"] <= seg["frames"]
-            hold = min(round((GRAPHIC_FADE + TAIL_FADE) * FPS), seg["frames"] - hi) if ends_inside else 0
-            fade = min(round(TAIL_FADE * FPS), hold)
-            # the clip's frames lo..hi, then its last frame held for `hold` frames (fading out over the last `fade`)
-            chain = (f"[{k}:v]setpts=N/({FPS}*TB),trim=start_frame={off}:end_frame={off + n},setpts=N/({FPS}*TB),"
-                     f"tpad=stop_mode=clone:stop={hold + 2},format=yuva420p")
-            if fade:
-                chain += f",fade=t=out:s={n + hold - fade}:n={fade}:alpha=1"
-            graph.append(chain + f",setpts=PTS+{lo}/({FPS}*TB)[c{k}]")
-            # the main frames sit exactly on k/30 s: half a frame either side picks frames lo .. hi + hold - 1
+            graph.append(f"[{k}:v]setpts=N/({FPS}*TB),trim=start_frame={off}:end_frame={off + hi - lo},"
+                         f"setpts=N/({FPS}*TB),tpad=stop_mode=clone:stop=2,setpts=PTS+{lo}/({FPS}*TB)[c{k}]")
+            # the main frames sit exactly on k/30 s: half a frame either side picks frames lo .. hi - 1
             graph.append(f"[{last}][c{k}]overlay=eof_action=repeat:"
-                         f"enable='between(t,{(lo - .5) / FPS:.5f},{(hi + hold - .5) / FPS:.5f})'[o{k}]")
+                         f"enable='between(t,{(lo - .5) / FPS:.5f},{(hi - .5) / FPS:.5f})'[o{k}]")
             last = f"o{k}"
         spliced = Path(part).with_name(Path(part).stem + ".cinema.mp4")
         def run(pad: bool):
@@ -1556,10 +1753,12 @@ def splice(ep: Episode, parts: list) -> list:
             r = run(True)
             got = _frames(spliced) if not r.returncode else -1
         if r.returncode or got != seg["frames"]:   # never lose the episode over a 3D shot
-            print(f"Cinema: splicing into {Path(part).name} failed ({got} of {seg['frames']} frames), kept as it "
-                  f"was: {r.stderr[-300:]}\n  segment: {_probe(Path(part))}\n  shot(s): "
+            print(f"Cinema: splicing into {Path(part).name} failed ({got} of {seg['frames']} frames); its beats get "
+                  f"their own graphic: {r.stderr[-300:]}\n  segment: {_probe(Path(part))}\n  shot(s): "
                   + "; ".join(_probe(ep.dir / "cinema" / s["id"] / "clip.mp4") for s in hits), flush=True)
-            out.append(part)
+            from .segments import render_all
+            DROPPED.update(s["id"] for s in hits)   # (their beats were left empty for the shot)
+            out.append(render_all(ep, only={idx})[idx])
             continue
         print(f"Cinema: {', '.join(s['id'] for s in hits)} spliced into {Path(part).name}", flush=True)
         out.append(spliced)

@@ -526,6 +526,83 @@ def check_frame(objs=None, margin: float = 0.04) -> list:
     return problems
 
 
+TEXT_MIN_EM, TEXT_MAX_TURN, TEXT_MARGIN = 0.035, 35.0, 0.03   # an em of the frame's height; degrees off facing
+
+
+def text_report(step: int = 3) -> dict:
+    """The hard readability check of every text in the scene (kit.text or plain bpy), every `step` frames and at
+    the test frames, while it is shown (at least 0.9 of its own largest size): wholly inside the frame, facing the
+    camera (within TEXT_MAX_TURN degrees, never from behind), big enough (an em at least TEXT_MIN_EM of the
+    frame's height) and with nothing in front of it. Also where each text is on screen at each of those frames
+    (pixels, top-left origin), so its contrast can be measured on the rendered frames outside Blender.
+    Writes text_report.json in the shot folder and returns {"problems": [...], "boxes": {frame: [...]}}."""
+    from bpy_extras.object_utils import world_to_camera_view
+    sc = bpy.context.scene
+    texts = [o for o in sc.objects if o.type == "FONT" and not o.hide_render and str(o.data.body).strip()]
+    frames = sorted(set(range(1, FRAMES + 1, step)) | {FRAMES} |
+                    {int(x) for x in os.getenv("CINEMA_FRAME", "").split(",") if x.strip().isdigit()})
+    frames = [f for f in frames if 1 <= f <= FRAMES]
+    size = {}
+    for f in frames:
+        sc.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+        for o in texts:
+            size.setdefault(o.name, []).append(max(abs(v) for v in o.evaluated_get(dg).matrix_world.to_scale()))
+    big = {k: max(v) for k, v in size.items()}
+    problems, boxes, bad = [], {}, {}
+    for k, f in enumerate(frames):
+        sc.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+        cam = sc.camera.matrix_world.translation
+        for o in texts:
+            if big[o.name] < 1e-4 or size[o.name][k] < 0.9 * big[o.name]:
+                continue   # not on screen yet, or on its way in or out
+            ev = o.evaluated_get(dg)
+            mw = ev.matrix_world
+            pts = [mw @ Vector(c) for c in ev.bound_box]
+            proj = [world_to_camera_view(sc, sc.camera, p) for p in pts]
+            why = []
+            if not all(TEXT_MARGIN < x < 1 - TEXT_MARGIN and TEXT_MARGIN < y < 1 - TEXT_MARGIN and z > 0 for x, y, z in proj):
+                why.append(("edge", "cut off by the frame edge or behind the camera"))
+            mid = sum(pts, Vector()) / 8
+            normal = (mw.to_3x3() @ Vector((0, 0, 1))).normalized()
+            turn = math.degrees(math.acos(max(-1.0, min(1.0, normal.dot((cam - mid).normalized())))))
+            if turn > TEXT_MAX_TURN:
+                why.append(("turn", f"turned {turn:.0f} degrees away from the camera" + (" (seen from behind)" if turn > 90 else "")))
+            a = world_to_camera_view(sc, sc.camera, mw @ Vector((0, 0, 0)))
+            b = world_to_camera_view(sc, sc.camera, mw @ Vector((0, o.data.size, 0)))
+            em = math.hypot((a.x - b.x) * W / H, a.y - b.y)
+            if em < TEXT_MIN_EM:
+                why.append(("small", f"too small to read: its letters are {em * H:.0f} px high, at least {TEXT_MIN_EM * H:.0f}"))
+            aims = [mid] + [mid.lerp(p, .6) for p in pts]
+            blocked, by = 0, ""
+            for t in aims:
+                d = t - cam
+                hit = _ray(sc, dg, cam, d.normalized(), far=d.length + 1)
+                if hit and hit[1] != o.name and hit[0] < d.length - .02:
+                    blocked, by = blocked + 1, hit[1]
+            if blocked >= 2:
+                why.append(("hidden", f"partly hidden behind {by}"))
+            if all(z > 0 for _, _, z in proj):
+                xs, ys = [x * W for x, _, _ in proj], [(1 - y) * H for _, y, _ in proj]
+                boxes.setdefault(f, []).append([o.name, round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))])
+            for cat, w in why:
+                bad.setdefault((o.name, cat), []).append((f, w))
+    for (name, _), hits in bad.items():
+        fs = [f for f, _ in hits]
+        problems.append({"object": name, "body": str(bpy.data.objects[name].data.body)[:60],
+                         "frames": f"{fs[0]}-{fs[-1]}" if len(fs) > 1 else str(fs[0]), "problem": hits[0][1]})
+    sc.frame_set(1)
+    out = {"problems": problems, "boxes": boxes, "step": step,
+           "bodies": {o.name: str(o.data.body)[:60] for o in texts}}
+    try:
+        (SHOT_DIR / "text_report.json").write_text(json.dumps(out))
+    except OSError:
+        pass
+    print("TEXT_REPORT", json.dumps(problems) if problems else "[]", flush=True)
+    return out
+
+
 def _ray(s, dg, origin, d, far: float = 1000.0):
     """The first surface a ray from the camera meets: haze boxes and objects hidden from the render
     are looked through. (distance, object name) or None."""
@@ -632,6 +709,14 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
     except Exception as e:
         print(f"text timing not measured ({e})", flush=True)
     print("TEXTS_ON_SCREEN", json.dumps(_texts), flush=True)
+    try:
+        text_report()
+    except Exception as e:   # the check itself broke: reported as a fault, so the shot can't pass without it
+        print("TEXT_REPORT", json.dumps([{"object": "", "body": "", "frames": "", "problem": f"the text check could not run ({type(e).__name__}: {e})"}]), flush=True)
+        try:
+            (SHOT_DIR / "text_report.json").write_text(json.dumps({"problems": [{"object": "", "problem": f"check failed: {e}"}], "boxes": {}, "error": True}))
+        except OSError:
+            pass
     if MODE == "still":   # (tests only: the final render has passed it)
         try:
             check_camera()

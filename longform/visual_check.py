@@ -119,6 +119,11 @@ def _deliberate(ep: Episode) -> list:
     over a dimmed graphic, or the board pulling back to a recap of tiny cards. A frame taken there reads as
     covered or unreadable to the judge, and its repair (a "plain version") can't change it."""
     out = []
+    try:   # under a 3D shot: the beat is left empty on purpose
+        from . import cinema
+        out += [(s["start"], s["start"] + s["frames"] / cinema.FPS) for s in cinema.shots_over(ep)]
+    except Exception as e:
+        print(f"visual check: 3D shot times not found ({e})")
     try:
         for seg in segments.plan_segments(ep):
             if seg["kind"] == "diagram":
