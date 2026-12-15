@@ -136,6 +136,7 @@ jobs:
             # The earlier episode's script and the voice's raw takes: nothing is written or voiced again.
             mkdir -p "episodes/$SLUG" && cp -r "private/takes/$REUSE/." "episodes/$SLUG/"
             echo "Reusing the script and voice takes saved from $REUSE"
+            export VOICE_NO_NEW=1   # every chapter must come from a kept take: a reuse run never pays ElevenLabs
           elif [ -n "$REUSE" ]; then
             echo "::error::No saved takes for $REUSE in the private repository (takes/)"; exit 1
           fi
@@ -177,6 +178,8 @@ jobs:
               if [ -f "../$D/$f" ]; then cp "../$D/$f" "takes/$SLUG/"; fi
             done
             cp ../"$D"/audio/*.raw.mp3 ../"$D"/audio/*.raw.json "takes/$SLUG/audio/"
+            # the audio tags the takes were voiced with (a reuse run then doesn't ask Claude for them again)
+            if [ -f "../$D/audio/delivery.json" ]; then cp "../$D/audio/delivery.json" "takes/$SLUG/audio/"; fi
             ls -1d takes/*/ | sort | head -n -8 | xargs -r git rm -r -q
             git config user.name "github-actions[bot]"
             git config user.email "41898+github-actions[bot]@users.noreply.github.com"

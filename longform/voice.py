@@ -181,6 +181,8 @@ def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE
     """One piece of narration with the provider, retried on failure; never another voice (a different
     voice partway through an episode is worse than stopping)."""
     check_provider(provider)
+    if provider == "elevenlabs" and os.getenv("VOICE_NO_NEW") == "1":
+        raise TTSFatal("this run may not voice anything new (VOICE_NO_NEW=1: an episode redone from its saved takes)")
     errors = []
     name = provider
     for attempt in range(4):
@@ -373,6 +375,38 @@ def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0)
     return out
 
 
+def _said(text: str) -> list:
+    """The words of a line as compared with a take: no audio tags, no punctuation, no case."""
+    out = (re.sub(r"[^a-z0-9]", "", w.lower()) for w in re.sub(r"\[[^\]]*\]", " ", str(text)).split())
+    return [w for w in out if w]
+
+
+def _voice_settings(voice: str) -> str:
+    """What makes a take sound the way it does, apart from its words and tags: a change here voices it again."""
+    return hashlib.sha1(json.dumps([voice, TTS_PROVIDER, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY,
+                                    RATE]).encode()).hexdigest()[:16]
+
+
+def kept_take(folder: Path, name: str, texts: list, key: str = "", voice: str = "") -> list:
+    """The words of the kept raw take of a chapter when it can be used again: made with these very settings (key), or
+    saying exactly the chapter's words (a run redoing an episode writes the audio tags afresh, so its key differs,
+    but the take already says every word: voicing it again would pay twice for the same chapter), with the same
+    voice and settings (takes saved before the settings were recorded were made by a run of the same episode).
+    [] if not."""
+    raw, meta = folder / f"{name}.raw.mp3", folder / f"{name}.raw.json"
+    if not (raw.exists() and meta.exists()):
+        return []
+    try:
+        saved = json.loads(meta.read_text())
+        words = [(w, t) for w, t in saved.get("words") or []]
+    except (OSError, ValueError, TypeError):
+        return []
+    same_voice = saved.get("voice") in (None, _voice_settings(voice))
+    if words and (saved.get("key") == key or (same_voice and _said(" ".join(texts)) == _said(" ".join(w for w, _ in words)))):
+        return words
+    return []
+
+
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
                   before: str = "", after: str = "", spoken: list = None, closing: bool = False) -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
@@ -387,21 +421,19 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     key = hashlib.sha1(json.dumps([full, voice, TTS_PROVIDER, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY,
                                    RATE, before, after]).encode()).hexdigest()[:16]
     raw, meta = folder / f"{name}.raw.mp3", folder / f"{name}.raw.json"
-    if raw.exists() and meta.exists():
-        try:
-            saved = json.loads(meta.read_text())
-            if saved.get("key") == key and saved.get("words"):
-                take.write_bytes(raw.read_bytes())
-                words = [(w, t) for w, t in saved["words"]]
-                print(f"  {name}: re-cutting the kept take (no new voicing)", flush=True)
-        except (OSError, ValueError):
-            words = []
+    words = kept_take(folder, name, texts, key, voice)
+    if words:
+        take.write_bytes(raw.read_bytes())
+        print(f"  {name}: re-cutting the kept take (no new voicing)", flush=True)
+    elif os.getenv("VOICE_NO_NEW") == "1":   # a run redoing an episode: never pays for voice
+        raise TTSFatal(f"{name}: no kept take says this chapter's words, and this run may not voice anything new "
+                       "(VOICE_NO_NEW=1: an episode redone from its saved takes)")
     for attempt in range(0 if words else (1 if TTS_PROVIDER == "elevenlabs" else 4)):   # ElevenLabs bills each request: no blind retries
         try:
             words = _take_words(full, take, voice, before, after)   # spoken: the same beats with audio tags
             if take.stat().st_size > 1000 and words:
                 raw.write_bytes(take.read_bytes())
-                meta.write_text(json.dumps({"key": key, "words": words}))
+                meta.write_text(json.dumps({"key": key, "voice": _voice_settings(voice), "words": words}))
                 break
         except TTSFatal:
             raise
@@ -557,7 +589,9 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
         if not all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
             jobs.append((ci, items, key))
     if eleven and jobs:
-        need = sum(len(" ".join(tagged.get(b, t) for b, t in items)) for _, items, _ in jobs)
+        # chapters whose kept take is used again cost nothing
+        need = sum(len(" ".join(tagged.get(b, t) for b, t in items)) for ci, items, _ in jobs
+                   if not kept_take(ep.dir / "audio", f"take-{ci:02d}", [t for _, t in items], voice=voice))
         left = eleven_remaining()
         _credits_before[0] = left[0] if left else None
         # A character costs less than a credit on some models (episode 8: 12,889 characters took 5,156 credits).

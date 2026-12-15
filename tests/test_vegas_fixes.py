@@ -1,3 +1,4 @@
+import json
 import pytest
 """Fixes from the Las Vegas episode's review: no long empty waits on boards and graphics, no stand-in caption for a
 missing photo after a repair, and a picture with nothing in it caught by its edges.
@@ -89,6 +90,7 @@ def _fake_preview(tmp_path, monkeypatch, paint):
         assert mode == "render" and extra["CINEMA_SCALE"] == str(cinema.PREVIEW_SCALE)
         for f in range(1, 91):
             Image.fromarray(paint(f).astype(np.uint8)).save(out.replace("####", f"{f:04d}") + ".png")
+        (tmp_path / "text_report.json").write_text(json.dumps({"problems": [], "boxes": {}, "bodies": {}, "frames": 90}))
         return subprocess.CompletedProcess([], 0, "", "")
     monkeypatch.setattr(cinema, "run_blender", run)
     return cinema.preview(tmp_path, 90, 1)
@@ -102,7 +104,7 @@ def _scene(f):
 
 
 def test_preview_passes_a_clean_moving_shot(tmp_path, monkeypatch):
-    assert _fake_preview(tmp_path, monkeypatch, _scene) == {"why": "", "blank": False}
+    assert _fake_preview(tmp_path, monkeypatch, _scene) == {"why": "", "blank": False, "text": []}
 
 
 def test_preview_finds_a_blank_stretch(tmp_path, monkeypatch):

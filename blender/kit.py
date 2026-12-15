@@ -529,16 +529,34 @@ def check_frame(objs=None, margin: float = 0.04) -> list:
 TEXT_MIN_EM, TEXT_MAX_TURN, TEXT_MARGIN = 0.035, 35.0, 0.03   # an em of the frame's height; degrees off facing
 
 
+def _shown(o) -> bool:
+    """Whether a text is drawn at all at the current frame: not hidden (itself or a parent, keyframed or not)
+    and not faded (every Principled material on it at least 0.9 opaque). A text fading in or out is checked
+    once it is fully there."""
+    p = o
+    while p is not None:
+        if p.hide_render:
+            return False
+        p = p.parent
+    for slot in o.material_slots:
+        m = slot.material
+        if m is not None and m.use_nodes and m.node_tree:
+            for n in m.node_tree.nodes:
+                if n.type == "BSDF_PRINCIPLED" and n.inputs["Alpha"].default_value < 0.9:
+                    return False
+    return True
+
+
 def text_report(step: int = 3) -> dict:
     """The hard readability check of every text in the scene (kit.text or plain bpy), every `step` frames and at
-    the test frames, while it is shown (at least 0.9 of its own largest size): wholly inside the frame, facing the
+    the test frames, while it is shown (at least 0.9 of its resting size, not hidden or faded): wholly inside the frame, facing the
     camera (within TEXT_MAX_TURN degrees, never from behind), big enough (an em at least TEXT_MIN_EM of the
     frame's height) and with nothing in front of it. Also where each text is on screen at each of those frames
     (pixels, top-left origin), so its contrast can be measured on the rendered frames outside Blender.
     Writes text_report.json in the shot folder and returns {"problems": [...], "boxes": {frame: [...]}}."""
     from bpy_extras.object_utils import world_to_camera_view
     sc = bpy.context.scene
-    texts = [o for o in sc.objects if o.type == "FONT" and not o.hide_render and str(o.data.body).strip()]
+    texts = [o for o in sc.objects if o.type == "FONT" and str(o.data.body).strip()]
     frames = sorted(set(range(1, FRAMES + 1, step)) | {FRAMES} |
                     {int(x) for x in os.getenv("CINEMA_FRAME", "").split(",") if x.strip().isdigit()})
     frames = [f for f in frames if 1 <= f <= FRAMES]
@@ -546,9 +564,15 @@ def text_report(step: int = 3) -> dict:
     for f in frames:
         sc.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
-        for o in texts:
-            size.setdefault(o.name, []).append(max(abs(v) for v in o.evaluated_get(dg).matrix_world.to_scale()))
-    big = {k: max(v) for k, v in size.items()}
+        for o in texts:   # a hidden or faded text counts as not there (size 0) at that frame
+            size.setdefault(o.name, []).append(max(abs(v) for v in o.evaluated_get(dg).matrix_world.to_scale())
+                                               if _shown(o) else 0.0)
+    # its resting size: the middle of the sizes it is shown at (kit.pop overshoots to 1.12 and settles back, so the
+    # largest size would leave the settled text unchecked); frames under 0.9 of it are it growing in or shrinking out
+    big = {}
+    for k, v in size.items():
+        on = sorted(x for x in v if x > 1e-4)
+        big[k] = on[len(on) // 2] if on else 0.0
     problems, boxes, bad = [], {}, {}
     for k, f in enumerate(frames):
         sc.frame_set(f)
@@ -593,7 +617,7 @@ def text_report(step: int = 3) -> dict:
         problems.append({"object": name, "body": str(bpy.data.objects[name].data.body)[:60],
                          "frames": f"{fs[0]}-{fs[-1]}" if len(fs) > 1 else str(fs[0]), "problem": hits[0][1]})
     sc.frame_set(1)
-    out = {"problems": problems, "boxes": boxes, "step": step,
+    out = {"problems": problems, "boxes": boxes, "step": step, "frames": FRAMES,
            "bodies": {o.name: str(o.data.body)[:60] for o in texts}}
     try:
         (SHOT_DIR / "text_report.json").write_text(json.dumps(out))

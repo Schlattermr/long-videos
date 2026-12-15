@@ -99,6 +99,11 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
   haze, or on a glossy face that catches a hot spot; never a thin serif for a figure. Plan the move so nothing (the
   hero object, a pipe, a lens, a shelf) ever crosses between the camera and the text: in the Delta episode a projector
   lens covered "$11 billion" and a pale serif line dissolved into its own beam.
+- Text is measured in every third frame while it is fully shown, and a shot with any text that fails is not used:
+  wholly inside the frame (3% margin), turned at most 35 degrees from the camera, letters at least 40 px high (an em
+  of 0.035 of the frame height), nothing in front of it, and at least 3:1 contrast with what is right behind it.
+  Bring text on and off only by scaling it (kit.pop), never by fading its material, light or the scene's light while
+  it stands at full size; all on-screen words are real 3D text (kit.text), never painted into an image or texture.
 - Every logo, name, cover and document is an original design; no real logos or brands.
 - On-screen text must say only what the narration and brief support: no invented facts, figures or
   dates.
@@ -887,7 +892,8 @@ def test_frames(frames: int) -> list:
 # ---------------------------------------------------------------- text readability (a hard gate)
 
 TEXT_CONTRAST = 3.0     # the text's ink against what is right behind it (as WCAG's 3:1 for large text)
-TEXT_LOW_SHARE = 0.2    # a text may fall below that in at most this share of the frames it is shown (a fade, a glint)
+TEXT_FADE_S = 1.5       # the picture fading up or down at a shot's ends: text frames there that are far darker
+TEXT_FADE_DIM = 0.4     # (under this share of the shot's typical brightness) are a fade, not unreadable text
 
 
 def _rgb(src, frames: list | None = None, width: int = 1920):
@@ -935,22 +941,39 @@ def text_contrast(rgb, box: list, scale: float = 1.0) -> float | None:
     return float((hi.mean() + 0.05) / (lo.mean() + 0.05))
 
 
-def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0, strict: bool = False) -> list:
+def _fading(report: dict, rgb_by_frame: dict) -> set:
+    """Frames given that are part of the whole picture fading up from or down to dark at the shot's ends (the
+    lights coming on): much darker than the shot's typical frame, and within TEXT_FADE_S of an end."""
+    import numpy as np
+    total = int(report.get("frames") or 0)
+    if not total or len(rgb_by_frame) < 3:
+        return set()
+    lum = {f: float(np.asarray(rgb).mean()) for f, rgb in rgb_by_frame.items()}
+    typical = float(np.median(list(lum.values())))
+    edge = TEXT_FADE_S * FPS
+    return {f for f, v in lum.items() if (int(f) <= edge or int(f) > total - edge) and v < TEXT_FADE_DIM * typical}
+
+
+def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0) -> list:
     """Every text fault of a shot: the geometry faults Blender found (cut off, turned away, too small, hidden), and
-    texts too close in tone to what is behind them in the rendered frames given ({frame: rgb}). strict: any frame
-    counts (the test frames, for the fix); else more than TEXT_LOW_SHARE of the frames each text is shown."""
+    texts too close in tone to what is behind them in any rendered frame given ({frame: rgb}) where the text is
+    fully shown (Blender leaves out a text growing, shrinking, hidden or faded; a fade of the whole picture at the
+    shot's ends is left out here). No share of frames is allowed to fail: one unreadable frame fails the shot."""
     if not report or report.get("error"):
         return ["the text check could not run" + (f": {report['problems'][0]['problem']}" if report and report.get("problems") else "")]
     out = [f"\"{p.get('body', '')}\" ({p['object']}), frames {p['frames']}: {p['problem']}" for p in report.get("problems") or []]
     seen = {}
+    fade = _fading(report, rgb_by_frame)
     for f, rgb in rgb_by_frame.items():
+        if f in fade:
+            continue
         for box in report.get("boxes", {}).get(str(f), []):
             r = text_contrast(rgb, box, scale)
             if r is not None:
                 seen.setdefault(box[0], []).append((f, r))
     for name, rs in seen.items():
         low = [(f, r) for f, r in rs if r < TEXT_CONTRAST]
-        if low and (strict or len(low) > TEXT_LOW_SHARE * len(rs)):
+        if low:
             body = report.get("bodies", {}).get(name, name)
             worst = min(r for _, r in low)
             out.append(f"\"{body}\" ({name}): too close in tone to what is behind it to read (contrast {worst:.1f}:1, at least "
@@ -1039,7 +1062,7 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
         return {"ok": False, "blank": True, "error": BLANK.format(why=why)}
     report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
     try:
-        unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs}, strict=True)
+        unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs})
     except Exception as e:   # the measurement itself failed: never counted as readable
         unreadable = [f"the text check could not be measured ({type(e).__name__}: {e})"]
     (tdir / "text_verdict.json").write_text(json.dumps({"hash": _script_hash(shot_dir), "unreadable": unreadable}))
@@ -1090,6 +1113,12 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
     f = clip_faults(mp4)
     for png in pdir.glob("frame_*.png"):
         png.unlink()
+    try:   # every text in every measured frame (the stills see 7): fixed now, not found after the full render
+        report = json.loads((shot_dir / "text_report.json").read_text())
+        at = sorted({int(k) for k in report.get("boxes", {})})
+        text = text_unreadable(report, dict(zip(at, _rgb(mp4, at, 480))) if at else {}, scale=0.25)
+    except Exception as e:
+        text = [f"the text check could not run on the preview ({type(e).__name__}: {str(e)[:160]})"]
     why = []
     for start, secs in f["blank"]:
         a = int(start * FPS) + 1
@@ -1098,7 +1127,7 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
         why.append(f"flicker: a patch of the picture jumps bright and straight back, again and again, in frames "
                    f"{_runs(f['flicks'])[:300]} (surfaces at the same depth fighting, a light or emission changing frame "
                    f"to frame, a hot spot that comes and goes as the camera moves)")
-    return {"why": "\n".join(why), "blank": bool(f["blank"])}
+    return {"why": "\n".join(why), "blank": bool(f["blank"]), "text": text}
 
 
 MOTION = """Every frame of build.py's shot was rendered at low resolution, and the motion has a fault the still test
@@ -1323,7 +1352,7 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
     # the hard text gate on the clip itself, as it will air: every text Blender reports, in every 6th frame it shows
     try:
         report = json.loads((shot_dir / "text_report.json").read_text())
-        check_at = sorted({int(f) for f in report.get("boxes", {}) if int(f) % 6 == 1 or len(report["boxes"]) < 20})
+        check_at = sorted({int(f) for f in report.get("boxes", {})})   # every frame Blender measured (every third)
         got = _rgb(clip, check_at, 960) if check_at else []
         bad = text_unreadable(report, dict(zip(check_at, got)), scale=0.5)
     except Exception as e:
@@ -1475,15 +1504,26 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             elif reply.strip().upper().startswith("OK"):
                 # the stills look right: now the motion, every frame at low resolution
                 m = preview(shot_dir, s["frames"], n)
-                if m is None or not m["why"]:
+                if m is not None and m.get("text") and not last_round:
+                    # a text unreadable somewhere between the test frames: fixed now (the full render is checked
+                    # again at full size, every third frame, and dropped if any is left)
+                    print(f"  {s['id']} preview text {n}: {m['text'][0][:160]}", flush=True)
+                    seen.append("text: " + "; ".join(m["text"])[:200])
+                    reply = _call(f"{brief}\n\n" + TEXTFIX.format(why="\n".join("- " + u for u in m["text"]), script=script),
+                                  shot_dir, False, usage, wait)
+                    m = {"why": "", "fixing": True}
+                if m is not None and m.get("fixing"):
+                    pass
+                elif m is None or not m["why"]:
                     return True, "" if m is not None else "preview could not be made; the shot as it was is used", n
-                print(f"  {s['id']} preview {n}: {m['why'].splitlines()[0][:160]}", flush=True)
-                seen.append("motion: " + m["why"][:200])
-                if last_round:
-                    if m["blank"]:
-                        return False, "the shot still goes blank in its preview", n
-                    return True, "flicker left in its preview (smoothed after the render)", n
-                reply = _call(f"{brief}\n\n" + MOTION.format(why=m["why"], script=script), shot_dir, False, usage, wait)
+                else:
+                    print(f"  {s['id']} preview {n}: {m['why'].splitlines()[0][:160]}", flush=True)
+                    seen.append("motion: " + m["why"][:200])
+                    if last_round:
+                        if m["blank"]:
+                            return False, "the shot still goes blank in its preview", n
+                        return True, "flicker left in its preview (smoothed after the render)", n
+                    reply = _call(f"{brief}\n\n" + MOTION.format(why=m["why"], script=script), shot_dir, False, usage, wait)
             else:
                 seen.append(re.sub(r"\s+", " ", reply.strip())[:200])
             if last_round:   # the last look: its edits are used if the shot still renders, else the last good one

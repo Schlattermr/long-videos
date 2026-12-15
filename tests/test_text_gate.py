@@ -30,14 +30,22 @@ def test_contrast_tells_readable_text_from_pale_on_pale():
     assert cinema.text_contrast(_frame((120, 120, 120), (120, 120, 120)), BOX) == 1.0                   # gone
 
 
-def test_a_text_low_in_most_frames_fails_and_a_brief_dip_does_not():
-    report = {"problems": [], "boxes": {str(f): [BOX] for f in range(1, 31, 3)}, "bodies": {"t1": "$11 billion"}}
+def test_one_unreadable_frame_fails_the_shot():
+    report = {"problems": [], "boxes": {str(f): [BOX] for f in range(1, 31, 3)}, "bodies": {"t1": "$11 billion"}, "frames": 300}
     good, pale = _frame((20, 20, 24), (240, 240, 235)), _frame((230, 225, 215), (250, 248, 240))
-    frames = {f: (pale if f < 10 else good) for f in range(1, 31, 3)}   # 3 of 10 pale
+    assert cinema.text_unreadable(report, {f: good for f in range(1, 31, 3)}) == []
+    frames = {f: (pale if f == 16 else good) for f in range(1, 31, 3)}   # one glint of a beam, mid-shot
     assert cinema.text_unreadable(report, frames) != []
-    frames = {f: (pale if f == 1 else good) for f in range(1, 31, 3)}   # 1 of 10: a fade in
+
+
+def test_the_picture_fading_up_at_the_start_is_not_unreadable_text():
+    """Lights coming on over the first second: the whole frame is dark, not the text lost in it."""
+    report = {"problems": [], "boxes": {str(f): [BOX] for f in range(1, 121, 3)}, "bodies": {"t1": "$11 billion"}, "frames": 120}
+    good, dark = _frame((20, 20, 24), (240, 240, 235)), _frame((2, 2, 2), (6, 6, 6))
+    frames = {f: (dark if f < 20 else good) for f in range(1, 121, 3)}
     assert cinema.text_unreadable(report, frames) == []
-    assert cinema.text_unreadable(report, frames, strict=True) != []   # the test frames tell Claude every one
+    frames = {f: (dark if 55 < f < 65 else good) for f in range(1, 121, 3)}   # the same dark, mid-shot: unreadable
+    assert cinema.text_unreadable(report, frames) != []
 
 
 def test_blender_faults_and_a_missing_report_always_fail():
