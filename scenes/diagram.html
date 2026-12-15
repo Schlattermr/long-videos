@@ -675,7 +675,7 @@ function buildChart(b, i) {
   // the scale: round steps, with zero on it (a chart with losses ran -125, 75, 275 and drew each bar up from
   // the lowest value, so the Delta episode's worst year, a $125M loss, had no bar at all)
   const vals = pts.map(p => +p.value), lo0 = Math.min(0, ...vals), step = nice((Math.max(0, ...vals) - lo0) / 4 || 1);
-  const lo = Math.floor(lo0 / step - 1e-9) * step, hiV = Math.max(step, Math.ceil(Math.max(0, ...vals) / step) * step);
+  const lo = Math.floor(lo0 / step + 1e-9) * step, hiV = Math.max(step, Math.ceil(Math.max(0, ...vals) / step) * step);
   const nums = pts.map(p => parseFloat(p.label)), numeric = pts.length > 2 && nums.every((v, k) => /^\d{3,4}$/.test(pts[k].label)) && nums[nums.length - 1] > nums[0];
   const bars = b.style === "bars";
   const px = k => bars ? X0 + (k + .5) * (X1 - X0) / pts.length : X0 + (numeric ? (nums[k] - nums[0]) / (nums[nums.length - 1] - nums[0]) : k / (pts.length - 1)) * (X1 - X0);
