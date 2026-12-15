@@ -17,6 +17,8 @@
 Settings (environment / repository variables):
   CINEMA_SHOTS       shots per episode (0 = off; default 8)
   CINEMA_OUTRO       1 (default): the outro always gets its own shot, designed for this episode; 0 = off
+  CINEMA_INTRO       1 (default): the cold open gets one longer shot of its own (up to CINEMA_INTRO_MAX_S, 24 s)
+                     of what the episode is about, in place of the cartoon-scene sting; 0 = off
   CINEMA_SHARE       or: the share of the episode to cover, 0-0.9 (e.g. 0.5); wins over CINEMA_SHOTS
                      and works out the number of shots from the episode's length
   CINEMA_MIN_S/MAX_S a shot's length in seconds (6 / 12)
@@ -53,6 +55,10 @@ SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
 MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
 SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
 OUTRO = (os.getenv("CINEMA_OUTRO") or "1").strip().lower() not in ("0", "false", "no", "off")
+# The cold open gets one longer shot of its own (the opening sting and the spoken lines before the title), designed
+# around what the episode is about: the old 1.2 s cartoon-scene sting before the hook felt random.
+INTRO = (os.getenv("CINEMA_INTRO") or "1").strip().lower() not in ("0", "false", "no", "off")
+INTRO_MAX_S = float(os.getenv("CINEMA_INTRO_MAX_S", "24"))
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
 RENDER_CHUNK = 90   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
                     # and each one's PNGs come back from Modal in one piece; fewer, longer runs pay fewer start-ups
@@ -86,14 +92,22 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
 - Contrast: every word and every shape that carries the point stands out from what is behind it at a glance:
   dark on light or light on dark, never white on white or pale on pale. In a chart or diagram the part the
   narration is about is in a strong accent colour (a white pie with a white slice taken out could barely be seen).
-  Text is big: a line of it at least a twentieth of the frame's height.
+  Text is big: a line of it at least a twentieth of the frame's height, a key figure at least a tenth.
+- Text sits on something solid: a card, panel, sign, label or page with its own backing colour, square to the camera
+  (within about 20 degrees for the whole move) and lit evenly. Never text floating in open air, inside a light beam or
+  haze, or on a glossy face that catches a hot spot; never a thin serif for a figure. Plan the move so nothing (the
+  hero object, a pipe, a lens, a shelf) ever crosses between the camera and the text: in the Delta episode a projector
+  lens covered "$11 billion" and a pale serif line dissolved into its own beam.
 - Every logo, name, cover and document is an original design; no real logos or brands.
 - On-screen text must say only what the narration and brief support: no invented facts, figures or
   dates.
 - Many small things changing (tiles going dark, lights going out, boxes appearing): each fades over at least
   half a second and they go one after another in waves, never dozens snapping at once: snapping reads as flicker.
-- No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall: lift one a
-  few centimetres), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
+- Things that travel (boxes on a belt, cars on a road, barrels in a line) come in from outside the frame or from behind
+  something (a wall, a hatch, a tunnel mouth) and leave the same way: never appearing or vanishing in view, faded or
+  not (boxes popping on and off the ends of a conveyor looked broken).
+- No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall, the base of a tank
+  or a box standing on the floor: lift one a few centimetres; a tank's bottom fought the floor in the Delta episode), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
   no bright hot spot that comes and goes as the camera moves. Every frame is checked for flicker.
 - The camera never passes into or behind anything: the whole move stays in open air with the subject in view,
   and the focus point is on what fills the frame (focus far from it, at a low fstop, melts everything into one
@@ -102,7 +116,7 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
 
 
 def enabled() -> bool:
-    return SHOTS > 0 or SHARE > 0 or OUTRO
+    return SHOTS > 0 or SHARE > 0 or OUTRO or INTRO
 
 
 def target(ep: Episode) -> int:
@@ -132,10 +146,12 @@ def _recipes() -> list:
     return out
 
 
-def _eligible(ep: Episode) -> list:
+def _eligible(ep: Episode, intro: bool = False) -> list:
     """Beats a shot may cover: spoken, not the first or last (they fade), no chapter card, title or
-    rewind, and in the cold open only the hook; in order with their timeline entries."""
+    rewind, and in the cold open only the hook (none of it when the intro has its own shot); in order with their
+    timeline entries. "ends_ok": a shot may end on this beat, because the next beat doesn't build on its graphic."""
     from .render import is_chapter_card
+    from .segments import seg_kind
     tl = {t["id"]: t for t in ep.load("timeline.json")}
     beats = ep.beats()
     out = []
@@ -148,9 +164,15 @@ def _eligible(ep: Episode) -> list:
               and (b.get("edit") or {}).get("transition") != "rewind"
               # in the cold open only the hook gets a 3D shot: two more there made the intro jump between four places
               # before the title (the Dollar Tree episode)
-              and (ci > 0 or not any(bb.get("say") for _, _, bb in beats[:k])))
+              and (ci > 0 or (not intro and not any(bb.get("say") for _, _, bb in beats[:k]))))
+        # A diagram the next beat builds on (the flow gains a card, the chart a point) carries on under the shot:
+        # ending the shot there came back to a board already half built (the Delta episode's profit flow).
+        nxt = (beats[k + 1][2].get("shot") or {}) if k + 1 < len(beats) else {}
+        mine = b.get("shot") or {}
+        builds_on = seg_kind(mine) == "diagram" and nxt.get("kind") == mine.get("kind")
         out.append({"id": bid, "chapter": ci, "seconds": t["seconds"] if t else 0, "start": t["start"] if t else 0,
-                    "frames": t["frames"] if t else 0, "say": b.get("say", ""), "ok": bool(ok)})
+                    "frames": t["frames"] if t else 0, "say": b.get("say", ""), "ok": bool(ok),
+                    "ends_ok": not builds_on})
     return out
 
 
@@ -192,13 +214,79 @@ def plan(ep: Episode) -> dict:
     if ep.has("cinema/plan.json"):
         return ep.load("cinema/plan.json")
     n = target(ep)
-    out = _plan_story(ep, n) if n > 0 else {"shots": [], "model": MODEL, "target": 0}
+    first = _intro(ep) if INTRO else None
+    out = _plan_story(ep, n, intro=bool(first)) if n > 0 else {"shots": [], "model": MODEL, "target": 0}
+    if first:
+        out["shots"] = [first] + [s for s in out["shots"] if s["start"] >= first["start"] + first["frames"] / FPS - 1e-3]
+        print(f"Cinema: the cold open gets its own shot ({first['title']}, {first['frames'] / FPS:.1f}s)", flush=True)
     end = _outro(ep) if OUTRO else None
     if end:
         out["shots"] = [s for s in out["shots"] if s["start"] + s["frames"] / FPS <= end["start"] + 1e-3] + [end]
         print(f"Cinema: the outro gets its own shot ({end['title']})", flush=True)
     ep.save("cinema/plan.json", out)
     return out
+
+
+def _intro(ep: Episode) -> dict | None:
+    """The cold open's shot: from the first frame (the fade up) through the spoken lines before the title, up to
+    INTRO_MAX_S, at whole beats. One longer shot of the thing the episode is about, so the viewer knows at once what
+    they clicked into (a 1.2 s cartoon scene before the hook, then a 3D shot of a side detail, felt random)."""
+    from . import llm
+    from .render import is_chapter_card
+    tl = {t["id"]: t for t in ep.load("timeline.json")}
+    run, secs = [], 0.0
+    for ci, bi, b in ep.beats():
+        if ci > 0 or is_chapter_card(b) or any(isinstance(i, dict) and i.get("type") == "title"
+                                                for i in (b.get("shot") or {}).get("items") or []):
+            break
+        t = tl.get(beat_id(ci, bi, b))
+        if not t or (run and secs + t["seconds"] > INTRO_MAX_S):
+            break
+        run.append((b, t))
+        secs += t["seconds"]
+    while run and not str(run[-1][0].get("say") or "").strip():   # end on a spoken line
+        run.pop()
+    if not any(str(b.get("say") or "").strip() for b, _ in run) or secs < MIN_S:
+        return None
+    frames = sum(t["frames"] for _, t in run)
+    secs = frames / FPS
+    say = " ".join(str(b.get("say") or "").strip() for b, _ in run if str(b.get("say") or "").strip())
+    script = ep.load("script.json")
+    title = str(script.get("title", "")).strip()
+    topic = ep.load("topic.json").get("topic", "") if ep.has("topic.json") else ""
+    past = "\n".join(f"- {h['episode']}: " + "; ".join(h["shots"]) for h in history()) or "(none yet)"
+    system = ("You design the opening shot of a documentary YouTube channel's episode, built new in Blender for that "
+              "episode alone. It is the first thing the viewer sees, under the episode's opening lines.")
+    user = f"""Episode title: {title}
+Topic: {topic}
+The opening narration, all of it under this one shot: "{say}"
+
+Design the OPENING shot: {frames} frames ({secs:.1f} s) at 30 fps.
+- Its hero is the thing the episode is about, the one the title names (the company's plant, the product, the place,
+  the document), shown so plainly that a viewer who sees only this shot knows what the video is about. No side
+  detail, no mood piece, no metaphor.
+- It fades up from black over the first second (lights coming on, or the camera rising out of darkness), then one
+  long, slow, continuous move that reveals more of the subject as the lines go on, and settles at the end.
+- On-screen text: only the key figures and names the lines say (at most three pieces, each short), each coming on
+  as its words are said, on a solid card or panel with its own backing, large and readable. No invented facts.
+- Built from simple shapes that read at a glance (buildings, tanks, pipes, planes, ships, documents, screens).
+- No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
+Shots already used on this channel (make this one clearly different in set and look):
+{past}
+
+Reply with JSON only: {{"title": "a few words naming the shot", "brief": "100-180 words: what is in frame and where; every piece of on-screen text in quotes; each move with its timing in seconds; the lighting; the finish", "frame_prompt": "an image-model prompt painting the shot's hero moment as a cinematic reference frame: composition, light, materials, palette; no text, letters, numbers or logos", "set": "the set and hero object in a few words", "move": "the camera move"}}"""
+    llm.STAGE["name"] = "cinema intro"
+    try:
+        r = llm.ask_json(system, user, max_tokens=3000)
+    except Exception as e:
+        print(f"Cinema: the cold open's shot design failed ({str(e)[:160]}); it keeps its board", flush=True)
+        return None
+    if not str(r.get("brief") or "").strip():
+        return None
+    return {"id": "intro", "beats": [t["id"] for _, t in run], "start": run[0][1]["start"], "frames": frames, "say": say,
+            "title": str(r.get("title") or "Opening")[:80], "brief": str(r["brief"]).strip(),
+            "frame_prompt": str(r.get("frame_prompt") or ""), "recipe": "none", "set": str(r.get("set") or "")[:120],
+            "move": str(r.get("move") or "slow push-in").strip().lower()[:40]}
 
 
 def _outro(ep: Episode) -> dict | None:
@@ -257,15 +345,16 @@ Reply with JSON only: {{"title": "a few words naming the shot", "brief": "80-150
             "move": str(r.get("move") or "slow pull-back").strip().lower()[:40]}
 
 
-def _plan_story(ep: Episode, n: int) -> dict:
+def _plan_story(ep: Episode, n: int, intro: bool = False) -> dict:
     """The shots for the story's own stretches of narration (one Claude call, one repair round)."""
     from . import llm
-    beats = _eligible(ep)
+    beats = _eligible(ep, intro)
     max_move = max(2, -(-n // len(MOVES)) + 1)
     moves = ", ".join(MOVES)
     script = ep.load("script.json")
     recipes = _recipes()
-    lines = [f"{b['id']} | ch{b['chapter']} | {b['seconds']:.1f}s | {'' if b['ok'] else '(not eligible) '}{b['say']}"
+    lines = [f"{b['id']} | ch{b['chapter']} | {b['seconds']:.1f}s | {'' if b['ok'] else '(not eligible) '}"
+             f"{'' if b['ends_ok'] or not b['ok'] else '(can start or continue a stretch, not end one) '}{b['say']}"
              for b in beats]
     menu = "\n".join(f"- {r[0]}: {r[2]}" for r in recipes) or "(none available)"
     past = "\n".join(f"- {h['episode']}: " + "; ".join(h["shots"]) for h in history()) or "(none yet)"
@@ -277,7 +366,13 @@ Topic: {ep.load('topic.json').get('topic', '') if ep.has('topic.json') else ''}
 Pick {n} stretches of narration to show as a 3D shot each. A stretch is one or more consecutive
 beats in the same chapter, {MIN_S:.0f}-{MAX_S:.0f} seconds long in total, all eligible. Spread them across the
 episode. Choose lines with a concrete picture in them (a place, an object, a document, a moment, a
-number that can become a physical thing), not abstract linking lines.
+number that can become a physical thing), not abstract linking lines. A beat marked "not end one" is a diagram the
+next beat keeps building: a stretch must not end on it.
+
+The picture is built from simple shapes in Blender, so pick things that read at a glance that way: buildings, tanks,
+pipes, barrels, ships, planes, trucks, signs, documents, screens, coins, stacks of cash, a lit window at night. Not
+things that need fine or organic detail to be recognised (hard hats, food, clothes, faces, animals, plants close up):
+in the Delta episode "402 hard hats" came out as rows of white eggs on shelves.
 
 The shot shows what the line says, literally: a viewer hearing the line must see the connection within a second,
 without being told. Show the thing, the place, the document or the number the line names, not a metaphor or a
@@ -361,7 +456,8 @@ def _validate(shots: list, beats: list, n: int) -> list:
         ks = sorted(pos[i] for i in ids)
         run = [beats[k] for k in range(ks[0], ks[-1] + 1)]
         secs = sum(b["seconds"] for b in run)
-        if (not all(b["ok"] for b in run) or len({b["chapter"] for b in run}) > 1 or taken & {b["id"] for b in run}
+        if (not all(b["ok"] for b in run) or not run[-1]["ends_ok"] or len({b["chapter"] for b in run}) > 1
+                or taken & {b["id"] for b in run}
                 or not MIN_S - 1 <= secs <= MAX_S + 2 or not s.get("brief")):
             print(f"Cinema: dropped a planned shot ({s.get('title', '')!r}: {secs:.1f}s over {len(run)} beats)", flush=True)
             continue
@@ -1393,7 +1489,20 @@ def covered(ep: Episode) -> list:
     return [(s["start"], s["start"] + s["frames"] / FPS) for s in delivered(ep)]
 
 
-TAIL_S = 0.4   # the shot's last frame held and faded out after it, over the graphic's own fade (0.35 s)
+# After a shot that ends inside a segment, the graphic it covered fades out under the next beat for FADE (diagram.html,
+# 0.35 s). The shot's last frame is held fully over that, so none of what the shot replaced shows, then fades in
+# TAIL_FADE to the next beat, which is fully on screen by then.
+GRAPHIC_FADE, TAIL_FADE = 0.35, 0.15
+
+
+def _shot_frames(seg_start: float, seg_frames: int, shot_start: float, shot_frames: int) -> tuple:
+    """(first, last + 1, offset into the clip) in frames of the segment's own 30 fps grid. Times in seconds from
+    the timeline are rounded to whole frames once, here, so the shot covers whole frames with no frame between its
+    last frame and what follows (a shot placed between two frames used to leave the frame after its last one
+    uncovered: one frame of the graphic underneath flashed before the hold came back)."""
+    first = round((shot_start - seg_start) * FPS)
+    lo, hi = max(0, first), min(seg_frames, first + shot_frames)
+    return lo, hi, lo - first
 
 
 def splice(ep: Episode, parts: list) -> list:
@@ -1411,31 +1520,27 @@ def splice(ep: Episode, parts: list) -> list:
         if not hits:
             out.append(part)
             continue
-        # Both sides are put on the same exact 30 fps clock first, so the copy always comes out frame for
-        # frame (a segment or clip with other timestamps would otherwise come out short).
+        # Everything on one exact 30 fps clock, and every window in whole frames.
         inputs, graph, last = ["-i", str(part)], [f"[0:v]setpts=N/({FPS}*TB)[m]"], "m"
         for k, s in enumerate(hits, 1):
-            s0, s1 = s["start"], s["start"] + s["frames"] / FPS
-            lo, hi = max(a0, s0), min(a1, s1)
-            off, at = lo - s0, lo - a0
+            lo, hi, off = _shot_frames(a0, seg["frames"], s["start"], s["frames"])
+            if hi <= lo:
+                continue
             inputs += ["-i", str(ep.dir / "cinema" / s["id"] / "clip.mp4")]
-            # the graphic under the shot fades its own beat out after the beat ends (diagram.html FADE): a
-            # glimpse of what the shot replaced. The shot's last frame is held over that and fades out with it.
-            tail = min(TAIL_S, a1 - s1) if s1 < a1 - 1e-3 else 0
-            src = f"{k}:v"
-            if tail > 0:
-                graph.append(f"[{k}:v]setpts=N/({FPS}*TB),split[s{k}][h{k}]")
-                graph.append(f"[h{k}]trim=start={(s['frames'] - 1.5) / FPS:.4f},setpts=PTS-STARTPTS,"
-                             f"tpad=stop_mode=clone:stop_duration={tail:.4f},trim=duration={tail:.4f},format=yuva420p,"
-                             f"fade=t=out:st=0:d={tail:.4f}:alpha=1,setpts=PTS-STARTPTS+{s1 - a0:.4f}/TB[t{k}]")
-                src = f"s{k}"
-            graph.append(f"[{src}]setpts=N/({FPS}*TB),trim=start={off:.4f}:duration={hi - lo:.4f},"
-                         f"setpts=PTS-STARTPTS+{at:.4f}/TB[c{k}]")
-            graph.append(f"[{last}][c{k}]overlay=eof_action=pass:enable='between(t,{at - .001:.4f},{at + hi - lo - .001:.4f})'[o{k}]")
+            n = hi - lo
+            ends_inside = hi < seg["frames"] and lo - off + s["frames"] <= seg["frames"]
+            hold = min(round((GRAPHIC_FADE + TAIL_FADE) * FPS), seg["frames"] - hi) if ends_inside else 0
+            fade = min(round(TAIL_FADE * FPS), hold)
+            # the clip's frames lo..hi, then its last frame held for `hold` frames (fading out over the last `fade`)
+            chain = (f"[{k}:v]setpts=N/({FPS}*TB),trim=start_frame={off}:end_frame={off + n},setpts=N/({FPS}*TB),"
+                     f"tpad=stop_mode=clone:stop={hold + 2},format=yuva420p")
+            if fade:
+                chain += f",fade=t=out:s={n + hold - fade}:n={fade}:alpha=1"
+            graph.append(chain + f",setpts=PTS+{lo}/({FPS}*TB)[c{k}]")
+            # the main frames sit exactly on k/30 s: half a frame either side picks frames lo .. hi + hold - 1
+            graph.append(f"[{last}][c{k}]overlay=eof_action=repeat:"
+                         f"enable='between(t,{(lo - .5) / FPS:.5f},{(hi + hold - .5) / FPS:.5f})'[o{k}]")
             last = f"o{k}"
-            if tail > 0:
-                graph.append(f"[{last}][t{k}]overlay=eof_action=pass:enable='between(t,{s1 - a0 - .001:.4f},{s1 - a0 + tail:.4f})'[f{k}]")
-                last = f"f{k}"
         spliced = Path(part).with_name(Path(part).stem + ".cinema.mp4")
         def run(pad: bool):
             g = graph + ([f"[{last}]tpad=stop_mode=clone:stop_duration=0.2[p]"] if pad else [])

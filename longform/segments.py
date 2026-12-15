@@ -11,6 +11,7 @@ that word (timing.json keeps each beat's word times); "at": 0..1 is a fraction o
 Each segment is cached under a signature of everything that goes into it.
 """
 import copy
+import difflib
 import hashlib
 import json
 import os
@@ -721,18 +722,37 @@ def _ordered(shot: dict) -> list:
     return out
 
 
+def label_key(label) -> str:
+    """A card's label as compared between beats: case, punctuation, "&" and the little words don't count."""
+    words = re.sub(r"[^a-z0-9 ]+", " ", str(label or "").lower().replace("&", " and ")).split()
+    return " ".join(w for w in words if w not in ("and", "the", "a", "of"))
+
+
+def same_label(a, b) -> bool:
+    """The same card written two ways ("BP and Phillips 66" then "BP, Phillips 66"): not a new card."""
+    ka, kb = label_key(a), label_key(b)
+    return bool(ka) and (ka == kb or (min(len(ka), len(kb)) >= 6 and difflib.SequenceMatcher(None, ka, kb).ratio() >= 0.88))
+
+
 def same_ids(shot: dict, before: list):
-    """Give a card the id it had in the beat before when only its id changed (the writer called Family Dollar
-    "fd" in one beat and "family_dollar" in the next): otherwise the flow is drawn again from scratch over itself
-    instead of building on the last one. Links follow. Changes shot in place."""
-    by_label = {str(n.get("label", "")).strip().lower(): n["id"] for n in before if str(n.get("label", "")).strip()}
+    """Give a card the id and the exact label it had in the beat before when only its id, or only the way its label is
+    written, changed (the writer called Family Dollar "fd" in one beat and "family_dollar" in the next; "BP and
+    Phillips 66" became "BP, Phillips 66"): otherwise the card fades out and back in, or the flow is drawn again from
+    scratch over itself, instead of building on the last one. Links follow. Changes shot in place."""
+    olds = [n for n in before if str(n.get("label", "")).strip()]
     taken = {n.get("id") for n in shot.get("nodes") or []}
     rename = {}
     for n in shot.get("nodes") or []:
-        old = by_label.get(str(n.get("label", "")).strip().lower())
-        if old and old != n.get("id") and old not in taken:
-            rename[n["id"]] = old
-            taken.add(old)
+        mine = next((o for o in olds if o["id"] == n.get("id")), None)
+        if mine and same_label(mine["label"], n.get("label")):
+            n["label"] = mine["label"]
+            continue
+        match = next((o for o in olds if label_key(o["label"]) == label_key(n.get("label"))), None) \
+            or next((o for o in olds if same_label(o["label"], n.get("label"))), None)
+        if match and match["id"] != n.get("id") and match["id"] not in taken:
+            rename[n["id"]] = match["id"]
+            taken.add(match["id"])
+            n["label"] = match["label"]
     for n in shot.get("nodes") or []:
         n["id"] = rename.get(n["id"], n["id"])
     for x in shot.get("links") or []:

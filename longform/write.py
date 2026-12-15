@@ -134,7 +134,9 @@ FLOW (money-flow diagram, full screen; boxes appear and arrows draw between them
   Boxes go left to right in the order the money moves. "amount" (a plain number) makes arrows as thick as their
   share when every arrow has one. ICON: person, people, store, factory, bank, building, government, phone, plane,
   ship, truck, card, cash, box, ticket, globe, chart, tv, cart, investor, oil, ad, app. Amounts from the fact sheet.
-  Several flow beats in a row can build the picture up (the same boxes, one more arrow each beat).
+  Several flow beats in a row can build the picture up (the same boxes, one more arrow each beat). In a build a
+  box keeps exactly the same id and label in every beat (a new figure goes in its "value"): a box renamed or
+  reworded ("BP and Phillips 66" then "BP, Phillips 66") vanishes and comes back. Keep the same title too.
 MAP (animated world map, full screen; the camera flies to what the beat names, pins drop, routes draw as arcs):
   {"kind": "map", "title": "optional caption",
    "places": [{"name": "Orlando", "in": "Florida", "label": "Walt Disney World", "value": "$1.1B a year", "on": "word"}],

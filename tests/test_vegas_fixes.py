@@ -184,9 +184,9 @@ def test_visual_check_runs_when_punch_times_fail(monkeypatch):
     assert vc._deliberate(None) == []
 
 
-def test_splice_fades_out_over_the_graphics_own_fade(tmp_path, monkeypatch):
-    """A shot that ends mid-segment holds its last frame and fades out, so the beat it replaced doesn't
-    show through the graphic's own fade."""
+def test_splice_holds_over_the_graphics_own_fade(tmp_path, monkeypatch):
+    """A shot that ends mid-segment holds its last frame fully over the graphic's own fade (0.35 s), so the beat it
+    replaced never shows through, then fades out quickly to the next beat."""
     import subprocess, numpy as np
     from longform import cinema, segments
     def make(path, color, secs):
@@ -207,10 +207,9 @@ def test_splice_fades_out_over_the_graphics_own_fade(tmp_path, monkeypatch):
     blue = lambda f: a[f, ..., 2].mean() - a[f, ..., 0].mean()
     assert blue(10) < -100          # before the shot: the segment
     assert blue(30) > 100           # the shot
-    assert blue(45) > 0             # just after it: the shot fading out, not the segment
-    assert blue(45) > blue(51) > blue(70)  # fading out
-    assert blue(58) < -200           # and gone by the end of the fade (0.4 s)
-    assert blue(70) < -100
+    assert all(blue(f) > 100 for f in range(15, 56))   # the shot, then its last frame held: none of the segment
+    assert blue(56) > blue(58) > blue(60)              # a quick fade
+    assert blue(60) < -200 and blue(70) < -100         # gone 0.5 s after the shot
 
 
 def test_flow_cards_keep_their_figure_and_id():
