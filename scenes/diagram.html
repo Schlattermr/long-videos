@@ -203,7 +203,7 @@ function flowChain(i) {
     for (const n of DATA.beats[k].nodes ?? []) if (!seen.has(n.id)) { seen.add(n.id); nodes.push(n); }
     links.push(...(DATA.beats[k].links ?? []).filter(l => l.from !== l.to));
   }
-  return { nodes, links, head: a };
+  return { nodes, links, head: a, tail: z };
 }
 
 function buildFlow(b, i) {
@@ -237,8 +237,18 @@ function buildFlow(b, i) {
   const most = Math.max(...cols.map(c => c.length));
   const area = bottom - top;
   const cardLayer = el("div", "position:absolute;inset:0", "", view);
+  // a card's size and type size are set by its fullest version in the run (the longest figure any beat puts on it),
+  // so a figure arriving later fills room already there: nothing grows, shrinks or moves at the cut
+  const fullest = id => {
+    let v = "";
+    for (let k = all.head; k <= all.tail; k++)
+      for (const x of DATA.beats[k].nodes ?? []) if (x.id === id && String(x.value || "").length > v.length) v = String(x.value);
+    return v;
+  };
   nodes.forEach((n, k) => {
     const id = all.nodes.findIndex(x => x.id === n.id);
+    const own = n.value, probe = fullest(n.id) || own;
+    n.value = probe;
     n._pin = PINS[depth[n.id] % PINS.length];
     n._rot = (rnd(id * 7 + all.head) - .5) * 5;
     const card = paper(`width:${cw}px;padding:${PIN / 2 + 10}px 20px 22px;text-align:center;font-family:Inter;font-weight:800;color:${INK};line-height:1.12`,
@@ -253,8 +263,15 @@ function buildFlow(b, i) {
     while (size > 22 && (card.offsetHeight > room || lab.scrollWidth > cw - 40 || (val && val.scrollWidth > cw - 40))) {
       size -= 2; lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.4) + "px";
     }
-    if (val) { val.style.display = "inline-block"; val.style.minWidth = val.offsetWidth + "px"; }
-    n._el = card; n._pinEl = pin; n._val = val; n._count = counter(n.value); n._h = card.offsetHeight;
+    const h = card.offsetHeight;
+    if (val && own !== probe) {   // this beat's own figure (or none yet) in the room the fullest one needs
+      if (own) val.textContent = own; else val.parentElement.style.visibility = "hidden";
+    }
+    card.style.minHeight = h + "px"; card.style.boxSizing = "border-box";
+    n.value = own;
+    const shows = val && own ? val : null;
+    if (shows) { shows.style.display = "inline-block"; shows.style.minWidth = shows.offsetWidth + "px"; }
+    n._el = card; n._pinEl = pin; n._val = shows; n._count = counter(own); n._h = h;
   });
   cols.forEach((col, c) => {
     const x = ncols > 1 ? MARGIN + cw / 2 + c * gapX : W / 2;
@@ -267,21 +284,31 @@ function buildFlow(b, i) {
       y += n._h + gap;
     }
   });
+  // where every card of the run sits (stickies are placed against all of them, so none moves when a card arrives)
+  const allById = { ...byId };
+  const placeBoxes = nodes.map(n => ({ x: n._x, y: n._y - PIN / 2, w: cw, h: n._h + PIN / 2 }));
   for (const n of nodes) if (!own.has(n.id)) { n._el.remove(); delete byId[n.id]; }   // a card a later beat brings
   nodes = nodes.filter(n => own.has(n.id));
   // links: marker arrows drawn on the board, thicker for more money, with coins sliding along them
-  const amounts = links.map(l => +l.amount).filter(a => a > 0), max = Math.max(...amounts, 1), sized = amounts.length === links.length && links.length > 1;
+  // Every arrow of the run is laid out in every beat of it, in the run's order and with its own seed, so an arrow, its
+  // sticky and its coins are exactly where they were at the cut (seeded by beat, they jumped at each cut); a beat
+  // draws only its own.
+  const lkey = l => l.from + ">" + l.to, mineL = new Map(links.map(l => [lkey(l), l]));
+  const chainL = [], seenL = new Set();
+  for (const l of all.links) if (!seenL.has(lkey(l))) { seenL.add(lkey(l)); chainL.push(mineL.get(lkey(l)) ?? l); }
+  const amounts = chainL.map(l => +l.amount).filter(a => a > 0), max = Math.max(...amounts, 1), sized = amounts.length === chainL.length && chainL.length > 1;
   const boxes = nodes.map(n => ({ x: n._x, y: n._y - PIN / 2, w: cw, h: n._h + PIN / 2 }));
   const tpaper = layer.querySelector(".tt");
-  if (tpaper) { const r = tpaper.parentElement.parentElement; boxes.push({ x: r.offsetLeft, y: r.offsetTop, w: r.offsetWidth, h: r.offsetHeight }); }
+  if (tpaper) { const r = tpaper.parentElement.parentElement; const tb = { x: r.offsetLeft, y: r.offsetTop, w: r.offsetWidth, h: r.offsetHeight }; boxes.push(tb); placeBoxes.push(tb); }
   const drawn = [], arrivals = {};
   const noteLayer = el("div", "position:absolute;inset:0", "", view);   // stickies and handwriting, over the cards
-  links.forEach((l, k) => {
-    const a = byId[l.from], z = byId[l.to];
+  chainL.forEach((l, k) => {
+    const a = allById[l.from], z = allById[l.to];
     if (!a || !z) return;
+    const shown = mineL.has(lkey(l)) && byId[l.from] && byId[l.to];
     let d;
     // a hand-drawn line wobbles a little
-    const wob = (rnd(k * 5 + i) - .5) * 26;
+    const wob = (rnd(k * 5 + all.head) - .5) * 26;
     if (z._x > a._x + cw / 2) {   // forward: from the right edge to the left edge
       const x1 = a._x + cw + 6, y1 = a._cy + (rnd(k) - .5) * 16, x2 = z._x - 16, y2 = z._cy + (rnd(k + 1) - .5) * 16, mx = (x1 + x2) / 2;
       d = `M${x1},${y1} C${mx + wob},${y1 - wob * .6} ${mx - wob},${y2 + wob * .6} ${x2},${y2}`;
@@ -314,16 +341,20 @@ function buildFlow(b, i) {
       fit(tag, 40, 24, 380, 200);
       const lw = tag.offsetWidth, lh = tag.offsetHeight;
       // by the arrow where it's clear of the cards and the other labels; else where it covers least
-      const cover = r => [...boxes, ...drawn].reduce((s, o) => s + Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x) + 8) * Math.max(0, Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y) + 8), 0);
+      const cover = r => [...placeBoxes, ...drawn].reduce((s, o) => s + Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x) + 8) * Math.max(0, Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y) + 8), 0);
       let best = null;
       for (const u of [.5, .38, .62, .28, .72, .2, .8]) for (const dy of [-lh / 2 - wdt / 2 - 22, lh / 2 + wdt / 2 + 22, -lh / 2 - wdt / 2 - 70, lh / 2 + wdt / 2 + 70]) {
         const p = path.getPointAtLength(len * u);
         const r = { x: clamp(p.x - lw / 2, 20, W - lw - 20), y: clamp(p.y + dy - lh / 2, 20, H - lh - 20), w: lw, h: lh };
-        if (!boxes.some(o => overlaps(r, o)) && !drawn.some(o => overlaps(r, o))) { best = r; break; }
+        if (!placeBoxes.some(o => overlaps(r, o)) && !drawn.some(o => overlaps(r, o))) { best = r; break; }
         const c = cover(r); if (!best || c < best.c) best = { ...r, c };
       }
-      tag.style.left = best.x + "px"; tag.style.top = best.y + "px"; tag._rot = (rnd(k * 3 + i) - .5) * 9;
+      tag.style.left = best.x + "px"; tag.style.top = best.y + "px"; tag._rot = (rnd(k * 3 + all.head) - .5) * 9;
       drawn.push(best);
+    }
+    if (!shown) {   // laid out only, for its place: another beat of the run draws it
+      path.remove(); head.remove(); coins.forEach(c => c.g.remove()); if (tag) tag.remove();
+      return;
     }
     const DRAW = .8, land = l.at + DRAW;
     (arrivals[z.id] = arrivals[z.id] || []).push({ at: land, l });
@@ -335,7 +366,7 @@ function buildFlow(b, i) {
       const flowing = t - land;   // money sliding along once it is drawn
       coins.forEach((c, j) => {
         if (flowing <= 0) { c.g.style.opacity = 0; return; }
-        const v = ((flowing * 230 / len) + j / coins.length) % 1, pt = path.getPointAtLength(len * v);
+        const v = ((t * 230 / len) + j / coins.length) % 1, pt = path.getPointAtLength(len * v);   // (the clock, not the beat: no jump at a cut)
         c.g.setAttribute("transform", `translate(${pt.x},${pt.y})`);
         c.f.setAttribute("transform", `scale(${(.3 + .7 * Math.abs(Math.cos(t * 3.6 + j * 1.3))).toFixed(3)},1)`);
         c.g.style.opacity = clamp(flowing / .4) * (v < .06 ? v / .06 : v > .88 ? (1 - v) / .12 : 1);
@@ -355,7 +386,12 @@ function buildFlow(b, i) {
     const ring = svgEl("path", { d, fill: "none", stroke: MARK, "stroke-width": 9, "stroke-linecap": "round", "stroke-linejoin": "round", opacity: .92 }, svgEl("svg", {
       width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, noteLayer));
     const rl = ring.getTotalLength();
-    UPDATES.push(t => { const u = ease(clamp((t - hl.at) / .6)); ring.setAttribute("stroke-dasharray", `${rl} ${rl + 10}`); ring.setAttribute("stroke-dashoffset", rl * (1 - u)); });
+    // going on to a beat that circles something else (or nothing): the ring is wiped off before the cut, not at it
+    const nb = DATA.beats[i + 1], keeps = nb && nb.cut && nb.kind === "flow" && nb.highlight && nb.highlight.id === hl.id;
+    const off = nb && nb.cut && nb.kind === "flow" && !keeps ? b.end - .45 : Infinity;
+    hl._off = off;
+    UPDATES.push(t => { const u = ease(clamp((t - hl.at) / .6)); ring.setAttribute("stroke-dasharray", `${rl} ${rl + 10}`); ring.setAttribute("stroke-dashoffset", rl * (1 - u));
+      ring.style.opacity = 1 - clamp((t - off) / .35); });
   }
   for (const n of nodes) {
     const isHl = hl && hl.id === n.id;
@@ -381,15 +417,17 @@ function buildFlow(b, i) {
           sc.e.style.clipPath = `inset(-20% ${100 - clamp(k / .45) * 100}% -20% 0)`;   // written left to right
         }
       }
-      const grow = isHl && t > hl.at ? .06 * pop(clamp((t - hl.at) / .5)) : 0;
+      const grow = isHl && t > hl.at ? .06 * pop(clamp((t - hl.at) / .5)) * (1 - ease(clamp((t - hl._off) / .35))) : 0;
       n._el.style.opacity = sl.o;
       n._el.style.transform = `translateY(${sl.y - 6 * jolt}px) rotate(${sl.r + 1.6 * jolt * Math.sin(t * 40)}deg) scale(${sl.s + .03 * jolt + grow})`;
       const pu = clamp((t - n.at - .3) / .3);   // the pin goes in after the card lands
       n._pinEl.style.opacity = pu > 0 ? 1 : 0;
       n._pinEl.style.transform = `translateY(${-30 * (1 - ease(pu))}px) scale(${1 + .4 * (1 - ease(pu))})`;
       if (n._val) {
-        if (n._count) n._val.textContent = n._count(ease(clamp((t - n.at - .3) / 1.2)));
-        n._val.style.backgroundSize = `${ease(clamp((t - n.at - 1.2) / .4)) * 100}% 100%`;
+        const vat = n.value_at ?? n.at;   // a figure new to a card already up arrives on its own, after the cut
+        if (n.value_at != null) n._val.style.opacity = clamp((t - vat) / .25);
+        if (n._count) n._val.textContent = n._count(ease(clamp((t - vat - .3) / 1.2)));
+        n._val.style.backgroundSize = `${ease(clamp((t - vat - 1.2) / .4)) * 100}% 100%`;
       }
     });
   }
@@ -398,7 +436,7 @@ function buildFlow(b, i) {
   for (const n of nodes) if (n.at >= b.start - .01) EV.push([n.at, n._cx, n._cy - 20, 1.22]);
   for (const l of links) if (l.at >= b.start - .01 && byId[l.from] && byId[l.to])
     EV.push([l.at + .15, (byId[l.from]._cx + byId[l.to]._cx) / 2, (byId[l.from]._cy + byId[l.to]._cy) / 2, 1.14]);
-  if (hl) EV.push([hl.at, byId[hl.id]._cx, byId[hl.id]._cy, 1.28]);
+  if (hl && hl.at >= b.start - .01) EV.push([hl.at, byId[hl.id]._cx, byId[hl.id]._cy, 1.28]);   // (a ring already drawn: no zoom)
   EV.sort((x, y) => x[0] - y[0]);
   const OVER = [W / 2, H / 2, 1.0], MOVE = 1.0;   // the camera is all the way back before the beat ends
   const last = EV.length ? EV[EV.length - 1][0] : b.start;
@@ -434,6 +472,9 @@ function buildFlow(b, i) {
 
 // ---------------------------------------------------------------- the other graphics: shared parts
 // the run of beats of one kind that build on each other (each a "cut" from the one before)
+// a run's sheet is the first beat's: the same torn edge, tilt and sway in every beat of it (each beat drew its
+// own, and the sheet shifted at every cut)
+function seat(i) { let a = i; while (a > 0 && DATA.beats[a].cut && DATA.beats[a - 1].kind === DATA.beats[i].kind) a--; return a; }
 function runOf(i) {
   const k = DATA.beats[i].kind;
   let a = i, z = i;
@@ -478,8 +519,8 @@ function drawOn(path, at, dur) {   // a stroke that draws itself from at
   UPDATES.push(t => { const u = ease(clamp((t - at) / dur)); path.setAttribute("stroke-dasharray", `${len} ${len + 10}`); path.setAttribute("stroke-dashoffset", len * (1 - u)); });
 }
 let SWAY = 0;
-function slapIn(e, at, rot) {   // the board's slap, for any element; once down it never sits dead still
-  const ph = (SWAY++) * 1.7;
+function slapIn(e, at, rot, phase) {   // the board's slap, for any element; once down it never sits dead still
+  const ph = phase ?? (SWAY++) * 1.7;
   UPDATES.push(t => {
     const s = slap(clamp((t - at) / .42), rot), w = clamp((t - at - .42) / .6);
     const r = s.r + w * .45 * Math.sin(t * .9 + ph), y = s.y + w * 3 * Math.sin(t * 1.15 + ph * 1.3);
@@ -496,7 +537,7 @@ function money(v, pre = "", suf = "", dec = null) {   // 1250000 -> 1.25M (when 
     const d = dec ?? (Math.abs(v) < 10 && v % 1 ? Math.min(2, String(v).split(".")[1]?.length ?? 0) : 0);
     s = Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
   }
-  return pre + s + suf;
+  return (String(s).startsWith("-") ? "-" + pre + String(s).slice(1) : pre + s) + suf;   // -$63M, not $-63M
 }
 // The camera: up close on each new thing (events [t, x, y, zoom]), then back out to show all of it
 // (box: what has to fit) under the title (top), all the way back before the beat ends.
@@ -548,10 +589,12 @@ function camera(b, view, EV, box, top) {
     }
     return c;
   };
+  const bi = DATA.beats.indexOf(b), run = bi >= 0 ? runOf(bi) : [b], r0 = run[0].start, r1 = run[run.length - 1].end;
   UPDATES.push(t => {
     const c = at(t);
     // never still: a slow push through the beat, and a small kick each time something lands
-    const push = 1 + .035 * ease(clamp((t - b.start) / Math.max(1, b.end - b.start)));
+    // (over the whole run of a building chart or flow: a push started again at each line snapped back at every cut)
+    const push = 1 + .035 * ease(clamp((t - r0) / Math.max(1, r1 - r0)));
     let kick = 0, rot = 0;
     for (const h of hits) if (t >= h && t < h + .6) { const d = t - h; kick += .022 * Math.exp(-d * 8); rot += .5 * Math.exp(-d * 9) * Math.sin(d * 34); }
     const z = c.z * push * (1 + kick) * (1 + .008 * Math.sin(t * .7));
@@ -624,12 +667,15 @@ function buildChart(b, i) {
   const runIdx = k => { const q = (b.points ?? [])[k]; return q ? pts.findIndex(p => p.label + "|" + p.value === q.label + "|" + q.value) : -1; };
   const SX = 170, SY = top + 6, SW = W - 340, SH = H - 40 - SY;
   const sheet = el("div", `position:absolute;left:${SX}px;top:${SY}px;width:${SW}px;height:${SH}px;filter:drop-shadow(0 14px 16px rgba(0,0,0,.42))`,
-    `<div style="position:absolute;inset:0;clip-path:${torn(i * 7 + 3, .6)};background:#f6f3ea;background-image:linear-gradient(#c9d7e8 2px,transparent 2px),linear-gradient(90deg,#c9d7e8 2px,transparent 2px);background-size:46px 46px"></div>`, view);
-  slapIn(sheet, b.cut ? b.start - 5 : b.start + .05, (rnd(i) - .5) * 1.6);
+    `<div style="position:absolute;inset:0;clip-path:${torn(seat(i) * 7 + 3, .6)};background:#f6f3ea;background-image:linear-gradient(#c9d7e8 2px,transparent 2px),linear-gradient(90deg,#c9d7e8 2px,transparent 2px);background-size:46px 46px"></div>`, view);
+  slapIn(sheet, b.cut ? b.start - 5 : b.start + .05, (rnd(seat(i)) - .5) * 1.6, seat(i) * 1.7 + 100);
   for (const px of [SX + 40, SX + SW - 40]) el("div", `position:absolute;left:${px - 23}px;top:${SY - 30}px`, pinSvg(RED, 46), view);
   const svg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
   const X0 = SX + 170, X1 = SX + SW - 90, Y0 = SY + 60, Y1 = SY + SH - 90;
-  const vals = pts.map(p => +p.value), lo = Math.min(0, ...vals), step = nice((Math.max(...vals) - lo) / 4 || 1), hiV = Math.max(step, Math.ceil(Math.max(...vals) / step) * step);
+  // the scale: round steps, with zero on it (a chart with losses ran -125, 75, 275 and drew each bar up from
+  // the lowest value, so the Delta episode's worst year, a $125M loss, had no bar at all)
+  const vals = pts.map(p => +p.value), lo0 = Math.min(0, ...vals), step = nice((Math.max(0, ...vals) - lo0) / 4 || 1);
+  const lo = Math.floor(lo0 / step - 1e-9) * step, hiV = Math.max(step, Math.ceil(Math.max(0, ...vals) / step) * step);
   const nums = pts.map(p => parseFloat(p.label)), numeric = pts.length > 2 && nums.every((v, k) => /^\d{3,4}$/.test(pts[k].label)) && nums[nums.length - 1] > nums[0];
   const bars = b.style === "bars";
   const px = k => bars ? X0 + (k + .5) * (X1 - X0) / pts.length : X0 + (numeric ? (nums[k] - nums[0]) / (nums[nums.length - 1] - nums[0]) : k / (pts.length - 1)) * (X1 - X0);
@@ -637,6 +683,7 @@ function buildChart(b, i) {
   const fmt = v => money(v, b.prefix, b.suffix);
   // axes and the scale, in ink
   svgEl("path", { d: `M${X0},${Y0 - 20} L${X0},${Y1} L${X1 + 30},${Y1}`, fill: "none", stroke: INK, "stroke-width": 5, "stroke-linecap": "round" }, svg);
+  if (lo < 0) svgEl("path", { d: `M${X0},${py(0)} L${X1 + 30},${py(0)}`, fill: "none", stroke: INK, "stroke-width": 4, "stroke-dasharray": "14 10", "stroke-linecap": "round" }, svg);
   for (let v = lo; v <= hiV + 1e-9; v += step) {
     const lab = el("div", `position:absolute;top:${py(v) - 26}px;font-family:Caveat;font-size:42px;color:${INK};white-space:nowrap`, esc(Math.abs(v) < 1e-9 ? "0" : fmt(v)), view);
     lab.style.left = (X0 - 18 - lab.offsetWidth) + "px";   // right-aligned to the axis (the view has no width for "right:")
@@ -686,9 +733,10 @@ function buildChart(b, i) {
       if (!show[k]) return;
       const r = svgEl("path", { fill: `url(#hatch${i})`, stroke: RED, "stroke-width": 5, "stroke-linejoin": "round" }, svg);
       UPDATES.push(t => {
-        const u = pop(clamp((t - at(k)) / .7)), y = Y1 - (Y1 - py(p.value)) * Math.max(0, u);
-        r.setAttribute("d", u > 0 ? `M${px(k) - bw / 2},${Y1} L${px(k) - bw / 2},${y} L${px(k) + bw / 2},${y} L${px(k) + bw / 2},${Y1}` : "");
-        if (vlabs[k]) { vlabs[k].style.top = (y - 60) + "px"; vlabs[k].style.opacity = clamp((t - at(k) - .4) / .3); if (vr[k]) vr[k].y = py(p.value) - 60; }
+        // from the zero line, up for a gain and down for a loss; the value above the one, below the other
+        const z = py(0), neg = p.value < 0, u = pop(clamp((t - at(k)) / .7)), y = z - (z - py(p.value)) * Math.max(0, u);
+        r.setAttribute("d", u > 0 ? `M${px(k) - bw / 2},${z} L${px(k) - bw / 2},${y} L${px(k) + bw / 2},${y} L${px(k) + bw / 2},${z}` : "");
+        if (vlabs[k]) { vlabs[k].style.top = (neg ? y + 8 : y - 60) + "px"; vlabs[k].style.opacity = clamp((t - at(k) - .4) / .3); if (vr[k]) vr[k].y = neg ? py(p.value) + 8 : py(p.value) - 60; }
         if (xlabs[k]) xlabs[k].style.opacity = clamp((t - at(k)) / .3);
       });
     });
@@ -728,18 +776,25 @@ function buildChart(b, i) {
   }
   // notes pinned to points, with a hand-drawn arrow; the point that matters circled
   const nsvg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
+  // going on to the next line of the same chart, this line's notes and ring are wiped off before the cut,
+  // not at it (the Delta episode's 'the best year yet' note and its ring blinked out in one frame)
+  const nb = DATA.beats[i + 1], leave = nb && nb.cut && nb.kind === b.kind ? b.end - .45 : Infinity;
+  const fadeOff = (e, svgAttr) => UPDATES.push(t => { if (t <= leave) return; const k = 1 - ease(clamp((t - leave) / .35));
+    if (svgAttr) e.setAttribute("opacity", k); else e.style.opacity = (+e.style.opacity || 0) * k; });
   // what a note mustn't cover: the line, the points, the values, the labels, the scale, the ring, other notes
   const bwB = Math.min(150, (X1 - X0) / pts.length * .62);
   const ink = [];
   if (!bars) for (let k = 1; k < pts.length; k++) { const a = [px(k - 1), py(pts[k - 1].value)], z = [px(k), py(pts[k].value)], n = Math.ceil(Math.hypot(z[0] - a[0], z[1] - a[1]) / 10);
     for (let j = 0; j <= n; j++) ink.push([lerp(a[0], z[0], j / n), lerp(a[1], z[1], j / n)]); }
-  const solid = [...vr.filter(Boolean), ...xr.filter(Boolean), { x: SX, y: Y0 - 40, w: X0 - SX, h: Y1 - Y0 + 80 }];
-  if (bars) pts.forEach((p, k) => show[k] && solid.push({ x: px(k) - bwB / 2, y: py(p.value) - 70, w: bwB, h: Y1 - py(p.value) + 70 }));
+  // (and the axis line itself: the Delta episode's 'one cent' note sat on it, between two years)
+  const solid = [...vr.filter(Boolean), ...xr.filter(Boolean), { x: SX, y: Y0 - 40, w: X0 - SX, h: Y1 - Y0 + 80 }, { x: X0 - 20, y: Y1 - 24, w: X1 - X0 + 40, h: 48 }];
+  // (a bar below zero hangs from the zero line: all of it, from there down, and its value)
+  if (bars) pts.forEach((p, k) => { const t0 = Math.min(py(p.value), py(0)) - 70; show[k] && solid.push({ x: px(k) - bwB / 2, y: t0, w: bwB, h: Y1 - t0 + 30 }); });
   if (hk >= 0) { const r = vr[hk]; solid.push({ x: Math.min(px(hk), r ? r.x : px(hk)) - 70, y: Math.min(py(pts[hk].value), r ? r.y : 1e9) - 50, w: (r ? Math.max(r.w, 140) : 140) + 140, h: 200 }); }
   const area = (a, q) => Math.max(0, Math.min(a.x + a.w, q.x + q.w) - Math.max(a.x, q.x)) * Math.max(0, Math.min(a.y + a.h, q.y + q.h) - Math.max(a.y, q.y));
   (b.notes ?? []).forEach((nt, k) => {
     const p = runIdx(nt.point); if (p < 0) return;
-    const x = px(p), y = bars ? py(pts[p].value) - 70 : py(pts[p].value);
+    const x = px(p), y = bars ? py(pts[p].value) + (pts[p].value < 0 ? 70 : -70) : py(pts[p].value);   // (a loss: its foot)
     const note = el("div", `position:absolute;background:#ffe066;color:${INK};font-family:Caveat;font-size:46px;line-height:1;padding:14px 18px;max-width:300px;
       filter:drop-shadow(0 8px 8px rgba(0,0,0,.32))`, esc(nt.text), view);
     const nw = note.offsetWidth, nh = note.offsetHeight, left = x > (X0 + X1) / 2;
@@ -751,24 +806,28 @@ function buildChart(b, i) {
       const g = { x: r.x - 14, y: r.y - 14, w: r.w + 28, h: r.h + 28 };
       const score = ink.filter(([qx, qy]) => qx > g.x && qx < g.x + g.w && qy > g.y && qy < g.y + g.h).length * 400
         + (x > r.x - 30 && x < r.x + r.w + 30 && y > r.y - 30 && y < r.y + r.h + 30 ? 1e5 : 0)
-        + solid.reduce((s, q) => s + area(g, q), 0) / 20 + Math.hypot(r.x + nw / 2 - x, r.y + nh / 2 - y) / 4;
+        + solid.reduce((s, q) => s + area(g, q), 0) / 4 + Math.hypot(r.x + nw / 2 - x, r.y + nh / 2 - y) / 4;
       if (!best || score < best.score) best = { ...r, score };
     }
     const nx = best.x, ny = best.y;
     solid.push({ x: nx, y: ny, w: nw, h: nh });
     note.style.left = nx + "px"; note.style.top = ny + "px";
     slapIn(note, nt.at, (rnd(k + 9) - .5) * 8);
+    fadeOff(note);
     const sx = nx + nw / 2 < x ? nx + nw : nx, sy = ny + nh / 2;
     const arrow = svgEl("path", { d: `M${sx},${sy} Q${(sx + x) / 2},${Math.min(sy, y) - 40} ${x + (left ? -14 : 14)},${y - 14}`, fill: "none", stroke: MARK, "stroke-width": 6, "stroke-linecap": "round" }, nsvg);
     drawOn(arrow, nt.at + .35, .4);
+    fadeOff(arrow, true);
   });
   if (b.highlight) {
     const p = runIdx(b.highlight.i);
     if (p >= 0) {   // round the point and its value together (a ring round the point alone crossed the value)
-      const y = bars ? py(pts[p].value) - 30 : py(pts[p].value), r = !bars && vr[p];
+      const y = bars ? py(pts[p].value) + (pts[p].value < 0 ? 30 : -30) : py(pts[p].value), r = !bars && vr[p];
       const cx = r ? (px(p) + r.x + r.w / 2) / 2 : px(p), cy = r ? (y + r.y + r.h / 2) / 2 : y;
       const rx = r ? Math.max(70, Math.abs(px(p) - (r.x + r.w / 2)) / 2 + r.w / 2 + 34) : 70, ry = r ? Math.max(58, Math.abs(y - (r.y + r.h / 2)) / 2 + r.h / 2 + 26) : 58;
-      drawOn(svgEl("path", { d: ringPath(cx, cy, rx, ry), fill: "none", stroke: MARK, "stroke-width": 8, "stroke-linecap": "round" }, nsvg), b.highlight.at, .55);
+      const ring = svgEl("path", { d: ringPath(cx, cy, rx, ry), fill: "none", stroke: MARK, "stroke-width": 8, "stroke-linecap": "round" }, nsvg);
+      drawOn(ring, b.highlight.at, .55);
+      fadeOff(ring, true);
     }
   }
   const EV = pts.map((p, k) => show[k] && !bars ? [at(k), px(k), py(p.value), 1.12] : null).filter(Boolean);
@@ -1019,7 +1078,7 @@ function buildDocument(b, i) {
       <div style="flex:1"><span class="tx">${esc(ln.text)}</span></div>${ln.amount ? `<div class="am" style="white-space:nowrap;font-weight:700">${esc(ln.amount)}</div>` : ""}</div>`).join("");
   const page = el("div", `position:absolute;left:${PX}px;top:${PY}px;width:${PW}px;box-sizing:border-box;padding:${rcpt ? "46px 44px" : "64px 80px"} ${b.stamp ? (rcpt ? 230 : 280) : 70}px;color:${INK};
     filter:drop-shadow(0 16px 18px rgba(0,0,0,.45))`,
-    `<div style="position:absolute;inset:0;background:${rcpt ? "#fdfdfb" : "url(assets/paper.jpg) 0 0/400px"};clip-path:${rcpt ? torn(i * 3 + 1, 1.6, 30) : torn(i * 3 + 1, .5)}"></div>
+    `<div style="position:absolute;inset:0;background:${rcpt ? "#fdfdfb" : "url(assets/paper.jpg) 0 0/400px"};clip-path:${rcpt ? torn(seat(i) * 3 + 1, 1.6, 30) : torn(seat(i) * 3 + 1, .5)}"></div>
      <div style="position:relative">${head}${meta}${rule}${rows}${b.total ? `<div class="tot" style="margin-top:${rcpt ? 18 : 26}px;opacity:0">
          <div class="tr" style="border-top:4px ${rcpt ? "dashed" : "double"} ${INK};border-top-width:${rcpt ? 4 : 9}px;width:0"></div>
          <div style="display:flex;align-items:baseline;gap:30px;margin-top:16px;font-family:${FONT}">
@@ -1104,7 +1163,7 @@ function buildSplit(b, i) {
   const FONT = `'Courier Prime','Courier New',monospace`;
   const rows = (b.items ?? []).map((x, k) => `<div class="ri" data-k="${k}" style="display:flex;gap:18px;font:400 40px ${FONT};line-height:1.35"><div style="flex:1;overflow:hidden;white-space:nowrap">${esc(x.text.toUpperCase())}</div><div style="white-space:nowrap">${esc(x.amount)}</div></div>`).join("");
   const rc = el("div", `position:absolute;left:${RX}px;top:${RY}px;width:${RW}px;box-sizing:border-box;padding:40px 40px 54px;color:${INK};filter:drop-shadow(0 14px 16px rgba(0,0,0,.42))`,
-    `<div style="position:absolute;inset:0;background:#fbfaf6;clip-path:${torn(i * 7 + 3, 1.4, 30)}"></div>
+    `<div style="position:absolute;inset:0;background:#fbfaf6;clip-path:${torn(seat(i) * 7 + 3, 1.4, 30)}"></div>
      <div style="position:relative">
        ${b.heading ? `<div style="font:700 42px ${FONT};text-align:center;letter-spacing:.08em">${esc(b.heading)}</div>` : ""}
        <div style="border-top:3px dashed ${INK};margin:16px 0 18px"></div>${rows}
@@ -1165,7 +1224,7 @@ function buildSheet(b, i) {
   const all = union(i, "rows", r => r.label + "|" + r.value);
   const RH = 86, NW = 80, AW = 980, BW = 440, SW = NW + AW + BW, SX = (W - SW) / 2, FY = top + 20, GY = FY + 96;
   const sheet = el("div", `position:absolute;left:${SX}px;top:${FY}px;width:${SW}px;height:${96 + 60 + all.length * RH}px;background:#fff;border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.45);overflow:hidden`, "", view);
-  slapIn(sheet, b.cut ? b.start - 5 : b.start + .02, (rnd(i + 9) - .5) * 1.2);
+  slapIn(sheet, b.cut ? b.start - 5 : b.start + .02, (rnd(seat(i) + 9) - .5) * 1.2, seat(i) * 1.7 + 100);
   // the formula bar
   el("div", `position:absolute;left:0;top:0;width:100%;height:96px;background:#f3f4f6;border-bottom:2px solid #d0d4da`, "", sheet);
   el("div", `position:absolute;left:24px;top:22px;font:italic 700 40px Inter;color:#6b7280`, "fx", sheet);
@@ -1269,7 +1328,7 @@ function buildFineprint(b, i) {
     if (k === at) body += lines.map((ln, j) => `<div class="${ln.clause ? "cl" : ""}" style="font:400 23px ${SERIF};line-height:1.45;color:#2b2925;margin:6px 0"><span class="cs" style="padding:0 .1em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${esc(ln.text)}</span></div>`).join("");
     else body += bar(k);
   }
-  const html = `<div style="position:absolute;inset:0;background:url(assets/paper.jpg) 0 0/400px;clip-path:${torn(i * 5 + 2, .4)}"></div>
+  const html = `<div style="position:absolute;inset:0;background:url(assets/paper.jpg) 0 0/400px;clip-path:${torn(seat(i) * 5 + 2, .4)}"></div>
     <div style="position:relative">${b.heading ? `<div style="font:700 40px ${SERIF};color:${INK};text-align:center;margin-bottom:18px">${esc(b.heading)}</div>` : ""}${body}
     ${b.source ? `<div style="font:500 20px Inter;color:#7a7266;margin-top:24px">${esc(b.source)}</div>` : ""}</div>`;
   const page = el("div", `position:absolute;left:${PX}px;top:${PY}px;width:${PW}px;box-sizing:border-box;padding:60px 90px 50px;filter:drop-shadow(0 16px 18px rgba(0,0,0,.45))`, html, view);
@@ -1437,7 +1496,7 @@ function buildBlueprint(b, i) {
   const sheet = el("div", `position:absolute;left:${BX}px;top:${BY}px;width:${BWD}px;height:${BHT}px;background:#1d4f91;box-shadow:0 18px 40px rgba(0,0,0,.5);
     background-image:linear-gradient(rgba(255,255,255,.09) 2px, transparent 2px),linear-gradient(90deg, rgba(255,255,255,.09) 2px, transparent 2px),linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
     background-size:${K * 10}px ${K * 10}px,${K * 10}px ${K * 10}px,${K * 2}px ${K * 2}px,${K * 2}px ${K * 2}px;background-position:60px 60px`, "", view);
-  slapIn(sheet, b.cut ? b.start - 5 : b.start, (rnd(i + 5) - .5) * 1.2);
+  slapIn(sheet, b.cut ? b.start - 5 : b.start, (rnd(seat(i) + 5) - .5) * 1.2, seat(i) * 1.7 + 100);
   el("div", `position:absolute;left:18px;top:18px;right:18px;bottom:18px;border:3px solid rgba(255,255,255,.55)`, "", sheet);
   const svg = svgEl("svg", { width: BWD, height: BHT, style: "position:absolute;left:0;top:0;overflow:visible" }, sheet);
   const P = (x, y) => [60 + x * K, 60 + y * K];

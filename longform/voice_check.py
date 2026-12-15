@@ -85,6 +85,8 @@ def check(ep: Episode, revoice: bool | None = None) -> dict:
     if revoice is None:
         from .config import TTS_PROVIDER
         revoice = TTS_PROVIDER != "elevenlabs" or os.getenv("VOICE_CHECK_REVOICE") == "1"
+    if os.getenv("VOICE_NO_NEW") == "1":   # an episode redone from its saved takes: report, never voice again
+        revoice = False
     if not available() or ep.has("audio/voice-check.json"):
         return ep.load("audio/voice-check.json") if ep.has("audio/voice-check.json") else {}
     chapters = {}

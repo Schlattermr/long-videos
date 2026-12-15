@@ -591,7 +591,82 @@ const fmt = (v: number, d = 0) => v.toLocaleString('en-US', {minimumFractionDigi
 // While a big number counts up, show it in round steps ($740,000,000, not $739,999,719).
 const roundTo = (v: number, target: number) => { const step = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.abs(target) || 1)) - 2)); return v === target ? v : Math.round(v / step) * step; };
 
-const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> = ({p, t, i, closeShot}) => {
+// About how much of the frame each kind of paper takes (px of 1920x1080), for keeping it off the people
+const PAPER_SIZE: Record<string, [number, number]> = {label: [900, 240], tag: [780, 280], counter: [780, 280], stamp: [440, 220],
+	sticky: [600, 330], checklist: [660, 420], title: [1320, 280]};
+const paperRect = (where: string, type: string): [number, number, number, number] => {
+	const [w, h] = PAPER_SIZE[type] ?? [700, 280], W = 1920, H = 1080;
+	const x = ({top_left: 80, left: 80, bottom_left: 80, top_right: W - 80 - w, right: W - 80 - w, bottom_right: W - 80 - w} as Record<string, number>)[where] ?? (W - w) / 2;
+	const y = ({top: 60, top_left: 60, top_right: 60, bottom: H - 70 - h, bottom_left: H - 70 - h, bottom_right: H - 70 - h, left: 360, right: 320, center: 380} as Record<string, number>)[where] ?? 60;
+	return [x, y, x + w, y + h];
+};
+// Where each set shows the story's own words (its sign, wall screen, ticker: centre, width, height), which a
+// paper mustn't cover either (the Delta episode's note sat over the trading floor's 'JET FUEL' screen)
+type Words = [V3, number, number][];
+const WORDS: Record<string, (o: SetOpts) => Words> = {
+	office: (o) => o.screen ? [[[4.45, 2.25, -3.3], 1.5, .95]] : [],
+	boardroom: () => [[[0, 2.3, -3.3], 3, 1.55]],
+	store: () => [[[0, 3.3, -4.38], 6, 1]],
+	storefront: () => [[[0, 2.35, -1.93], 5, 1]],
+	trading_floor: (o) => [[[0, 3.6, -4.88], 14, .7], ...(o.screen ? [[[0, 2.4, -4.88], 4, 1.4]] as Words : [])],
+	keynote: () => [[[0, 2.6, -2.54], 6.6, 3.3]],
+	restaurant: () => [[[0, 3.15, -3.37], 3, .8]],
+	airport: () => [[[3.2, 2.3, .2], 2.4, .6]],
+	bank: () => [[[0, 3.3, -3.38], 3.4, .7]],
+	car_lot: () => [[[0, 3.4, -8.45], 5, .8]],
+	garage: () => [[[-2.6, 2.75, -3.37], 1.4, .45]],
+	newsroom: () => [[[0, 2.55, -3.48], 4.6, 2.2], [[0, 1.22, -3.47], 8.8, .32]],
+};
+const _pcam = new THREE.PerspectiveCamera(40, 16 / 9, .05, 200), _pv3 = new THREE.Vector3();
+// What a paper must not cover over its whole time on screen: the people and the story's props, as the camera
+// sees them (a sticky note put in a fixed corner sat on Bastian's head, and over the 'JET FUEL' sign, in the
+// Delta episode; on a figure's torso in earlier ones). Screen boxes, sampled across the paper's time.
+const _paperPlace = new Map<string, string>();
+const placePaper = (p: PaperSpec, shots: ShotSpec[], asked: string): string => {
+	const key = JSON.stringify([p, asked, shots.length, shots[0]?.start]);
+	const got = _paperPlace.get(key);
+	if (got) return got;
+	const end = p.until ?? p.at + 4, boxes: [number, number, number, number][] = [];
+	for (let k = 0; k <= 6; k++) {
+		const ts = p.at + .4 + (end - p.at - .4) * k / 6;
+		const found = shots.find((sh) => ts >= sh.start && ts < sh.end);
+		if (!found) continue;
+		const shot = prepare(found), set = SETS[shot.set] ?? SETS.office;
+		const {actors, spots, rots, castAll, things} = stage(shot, ts);
+		const cam = cameraFor(shot, ts, spots, rots, things, castAll);
+		_pcam.fov = cam.fov; _pcam.position.set(...cam.pos); _pcam.lookAt(...cam.look); _pcam.updateMatrixWorld(true); _pcam.updateProjectionMatrix();
+		const solid: [V3, V3][] = actors.map((a) => {
+			const q = place(shot, a, ts, cam.pos, spots), g = groundAt(set, q.x, q.z);
+			return [[q.x - .35, g, q.z - .35], [q.x + .35, g + 1.85, q.z + .35]];
+		});
+		for (const [c, w, h] of WORDS[shot.set]?.(shot.opts ?? {}) ?? []) solid.push([[c[0] - w / 2, c[1] - h / 2, c[2] - .05], [c[0] + w / 2, c[1] + h / 2, c[2] + .05]]);
+		for (const th of things) { const r = th.size / 2; solid.push([[th.at[0] - r, th.at[1] - r, th.at[2] - r], [th.at[0] + r, th.at[1] + r, th.at[2] + r]]); }
+		for (const [lo, hi] of solid) {
+			let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, front = false;
+			for (let c = 0; c < 8; c++) {
+				_pv3.set(c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]).project(_pcam);
+				if (_pv3.z > 1 || _pv3.z < -1) continue;   // behind the camera
+				front = true;
+				const X = (_pv3.x + 1) / 2 * 1920, Y = (1 - _pv3.y) / 2 * 1080;
+				x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+			}
+			if (front) boxes.push([Math.max(0, x0), Math.max(0, y0), Math.min(1920, x1), Math.min(1080, y1)]);
+		}
+	}
+	const covered = (where: string) => {
+		const [a0, b0, a1, b1] = paperRect(where, p.type);
+		return boxes.reduce((n, [x0, y0, x1, y1]) => n + Math.max(0, Math.min(a1, x1) - Math.max(a0, x0)) * Math.max(0, Math.min(b1, y1) - Math.max(b0, y0)), 0);
+	};
+	let best = asked, least = covered(asked);
+	if (least > 0) for (const where of ['top_right', 'top_left', 'bottom_right', 'bottom_left', 'top', 'bottom']) {
+		const c = covered(where);
+		if (c < least) { best = where; least = c; }
+	}
+	_paperPlace.set(key, best);
+	return best;
+};
+
+const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean; shots: ShotSpec[]}> = ({p, t, i, closeShot, shots}) => {
 	const u = t - p.at;
 	if (u < 0 || (p.until !== undefined && t > p.until + .3)) return null;
 	const out = p.until !== undefined ? clamp(1 - (t - p.until) / .3) : 1;
@@ -599,7 +674,8 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> 
 	// In close and medium shots the top centre is someone's head: move top-centre paper to the corner.
 	// The centre of a scene is where the people are: a stamp or card put there covers a face, so it goes to a corner.
 	const asked = p.place ?? 'top';
-	const where = asked === 'center' ? (p.type === 'stamp' ? 'top_right' : 'bottom_right') : asked === 'top' && closeShot ? 'top_right' : asked;
+	const first = asked === 'center' ? (p.type === 'stamp' ? 'top_right' : 'bottom_right') : asked === 'top' && closeShot ? 'top_right' : asked;
+	const where = p.type === 'title' ? first : placePaper(p, shots, first);
 	const box: React.CSSProperties = {position: 'absolute', opacity: out, ...(PLACES[where] ?? PLACES.top)};
 	let inner: React.ReactNode = null;
 	if (p.type === 'label') inner = (
@@ -611,7 +687,7 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean}> 
 		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - p.at - 1.3) : 1.8));   // (a counter runs while it's up, and stops a second before it goes)
 		inner = (
 			<PaperCard u={u} rot={rot} seed={i + 5}>
-				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{(p.prefix ?? '') + fmt(dec ? v : roundTo(v, to), dec) + (p.suffix ?? '')}</div>
+				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{((n: string) => (n.startsWith('-') ? '-' + (p.prefix ?? '') + n.slice(1) : (p.prefix ?? '') + n) + (p.suffix ?? ''))(fmt(dec ? v : roundTo(v, to), dec))}</div>
 				{p.text ? <Hand u={u - .4} size={46} width={700} style={{textAlign: 'center'}}>{p.text}</Hand> : null}
 			</PaperCard>);
 	} else if (p.type === 'stamp') inner = <Stamp u={u} size={96} rot={p.rot ?? -12} text={p.text ?? 'NO'} />;
@@ -747,7 +823,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>
 			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />
-			{[...paper, ...(shot.paper ?? [])].map((p, i) => <Paper key={i} p={p} t={t} i={i} closeShot={['close', 'medium', 'low', 'detail'].includes(shot.camera?.preset ?? '')} />)}
+			{[...paper, ...(shot.paper ?? [])].map((p, i) => <Paper key={i} p={p} t={t} i={i} shots={shots} closeShot={['close', 'medium', 'low', 'detail'].includes(shot.camera?.preset ?? '')} />)}
 		</AbsoluteFill>
 	);
 };

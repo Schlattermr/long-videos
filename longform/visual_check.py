@@ -311,7 +311,29 @@ def _find(sc: dict, bid: str):
     return None, None
 
 
-def _ask_fix(beat: dict, problem: dict, tries: list, cast: dict) -> dict | None:
+# What a picture that builds over several beats is made of: a repair may not touch it (the Delta episode's repairs
+# rewrote cards in the middle of a build, so a card swapped or vanished at the next line)
+BUILT = {"flow": "nodes", "web": "nodes", "chart": "points", "stack": "stacks", "timeline": "events", "document": "lines",
+         "map": "places"}
+
+
+def _in_build(ep: Episode, bid: str) -> bool:
+    """Whether a beat is part of a picture built over several beats: the beat before or after it, in the same
+    segment, is the same kind of graphic (the later one carries the earlier one's parts)."""
+    try:
+        for sg in segments.plan_segments(ep):
+            ids = [b for b, _, _ in sg["beats"]]
+            if bid in ids:
+                k = ids.index(bid)
+                kind = lambda j: ((sg["beats"][j][1].get("shot") or {}).get("kind"))   # noqa: E731
+                me = kind(k)
+                return me in BUILT and ((k > 0 and kind(k - 1) == me) or (k + 1 < len(ids) and kind(k + 1) == me))
+    except Exception:
+        return True   # unknown: treated as built, so nothing in it can change
+    return False
+
+
+def _ask_fix(beat: dict, problem: dict, tries: list, cast: dict, built: bool = False) -> dict | None:
     from .write import VISUALS
     shot = beat.get("shot") or {}
     earlier = "".join(f"\nAn earlier fix that still looked wrong ({t['what']}):\n{json.dumps(t['shot'], ensure_ascii=False)}"
@@ -330,6 +352,10 @@ def _ask_fix(beat: dict, problem: dict, tries: list, cast: dict) -> dict | None:
                   "(its picture is already downloaded) or leave it out, and add no new photos; use only sets, marks, poses, "
                   "props, item and overlay types listed above, and only cast ids from the cast. Fix the cause, and prefer "
                   "simpler: fewer people, items and overlays, shorter text. "
+                  + (f"This picture builds over several lines, so its {BUILT.get(shot.get('kind'), 'parts')} stay exactly as "
+                     "written (the same ids, labels and values, none added or dropped) and so does its title: fix it with "
+                     "everything else (link labels, highlight, notes, punches). " if built else "")
+                  + 
                   'Reply with JSON: {"cause": "what made it go wrong, briefly", "shot": {...}}')}]
     ans = llm.ask_json(FIXER, blocks, max_tokens=4000)
     new = ans.get("shot") if isinstance(ans, dict) else None
@@ -402,6 +428,15 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
         new, media = _photos_follow(ep, bid, new, pool)
     elif kind == "web":
         new, media = _web_photos_follow(ep, bid, new, pool)
+    if kind in BUILT and _in_build(ep, bid):   # part of a build: its parts and title stay as the build has them
+        key = BUILT[kind]
+        new = dict(new, **{key: copy.deepcopy(old.get(key) or [])}, title=old.get("title", new.get("title")))
+        if kind in ("flow", "web"):
+            ids = {n.get("id") for n in new[key] if isinstance(n, dict)}
+            new["links"] = [x for x in new.get("links") or [] if isinstance(x, dict) and x.get("from") in ids and x.get("to") in ids]
+            for f in ("highlight", "center"):
+                if new.get(f) is not None and new[f] not in ids:
+                    new.pop(f)
     if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind != "scene" and shots.empty(new)) or new == old:
         return False   # (a chapter card's length depends on it being one: the timeline must not move)
     beat["shot"] = new
@@ -505,8 +540,11 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
             s = state[bid]
             beat = _find(ep.load("script.json"), bid)[1]
             try:
+                built = (s["orig"].get("kind") in BUILT) and _in_build(ep, bid)
+                if last and built:   # a plain stand-in in the middle of a build would swap the whole picture
+                    continue
                 new = shots.fallback(s["orig"], beat.get("say", ""), cast) if last else \
-                    _ask_fix(dict(beat, shot=s["best"]), s["problem"], s["tries"], cast)
+                    _ask_fix(dict(beat, shot=s["best"]), s["problem"], s["tries"], cast, built)
                 if new and _apply(ep, bid, new, s["pool"]):
                     changed[bid] = "plain version" if last else "rewritten"
             except Exception as e:

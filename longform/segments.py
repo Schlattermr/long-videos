@@ -767,8 +767,9 @@ def same_ids(shot: dict, before: list):
         n["id"] = rename.get(n["id"], n["id"])
     for x in shot.get("links") or []:
         x["from"], x["to"] = rename.get(x.get("from"), x.get("from")), rename.get(x.get("to"), x.get("to"))
-    if shot.get("highlight") in rename:
-        shot["highlight"] = rename[shot["highlight"]]
+    for f in ("highlight", "center"):
+        if shot.get(f) in rename:
+            shot[f] = rename[shot[f]]
 
 
 def carry_flow(prev: dict, nodes: list, links: list, when: dict, start: float) -> tuple:
@@ -835,6 +836,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
                         n["value"] = worth.get(n["id"], "")
                 for n in nodes:
                     if had.get(n["id"]) == n["label"]:
+                        if n["value"] and n["value"] != worth.get(n["id"], ""):   # a new figure on a card already up:
+                            n["value_at"] = round(max(n["at"], clk.start + .2), 3)   # it counts up then, not there at the cut
                         n["at"] = when[n["id"]] = round(clk.start - 5, 3)
                 nodes, links = carry_flow(prev, nodes, links, when, clk.start)
                 b["cut"] = True
@@ -844,7 +847,11 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             hl = shot.get("highlight")
             if hl in when:
                 b["highlight"] = {"id": hl, "at": late(max(clk.at({"at": .75}), max([x["at"] for x in links] or [0]) + .9), .8)}
+                if b.get("cut") and (prev.get("highlight") or {}).get("id") == hl:   # the ring already round it stays
+                    b["highlight"]["at"] = round(clk.start - 5, 3)
         elif shot.get("kind") in GRAPHIC_DATA:
+            if shot.get("kind") == "web" and prev and prev.get("kind") == "web":   # a person once up keeps their card
+                same_ids(shot, prev["nodes"])
             GRAPHIC_DATA[shot["kind"]](ep, bid, shot, b, clk, late, prev if prev and prev.get("kind") == shot["kind"] else None, files)
         else:
             places = []

@@ -1210,6 +1210,7 @@ def finish_filter(shot_dir: Path) -> str:
 BLANK_S = 1.0     # this long with nothing in the picture (one flat colour, or black) and the shot is not used
 EMPTY = 0.0005    # a frame with sharp edges on fewer than this share of its pixels shows nothing
 FLICKER = 0.04    # this share of frames with a patch of the picture flicking bright-dark-bright: smoothed
+FINE_JUMP = 12      # a small patch (a 64th of the width) counts as flicking at this jump
 FLICKER_BAD = 0.08   # still this much after smoothing: the shot gets one fix and one more render, if there's time
 
 
@@ -1259,14 +1260,18 @@ def clip_faults(mp4: Path) -> dict:
         if (j - k) / FPS >= BLANK_S:
             blank.append((round(k / FPS, 2), round((j - k) / FPS, 2)))
         k = j
-    cells = a[:, :h - h % 9, :w - w % 16].reshape(n, 9, (h - h % 9) // 9, 16, (w - w % 16) // 16).mean(axis=(2, 4))
-    d = np.diff(cells, axis=0)
-    # a flick: a patch jumps (by 10+ of 255) and comes straight back to about where it was; flicker is a patch
-    # that does it again and again (a page turning or a word being written moves once, and on)
-    lo = np.minimum(np.abs(d[:-1]), np.abs(d[1:]))
-    flick = (d[:-1] * d[1:] < 0) & (lo > 10) & (np.abs(d[:-1] + d[1:]) < .5 * lo)
-    again = flick.sum(axis=0) >= 4
-    bad = (flick & again).any(axis=(1, 2))
+    # a flick: a patch jumps (by `jump` of 255) and comes straight back to about where it was; flicker is a patch
+    # that does it again and again (a page turning or a word being written moves once, and on). Looked for in
+    # big patches and in small ones (the Delta episode's tank base flickered in a strip a 9x16 grid averaged away)
+    def flicks(a, gy, gx, jump):
+        n, h, w = a.shape
+        cells = a[:, :h - h % gy, :w - w % gx].reshape(n, gy, (h - h % gy) // gy, gx, (w - w % gx) // gx).mean(axis=(2, 4))
+        d = np.diff(cells, axis=0)
+        lo = np.minimum(np.abs(d[:-1]), np.abs(d[1:]))
+        flick = (d[:-1] * d[1:] < 0) & (lo > jump) & (np.abs(d[:-1] + d[1:]) < .5 * lo)
+        again = flick.sum(axis=0) >= 4
+        return (flick & again).any(axis=(1, 2))
+    bad = flicks(a, 9, 16, 10) | flicks(_gray(mp4, 320, 180), 36, 64, FINE_JUMP)
     return {"blank": blank, "flicker": round(float(bad.mean()), 3),
             "flicks": [int(i) + 2 for i in np.flatnonzero(bad)]}   # (frame numbers, from 1, of the frames that flick)
 
@@ -1530,9 +1535,10 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 fixed = _apply_edits(script, reply)
                 if fixed:
                     (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
-                    if test(shot_dir, s["frames"], n + 1)["ok"]:
+                    t2 = test(shot_dir, s["frames"], n + 1)
+                    if t2["ok"] and not (t2.get("unreadable") and not t.get("unreadable")):   # never trade readable text away
                         m = preview(shot_dir, s["frames"], n + 1)
-                        if m is None or not m["blank"]:
+                        if m is None or not (m["blank"] or m.get("text")):
                             return True, "last fixes applied without another look", n + 1
                 (shot_dir / "build.py").write_text(script, encoding="utf-8")
                 m = preview(shot_dir, s["frames"], n)

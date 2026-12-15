@@ -612,6 +612,15 @@ def text_report(step: int = 3) -> dict:
                 boxes.setdefault(f, []).append([o.name, round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))])
             for cat, w in why:
                 bad.setdefault((o.name, cat), []).append((f, w))
+        # two texts on top of each other on screen ("Crude" written over "Delta" on the Delta episode's tank): both unreadable
+        here = boxes.get(f, [])
+        for x in range(len(here)):
+            for y in range(x + 1, len(here)):
+                a, b = here[x], here[y]
+                iw, ih = min(a[3], b[3]) - max(a[1], b[1]), min(a[4], b[4]) - max(a[2], b[2])
+                small = min((a[3] - a[1]) * (a[4] - a[2]), (b[3] - b[1]) * (b[4] - b[2]))
+                if iw > 0 and ih > 0 and small > 0 and iw * ih > .12 * small:
+                    bad.setdefault((a[0], "overlap"), []).append((f, f"on top of the text \"{str(bpy.data.objects[b[0]].data.body)[:30]}\""))
     for (name, _), hits in bad.items():
         fs = [f for f, _ in hits]
         problems.append({"object": name, "body": str(bpy.data.objects[name].data.body)[:60],

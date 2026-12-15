@@ -67,7 +67,7 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
     the line; without Claude, the most relevant one. Never a picture the episode already uses
     (a handwritten note is better than the same photo twice); a candidate that won't download is
     passed over for the next."""
-    junk = ("illustration", "drawing", "diagram", "logo", "map of", "postcard", "t-shirt", "screenshot")
+    junk = ("broken image", "illustration", "drawing", "diagram", "logo", "map of", "postcard", "t-shirt", "screenshot")
     cands = [c for c in cands if not any(j in c["title"].lower() for j in junk) and photos.same_file(c) not in used]
     q = beat["visual"].get("query", "")
     q = (split_query(q) or [q])[0]
@@ -90,14 +90,17 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
         f = photos.download(c, _cache)
         if f and _fresh(c, f, used, prints):
             files.append((c, f))
-    if len(files) <= 1 or not llm.available():
+    if not files or not llm.available():
         return files[0] if files else (None, None)
+    # one candidate is looked at too: taken unseen, the Delta episode aired "Philadelphia Skyline: broken image"
+    # and a massage therapist named Richard Anderson as Delta's CEO
     try:
         blocks = [{"type": "text", "text": (
             f"Narration: {beat.get('say', '')}\nWhat the picture should show: {beat['visual'].get('query')}\n"
             f"{beat['visual'].get('want', '')}\nPick the photo that best shows this. A named person, place, building "
             "or product must be that very one, and the main subject of the picture (not someone beside them, a relative, "
-            "a book about them, or an event they attended). Reply with JSON "
+            "a book about them, or an event they attended, or someone else with the same name). A blurry, streaked, glitched "
+            "or half-loaded picture never fits. Reply with JSON "
             '{"pick": <number>, "fits": true|false}. fits=false if none of them actually shows it.')}]
         for i, (c, f) in enumerate(files, 1):
             blocks += [{"type": "text", "text": f"Photo {i}: {c['title']}"}, llm.image_block(f)]

@@ -74,6 +74,8 @@ const BRED = DARK ? (DATA.accent_dark || "#ff7466") : RED, BBLUE = DARK ? "#8fb8
 const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const fmt = (v, d = 0) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 
+// an amount with its sign first: -$63M, not $-63M
+const signed = (pre, s, suf) => (String(s).startsWith("-") ? "-" + (pre ?? "") + String(s).slice(1) : (pre ?? "") + s) + (suf ?? "");
 // marker-style icons (the same set the money-flow diagrams use), for a panel
 const ICONS = {
   person: '<circle cx="24" cy="15" r="8"/><path d="M8 42c2-10 8-15 16-15s14 5 16 15"/>',
@@ -202,7 +204,7 @@ const R = {
     const el = paperBox(`<div style="text-align:center;padding-top:50px;font-family:Anton;font-size:${it.size ?? 150}px;line-height:1.15;color:${INK}" class="num">${esc(it.prefix ?? "")}0</div>
       ${lab ? `<div class="hand" style="text-align:center;font-size:${lab.length > 60 ? 44 : lab.length > 32 ? 50 : 58}px;margin-top:6px;padding:0 50px 40px">${esc(lab)}</div>` : ""}`, b.x, b.y, b.w, b.h, it.rot ?? 2, it.at);
     const n = el.querySelector(".num"), o = { v: it.from ?? 0 };
-    const show = () => n.textContent = (it.prefix ?? "") + fmt(o.v, it.decimals ?? decOf(it.value)) + (it.suffix ?? "");
+    const show = () => n.textContent = signed(it.prefix, fmt(o.v, it.decimals ?? decOf(it.value)), it.suffix);
     // the final figure, the widest the count reaches, fits the card
     o.v = it.value; show(); n.style.display = "inline-block";
     const room = b.w - 100, fw = n.offsetWidth;
@@ -269,7 +271,7 @@ const R = {
         const y = py(+p[1]), dip = (i > 0 ? py(+pts[i - 1][1]) < y : true) && (i < pts.length - 1 ? py(+pts[i + 1][1]) < y : true) && i > 0;
         const vx = Math.max(10, Math.min(b.w - 250, px(i) - 120)), vy = dip ? Math.min(y + 14, Y0 + H - 50) : Math.max(Y0 - 40, y - 70);
         const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${vx}px;top:${vy}px;width:240px;text-align:center;font-size:52px;color:${i === pts.length - 1 || i === it.highlight ? RED : INK}`;
-        v.textContent = (it.prefix ?? "") + fmt(p[1], it.decimals ?? decOf(p[1])) + (it.suffix ?? ""); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
+        v.textContent = signed(it.prefix, fmt(p[1], it.decimals ?? decOf(p[1])), it.suffix); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
       }
     });
   },
@@ -310,7 +312,7 @@ const R = {
       const el = paperBox(`<div class="hand" style="text-align:center;font-size:52px;padding-top:30px;color:${i ? RED : "#5a4a2a"}">${esc(s.label)}</div>
         <div class="num" style="text-align:center;font-family:Anton;font-size:${String(s.value).length > 7 ? 110 : 150}px;color:${i ? RED : INK}">${esc(s.value)}</div>
         ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + 80), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
-      if (typeof s.value === "number") { const n = el.querySelector(".num"), o = { v: 0 }; const show = () => n.textContent = (s.prefix ?? "") + fmt(o.v, s.decimals ?? decOf(s.value)) + (s.suffix ?? ""); show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
+      if (typeof s.value === "number") { const n = el.querySelector(".num"), o = { v: 0 }; const show = () => n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value)), s.suffix); show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
     });
     note("vs", b.x + b.w / 2 - 40, b.y + b.h / 2 - 60, 90, 0, it.at + .5, SURF_INK);
   },
