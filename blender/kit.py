@@ -744,7 +744,8 @@ def check_pops(step: int = 3) -> list:
     Prints and returns the problems ([] = all good)."""
     from bpy_extras.object_utils import world_to_camera_view
     sc = bpy.context.scene
-    if not sc.camera:
+    if not sc.camera:   # nothing is seen (the camera check sends that back)
+        (SHOT_DIR / "pops.json").write_text("[]")
         return []
     meshes = [o for o in sc.objects if o.type == "MESH"]
     frames = list(range(1, FRAMES + 1, step))
@@ -785,12 +786,184 @@ def check_pops(step: int = 3) -> list:
             hit = _ray(sc, dg, cam, d.normalized(), far=d.length + size)
             if hit and hit[1] != o.name and hit[0] < d.length - size / 2:
                 continue   # inside or behind something when it comes or goes: fine
-            problems.append({"object": o.name, "frame": f,
+            # where and which way it was going, for cover_pops: the nearest two samples it is drawn in
+            near = [r for r in (rows[k:k + 2] if on else rows[max(0, k - 2):k]) if r[1] >= .05 * top]
+            way = (near[-1][2] - near[0][2]) if len(near) > 1 else (rows[k][2] - rows[k - 1][2])
+            problems.append({"object": o.name, "frame": f, "at": [round(x, 3) for x in c], "way": [round(x, 3) for x in way],
+                             "size": [round(x, 3) for x in ev.dimensions], "on": bool(on),
                              "why": ("appears out of nothing" if on else "vanishes") + " in plain view while moving"})
-            break
     sc.frame_set(1)
-    print("POP_CHECK", json.dumps(problems[:12]) if problems else "nothing pops in or out in view", flush=True)
+    first = {}
+    for p in problems:
+        first.setdefault(p["object"], p)
+    try:   # every one, for cover_pops (the printed line has the first of each thing)
+        (SHOT_DIR / "pops.json").write_text(json.dumps(problems))
+    except OSError:
+        pass
+    print("POP_CHECK", json.dumps(list(first.values())[:12]) if problems else "nothing pops in or out in view", flush=True)
     return problems
+
+
+TUNNEL = {"colour": (0.2, 0.22, 0.25), "rough": 0.5, "metal": 0.4}
+
+
+def _tunnel(mouth, into, inner_w: float, inner_h: float, depth: float, floor: float = 0.0, opening=None, mat=None,
+            name: str = "tunnel"):
+    """A steel housing whose open mouth is at `mouth` (its bottom edge on z = floor) and whose inside runs `depth`
+    metres along `into` (a horizontal direction). Inside it is solid black, so whatever is in there can't be seen:
+    a thing that rides in through the mouth is swallowed by the dark, and one can come out of it. opening (w, h,
+    from the floor) is the hole in the mouth's face; the whole face is open without it. A yellow bar marks the
+    mouth. Returns the parts."""
+    u = Vector((into[0], into[1], 0))
+    u = u.normalized() if u.length > 1e-6 else Vector((1, 0, 0))
+    w = Vector((-u.y, u.x, 0))
+    yaw = math.atan2(u.y, u.x)
+    m = Vector((mouth[0], mouth[1], floor))
+    if mat is None:
+        mat = material(name + "_steel", **TUNNEL)
+    dark = material(name + "_inside", colour=(0.005, 0.005, 0.006), rough=1.0)
+    t, parts = 0.05, []
+
+    def part(size, at, mt, nm):   # size and place along (into, across, up), from the mouth's bottom middle
+        o = box(size, (0, 0, 0), mt, name=f"{name}_{nm}")
+        o.location = m + u * at[0] + w * at[1] + Vector((0, 0, at[2]))
+        o.rotation_euler = (0, 0, yaw)
+        parts.append(o)
+        return o
+    W, H, D = inner_w, inner_h, depth
+    for k in (-1, 1):
+        part((D + t, t, H + t), (D / 2, k * (W / 2 + t / 2), (H + t) / 2), mat, f"side{k}")
+    part((D + 2 * t, W + 3 * t, t), (D / 2, 0, H + t * 1.5), mat, "top")
+    part((t, W + 2 * t, H + t), (D + t / 2, 0, (H + t) / 2), mat, "back")
+    ow, oh, ob = opening if opening else (W, H, 0.0)
+    ow, oh = min(ow, W), min(oh, H - ob)
+    if ob > 1e-3:
+        part((t, W, ob), (0, 0, ob / 2), mat, "sill")
+    if H - (ob + oh) > 1e-3:
+        part((t, W, H - ob - oh + t), (0, 0, ob + oh + (H - ob - oh + t) / 2), mat, "lintel")
+    if W - ow > 1e-3:
+        for k in (-1, 1):
+            part((t, (W - ow) / 2, oh), (0, k * (ow / 2 + (W - ow) / 4), ob + oh / 2), mat, f"jamb{k}")
+    part((D - 0.08, W - 0.02, H - 0.02), (0.06 + (D - 0.08) / 2, 0, H / 2), dark, "dark")
+    part((t * 1.4, ow + 0.1, 0.06), (-t, 0, ob + oh + 0.04), material(name + "_bar", colour=(0.95, 0.76, 0.19), rough=0.5), "bar")
+    return parts
+
+
+def conveyor(start=(-3, 0, 0), end=(3, 0, 0), height: float = 0.8, width: float = 0.9, box_size=(0.5, 0.45, 0.36),
+             spacing: float = 1.0, speed: float = 0.8, tunnel: float = 1.3, box_mat=None, belt_mat=None, name: str = "belt"):
+    """A conveyor belt from start to end (points on the floor) with boxes riding it, and a steel tunnel housing
+    over each end: the boxes come out of the first tunnel and go into the last, so none ever appears out of nothing
+    or vanishes in view. Use this for any belt (a belt drawn by hand whose boxes appear and vanish at its ends is a
+    fault that gets the shot sent back). The boxes are named {name}_box_N; returns (belt, boxes, tunnels).
+    speed in m/s along the belt; box_size is (along, across, up)."""
+    a, b = Vector((start[0], start[1], 0)), Vector((end[0], end[1], 0))
+    L = (b - a).length
+    u = (b - a).normalized()
+    yaw = math.atan2(u.y, u.x)
+    T = tunnel
+    belt_mat = belt_mat or material(name + "_rubber", colour=(0.03, 0.03, 0.035), rough=0.9)
+    frame_mat = material(name + "_frame", colour=(0.22, 0.24, 0.28), rough=0.4, metal=0.6)
+    box_mat = box_mat or material(name + "_card", colour=(0.62, 0.45, 0.28), rough=0.8, bump=0.05, bump_scale=40)
+    belt = box((L + 2 * T, width, 0.06), (0, 0, 0), belt_mat, bevel=0.01, name=name)
+    belt.location = (a + b) / 2 + Vector((0, 0, height - 0.03))
+    belt.rotation_euler = (0, 0, yaw)
+    w = Vector((-u.y, u.x, 0))
+    n_legs = max(2, int(L // 1.5) + 1)
+    for i in range(n_legs):
+        for k in (-1, 1):
+            leg = box((0.06, 0.06, height - 0.06), (0, 0, 0), frame_mat, name=f"{name}_leg{i}{k}")
+            leg.location = a + u * (L * i / (n_legs - 1)) + w * (k * (width / 2 - 0.05)) + Vector((0, 0, (height - 0.06) / 2))
+            leg.rotation_euler = (0, 0, yaw)
+    for k in (-1, 1):
+        rail = box((L + 2 * T, 0.04, 0.1), (0, 0, 0), frame_mat, name=f"{name}_rail{k}")
+        rail.location = (a + b) / 2 + w * (k * (width / 2 + 0.02)) + Vector((0, 0, height - 0.02))
+        rail.rotation_euler = (0, 0, yaw)
+    bl, bw, bh = box_size
+    inner_w, inner_h = max(width + 0.2, bw + 0.3), height + bh + 0.35
+    opening = (bw + 0.2, bh + 0.1, height)
+    tunnels = (_tunnel(a, -u, inner_w, inner_h, T, opening=opening, name=f"{name}_in")
+               + _tunnel(b, u, inner_w, inner_h, T, opening=opening, name=f"{name}_out"))
+    # each box loops: drawn only from well inside the first tunnel to well inside the last
+    P = L + 2 * T
+    n = max(1, int(P // spacing))
+    lo, hi = -T + bl / 2 + 0.12, L + T - bl / 2 - 0.12
+    boxes = []
+    for i in range(n):
+        o = box((bl, bw, bh), (0, 0, 0), box_mat, bevel=0.015, name=f"{name}_box_{i}")
+        o.rotation_euler = (0, 0, yaw)
+        shown = None
+        for f in range(1, FRAMES + 1):
+            s_ = ((i * P / n + speed * (f - 1) / FPS) % P) - T
+            o.location = a + u * s_ + Vector((0, 0, height + bh / 2))
+            o.keyframe_insert("location", frame=f)
+            vis = lo < s_ < hi
+            if vis != shown:
+                o.hide_render = o.hide_viewport = not vis
+                o.keyframe_insert("hide_render", frame=f)
+                o.keyframe_insert("hide_viewport", frame=f)
+                shown = vis
+        for fc in _fcurves(o):
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR" if fc.data_path == "location" else "CONSTANT"
+        boxes.append(o)
+    return belt, boxes, tunnels
+
+
+def cover_pops(problems) -> None:
+    """The pipeline adds this line before kit.done when things still pop in or out of view after every fix: each
+    thing that appears or vanishes on or near the floor gets a tunnel housing built around the spot, its dark
+    mouth facing the way it travels, so it comes out of (or goes into) the housing. A thing that pops in mid-air
+    (nothing could hide it) is taken out of the shot instead."""
+    gone, built = [], []   # (mouth, way) of each housing: one serves every pop at the same spot
+    for i, p in enumerate(problems):
+        o = bpy.data.objects.get(p.get("object", ""))
+        if o is None or o.name in gone:
+            continue
+        sx, sy, sz = p.get("size") or o.dimensions
+        at, way = Vector(p["at"]), Vector((*p["way"][:2], 0))
+        bottom = at.z - sz / 2
+        # in the air, not going anywhere along the ground, or a card carrying text (a housing round a label would
+        # make no sense): take it out
+        if bottom > 1.6 or way.length < 1e-6 or any(c.type == "FONT" for c in o.children_recursive):
+            gone.append(o.name)
+            continue
+        way.normalize()
+        size = max(sx, sy)
+        # the mouth just past it, the way it goes when it appears (it comes out), behind it when it vanishes
+        if p.get("on"):
+            mouth, into = at + way * (size / 2 + 0.08), -way
+        else:
+            mouth, into = at - way * (size / 2 + 0.08), way
+        mouth.z = 0
+        if any((mouth - m).length < size + 0.3 and into.dot(d) > 0.7 for m, d in built):
+            continue
+        built.append((mouth, into))
+        # from the floor up past its top, the hole just bigger than it (a box on a belt rides in at belt height)
+        lift = max(0.0, bottom - 0.05)
+        _tunnel((mouth.x, mouth.y), (into.x, into.y), size + 0.45, lift + sz + 0.35, size + 0.6, floor=0.0,
+                opening=(size + 0.25, sz + 0.15, lift), name=f"cover{i}")
+    drop_objects(gone)
+    print("POPS_COVERED", json.dumps([p.get("object") for p in problems]), flush=True)
+
+
+def drop_objects(names) -> None:
+    """Take objects (and what hangs from them) out of the shot."""
+    gone = set()
+    for n in names:
+        o = bpy.data.objects.get(n)
+        if o is None:
+            continue
+        gone.add(o.name)
+        gone.update(c.name for c in o.children_recursive)
+    for n in gone:
+        ob = bpy.data.objects.get(n)
+        if ob is not None:
+            if ob in _labels:
+                _labels.remove(ob)
+            bpy.data.objects.remove(ob, do_unlink=True)
+    _texts[:] = [t for t in _texts if t["object"] not in gone]
+    if gone:
+        print("OBJECTS_DROPPED", json.dumps(sorted(gone)), flush=True)
 
 
 def drop_texts(names) -> None:

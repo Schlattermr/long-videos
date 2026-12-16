@@ -176,11 +176,15 @@ const UPDATES = [];   // (t) => void, called every frame
 function titleFor(b, i, layer, big = false) {
   if (!b.title) return 0;
   const words = String(b.title).split(/\s+/).filter(Boolean);
+  // the same caption carried on from the beat before stays exactly as it was: its paper and tilt are seeded by
+  // the first beat that showed it, not by this one
+  let i0 = i;
+  while (i0 > 0 && DATA.beats[i0].cut && DATA.beats[i0 - 1].kind === b.kind && DATA.beats[i0 - 1].title === b.title) i0--;
   const html = words.map(w => /[\d$%]/.test(w) ? markHtml(w) : esc(w)).join(" ");
-  const e = paper(`left:0;top:0;padding:18px 44px 22px;max-width:1560px`, `<div class="tt" style="font-family:Anton;color:${INK};font-size:${big ? 110 : 70}px;line-height:1.05;text-align:center">${html}</div>`, layer, i * 13 + 5);
+  const e = paper(`left:0;top:0;padding:18px 44px 22px;max-width:1560px`, `<div class="tt" style="font-family:Anton;color:${INK};font-size:${big ? 110 : 70}px;line-height:1.05;text-align:center">${html}</div>`, layer, i0 * 13 + 5);
   const tt = e.querySelector(".tt");
   fit(tt, big ? 110 : 70, 38, 1460, big ? 520 : 170);
-  const w = e.offsetWidth, h = e.offsetHeight, rot = (rnd(i + 3) - .5) * 3;
+  const w = e.offsetWidth, h = e.offsetHeight, rot = (rnd(i0 + 3) - .5) * 3;
   const x = (W - w) / 2, y = big ? (H - h) / 2 : 34;
   e.style.left = x + "px"; e.style.top = y + "px";
   const marks = [...e.querySelectorAll(".mk")];
@@ -294,8 +298,23 @@ function buildFlow(b, i) {
   // sticky and its coins are exactly where they were at the cut (seeded by beat, they jumped at each cut); a beat
   // draws only its own.
   const lkey = l => l.from + ">" + l.to, mineL = new Map(links.map(l => [lkey(l), l]));
+  // Each arrow is laid out with the run's words and amount for it (the first given), never this beat's, so its
+  // sticky and every other sticky sit in the same place in every beat; a sticky shows from the beat that first
+  // gives the arrow words, and stays.
+  const runL = new Map(), saidBy = new Map();
+  for (const l of all.links) {
+    const r = runL.get(lkey(l)) ?? { ...l, label: "", amount: 0 };
+    if (!r.label && l.label) r.label = l.label;
+    if (!(+r.amount) && +l.amount) r.amount = l.amount;
+    runL.set(lkey(l), r);
+  }
+  for (let k = all.head; k <= i; k++) for (const l of DATA.beats[k].links ?? []) if (l.label && !saidBy.has(lkey(l))) saidBy.set(lkey(l), k);
   const chainL = [], seenL = new Set();
-  for (const l of all.links) if (!seenL.has(lkey(l))) { seenL.add(lkey(l)); chainL.push(mineL.get(lkey(l)) ?? l); }
+  for (const l of all.links) if (!seenL.has(lkey(l))) {
+    seenL.add(lkey(l));
+    const r = runL.get(lkey(l)), m = mineL.get(lkey(l));
+    chainL.push(m ? { ...m, label: r.label, amount: r.amount, _said: saidBy.has(lkey(l)), _saidNow: saidBy.get(lkey(l)) === i } : r);
+  }
   const amounts = chainL.map(l => +l.amount).filter(a => a > 0), max = Math.max(...amounts, 1), sized = amounts.length === chainL.length && chainL.length > 1;
   const boxes = nodes.map(n => ({ x: n._x, y: n._y - PIN / 2, w: cw, h: n._h + PIN / 2 }));
   const tpaper = layer.querySelector(".tt");
@@ -356,6 +375,10 @@ function buildFlow(b, i) {
       path.remove(); head.remove(); coins.forEach(c => c.g.remove()); if (tag) tag.remove();
       return;
     }
+    if (tag && !l._said) { tag.remove(); tag = null; }   // its words come in a later beat (its place is kept for them)
+    // a sticky slaps on just after its arrow is drawn; on an arrow already there, words first given in this beat
+    // slap on as the beat starts
+    if (tag) tag._at = l._saidNow && l.at < b.start ? b.start + .15 : l.at + .45;
     const DRAW = .8, land = l.at + DRAW;
     (arrivals[z.id] = arrivals[z.id] || []).push({ at: land, l });
     UPDATES.push(t => {
@@ -371,7 +394,7 @@ function buildFlow(b, i) {
         c.f.setAttribute("transform", `scale(${(.3 + .7 * Math.abs(Math.cos(t * 3.6 + j * 1.3))).toFixed(3)},1)`);
         c.g.style.opacity = clamp(flowing / .4) * (v < .06 ? v / .06 : v > .88 ? (1 - v) / .12 : 1);
       });
-      if (tag) { const sl = slap(clamp((t - l.at - .45) / .42), tag._rot); tag.style.opacity = sl.o; tag.style.transform = `translateY(${sl.y}px) rotate(${sl.r}deg) scale(${sl.s})`; }
+      if (tag) { const sl = slap(clamp((t - tag._at) / .42), tag._rot); tag.style.opacity = sl.o; tag.style.transform = `translateY(${sl.y}px) rotate(${sl.r}deg) scale(${sl.s})`; }
     });
   });
   // the node the money ends up with: a marker circle scrawled round it

@@ -158,7 +158,8 @@ CHART (a line or bar chart drawn in marker on graph paper):
    "points": [{"label": "1985", "value": 1, "on": "word"}, {"label": "2004", "value": 9094}],
    "notes": [{"point": "2004", "text": "the peak", "on": "word"}], "highlight": "2004"}
   2-16 points for a line (2-8 bars), plain numbers in one unit (prefix/suffix say what it is). Every number from the
-  fact sheet; no made-up in-between values. Up to 3 notes, each pinned to one of the points.
+  fact sheet; no made-up in-between values. Up to 3 notes, each pinned to one of the points. A note that compares
+  says with what ("2.8x 2024's", "half of 2019's"), never a bare "2.8x more".
 WEB (people and companies pinned up and joined by red string, the classic investigation board):
   {"kind": "web", "title": "optional caption", "center": "madoff",
    "nodes": [{"id": "madoff", "label": "Bernie Madoff", "role": "founder", "photo": "Bernie Madoff", "on": "word"},

@@ -996,7 +996,8 @@ def _timeline_data(ep, bid, shot, b, clk, late, prev, files):
         b["focus"] = {"i": f, "at": late(max(clk.at({"at": .7}), b["events"][f]["at"] + .8), .8)}
 
 
-RATIO = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:x|×|times)\s*(more|less|higher|lower|bigger|smaller|larger|as much)?\s*[!.]?\s*$", re.I)
+RATIO = re.compile(r"^\s*(about|nearly|almost|over|roughly|around|up|down|~)?\s*(\d+(?:\.\d+)?)\s*(?:x|×|times)\s*"
+                   r"(more|less|higher|lower|bigger|smaller|larger|as much|bigger|greater|fewer)?\s*[!.]?\s*$", re.I)
 
 
 def ratio_note(text: str, k: int, pts: list) -> str:
@@ -1006,10 +1007,12 @@ def ratio_note(text: str, k: int, pts: list) -> str:
     if not m:
         return text
     try:
-        n, mine = float(m.group(1)), float(pts[k]["value"])
+        n, mine = float(m.group(2)), float(pts[k]["value"])
     except (TypeError, ValueError, IndexError, KeyError):
         return text
-    word = (m.group(2) or "").lower()
+    word = (m.group(3) or "").lower()
+    if (m.group(1) or "").lower() in ("up", "down") and not word:   # "up 2.8×": more; "down 3×": less
+        word = "more" if m.group(1).lower() == "up" else "less"
     best = None
     for j, p in enumerate(pts):
         try:
@@ -1018,14 +1021,16 @@ def ratio_note(text: str, k: int, pts: list) -> str:
             continue
         if j == k or not v or not mine:
             continue
-        r = mine / v if word not in ("less", "lower", "smaller") else v / mine
+        r = mine / v if word not in ("less", "lower", "smaller", "fewer") else v / mine
         err = abs(r - n) / n
-        if err < .06 and (best is None or err < best[0]):
+        if err < (.16 if m.group(1) and m.group(1).lower() not in ("up", "down") else .06) and (best is None or err < best[0]):
             best = (err, str(p["label"]))
     if not best:
         return text
-    num = m.group(1)
-    return f"{num}× {word} than {best[1]}" if word and word != "as much" else f"{num}× {best[1]}"
+    num = ((m.group(1) + " ") if m.group(1) and m.group(1).lower() not in ("up", "down", "~") else "") + m.group(2)
+    if word == "as much":
+        return f"{num}× as much as {best[1]}"
+    return f"{num}× {word} than {best[1]}" if word else f"{num}× {best[1]}" + ("'" if best[1].endswith("s") else "'s")
 
 
 def _chart_data(ep, bid, shot, b, clk, late, prev, files):

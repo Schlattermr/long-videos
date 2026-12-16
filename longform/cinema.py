@@ -113,6 +113,9 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
   something (a wall, a hatch, a tunnel mouth; a belt runs out of one machine housing and into another) and leave the
   same way: never appearing or vanishing in view, faded or not (boxes popping on and off the ends of a conveyor looked
   broken; every moving thing is tracked through the shot and one that pops in or out in view is sent back).
+  Any conveyor belt is built with kit.conveyor, never by hand: its boxes ride out of one tunnel housing and into
+  another. Whatever still pops in or out in view after the last fix gets a housing built around the spot
+  automatically, or is taken out of the shot.
 - No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall, the base of a tank
   or a box standing on the floor: lift one a few centimetres; a tank's bottom fought the floor in the Delta episode), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
   no bright hot spot that comes and goes as the camera moves. Every frame is checked for flicker.
@@ -554,13 +557,16 @@ def _images_used(ep: Episode) -> int:
 
 # ---------------------------------------------------------------- build (the PC)
 
+PIPELINE_ONLY = {"drop_texts", "cover_pops", "drop_objects"}   # kit functions the pipeline adds itself, not for Claude
+
+
 def _kit_api() -> str:
     """The toolkit's functions, one line each: the signature and the first sentence of its docstring."""
     import ast
     tree = ast.parse((KIT / "kit.py").read_text(encoding="utf-8"))
     lines = []
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_") and node.name not in PIPELINE_ONLY:
             args = ast.unparse(node.args)
             doc = (ast.get_docstring(node) or "").replace("\n", " ").split(". ")[0].rstrip(".")   # lean: one sentence
             lines.append(f"kit.{node.name}({args})  # {doc}")
@@ -1033,6 +1039,41 @@ def text_gate(shot_dir: Path, frames: int) -> list:
     return got.get("unreadable", ["the text check did not run"])
 
 
+def pop_gate(shot_dir: Path, frames: int) -> list:
+    """What still pops in or out of view in the build.py as it is now ([] = nothing): from its last test when that
+    test was of this very script, else from a new test."""
+    v = shot_dir / "tests" / "text_verdict.json"
+    got = json.loads(v.read_text()) if v.exists() else {}
+    if got.get("hash") != _script_hash(shot_dir):
+        t = test(shot_dir, frames, 96)
+        if not t["ok"]:
+            return [{"object": "", "why": "the shot no longer renders its test frames"}]
+        got = json.loads(v.read_text()) if v.exists() else {}
+    return got.get("pops", [{"object": "", "why": "the pop check did not run"}])
+
+
+def cover_pops(shot_dir: Path, frames: int, pops: list) -> list:
+    """Things still popping in or out of view after every fix: build.py gets kit.cover_pops (a tunnel housing
+    built around each spot, or the thing taken out if it pops in mid-air) and is tested again. Returns what still
+    pops ([] = fixed); build.py is put back unless it is fixed with its text still readable."""
+    script = (shot_dir / "build.py").read_text(encoding="utf-8")
+    if not pops or not all(p.get("object") and p.get("at") for p in pops):
+        return pops or []
+    cut = script.rfind("kit.done(")
+    line = script.rfind("\n", 0, cut) + 1
+    if cut < 0 or script[line:cut].strip():
+        return pops
+    indent = script[line:cut]
+    keep = [{k: p[k] for k in ("object", "at", "way", "size", "on") if k in p} for p in pops]
+    (shot_dir / "build.py").write_text(script[:line] + f"{indent}kit.cover_pops({json.dumps(keep)})\n" + script[line:],
+                                       encoding="utf-8")
+    left = pop_gate(shot_dir, frames)
+    if left or text_gate(shot_dir, frames):
+        (shot_dir / "build.py").write_text(script, encoding="utf-8")
+        return left or [{"object": "", "why": "covering them made text unreadable"}]
+    return []
+
+
 FAULT_OBJECT = re.compile(r'^"(?:[^"\\]|\\.)*" \(([^()]+)\)(?:, frames|:)', re.S)
 
 
@@ -1075,6 +1116,7 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     rest = [f for f in fs if f != mid]
     pattern = tdir / f"t{n}_f####.png"
     (shot_dir / "text_report.json").unlink(missing_ok=True)   # only this run's report counts
+    (shot_dir / "pops.json").unlink(missing_ok=True)
     ok, check, err = _test_frames(shot_dir, fs, pattern)
     if not ok:
         return {"ok": False, "error": err}
@@ -1108,7 +1150,11 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
         unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs})
     except Exception as e:   # the measurement itself failed: never counted as readable
         unreadable = [f"the text check could not be measured ({type(e).__name__}: {e})"]
-    (tdir / "text_verdict.json").write_text(json.dumps({"hash": _script_hash(shot_dir), "unreadable": unreadable}))
+    try:   # every moving thing that pops in or out in view (kit.check_pops); no file means the check didn't run
+        pops = json.loads((shot_dir / "pops.json").read_text())
+    except (OSError, ValueError):
+        pops = [{"object": "", "why": "the pop check did not run"}]
+    (tdir / "text_verdict.json").write_text(json.dumps({"hash": _script_hash(shot_dir), "unreadable": unreadable, "pops": pops}))
     if unreadable:
         check += "\nTEXT UNREADABLE (the shot is not used while any of this remains): " + "; ".join(unreadable)
     return {"ok": True, "check": check, "sheet": sheet, "mid": mid, "last": last, "rest": rest, "unreadable": unreadable}
@@ -1445,7 +1491,8 @@ def _remake(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage, wait: bool
         fixed = _apply_edits(script, reply or "")
         if fixed:
             (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
-            if test(shot_dir, s["frames"], 90)["ok"]:
+            # the fix must pass the same gates as the first build: every text readable, nothing popping
+            if test(shot_dir, s["frames"], 90)["ok"] and not text_gate(shot_dir, s["frames"]) and not pop_gate(shot_dir, s["frames"]):
                 m = preview(shot_dir, s["frames"], 90)
                 if m is None or not m["blank"]:
                     new = render_shot(ep, s)
@@ -1705,6 +1752,22 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
                 ok, entry["ok"] = False, False
                 entry["notes"] = "text unreadable: " + "; ".join(bad)[:400]
                 print(f"  {s['id']}: dropped, text unreadable: {'; '.join(bad)[:300]}", flush=True)
+        if ok:   # hard gate: nothing travelling may pop in or out of view (the conveyor's boxes)
+            try:
+                pops = pop_gate(shot_dir.resolve(), s["frames"])
+                if pops:
+                    names = sorted({p.get("object", "") for p in pops})
+                    print(f"  {s['id']}: still pops in or out of view ({', '.join(names)[:200]}); building housings around it", flush=True)
+                    pops = cover_pops(shot_dir.resolve(), s["frames"], pops)
+                    if not pops:
+                        entry["notes"] = (entry.get("notes") or "") + "; housings built where things popped: " + ", ".join(names)[:200]
+            except Exception as e:
+                pops = [{"object": "", "why": f"the pop check failed ({type(e).__name__}: {str(e)[:200]})"}]
+            if pops:
+                ok, entry["ok"] = False, False
+                why = "; ".join(f"{p.get('object', '')} {p.get('why', '')}".strip() for p in pops)[:400]
+                entry["notes"] = "things pop in or out of view: " + why
+                print(f"  {s['id']}: dropped, things pop in or out of view: {why[:300]}", flush=True)
         save(s["id"], entry)
         if not ok:
             return

@@ -237,6 +237,32 @@ export const Conveyor: React.FC<{len: number}> = ({len}) => (
 	</group>
 );
 
+// a conveyor tunnel: a steel housing over one end of a belt with a strip curtain across its mouth, so
+// boxes on the belt come out of it and go into it instead of popping in and out at the belt's end.
+// side: -1 for the left end, 1 for the right; mouth: the x of the curtain; swing: each strip's tilt
+// (radians, bottom towards +x) as boxes push through it
+export const ConveyorTunnel: React.FC<{mouth: number; side: number; swing: number[]; c?: string}> = ({mouth, side, swing, c = '#59626e'}) => {
+	const X = (dx: number) => mouth + side * dx;
+	return (
+		<group userData={{whole: true}}>
+			{[-.55, .55].map((z) => <B key={z} s={[1.1, 1.45, .05]} p={[X(.55), .725, z]} c={c} rough={.5} />)}
+			<B s={[1.2, .08, 1.2]} p={[X(.55), 1.49, 0]} c={c} rough={.5} />
+			<B s={[.05, 1.45, 1.1]} p={[X(1.1), .725, 0]} c={c} rough={.5} />
+			<B s={[.05, .2, 1.1]} p={[X(0), 1.35, 0]} c={c} rough={.5} />
+			<B s={[.05, .78, 1.1]} p={[X(0), .39, 0]} c={c} rough={.5} />
+			{[-1, 1].map((k) => <B key={k} s={[.05, .48, .17]} p={[X(0), 1.01, k * .465]} c={c} rough={.5} />)}
+			<B s={[1.04, 1.4, 1.04]} p={[X(.57), .72, 0]} c="#16181c" />
+			<B s={[.07, .06, .86]} p={[X(-.01), 1.27, 0]} c="#f2c230" />
+			<Cy r={.06} h={.18} p={[X(.85), 1.62, .3]} c="#c1272d" n={12} />
+			{swing.map((a, i) => (
+				<group key={i} position={[X(-.04), 1.24, -.38 + .065 + i * .13]} rotation={[0, 0, a]}>
+					<B s={[.012, .45, .12]} p={[0, -.225, 0]} c="#2b3038" rough={.8} />
+				</group>
+			))}
+		</group>
+	);
+};
+
 // a machine: cabinet with panels, a lit control screen, buttons, hazard stripes, a vent pipe
 export const Machine: React.FC<{c?: string; screen?: string}> = ({c = '#3d6b8f', screen = '#9fe3c0'}) => (
 	<group>

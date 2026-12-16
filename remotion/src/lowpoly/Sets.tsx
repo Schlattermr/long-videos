@@ -455,25 +455,53 @@ const Warehouse: SetDef['C'] = ({t}) => (
 	</group>
 );
 
+// the factory belt: 12 boxes a metre apart riding +x at .8 m/s through a 12 m loop. The tunnels' mouths
+// are at x = ±BELT_MOUTH; a box (half a metre long) is drawn only while |x| < BELT_HIDE, which is past the
+// mouth by more than half a box, so it appears and vanishes only inside a tunnel.
+const BELT_MOUTH = 4.75, BELT_HIDE = 5.35;
+export const BELT_BOXES = (t: number) => Array.from({length: 12}, (_, i) => ((i * 1.0 + t * .8) % 12) - 6);
+// the curtain strips' tilt at a mouth: a strip is pushed up by the front of a box going through, rides on
+// its top, and drops back once its back edge has passed the strip's tip
+export const curtain = (xs: number[], mouth: number) => {
+	const L = .45, top = 1.33;
+	let a = 0;
+	for (const x of xs) {
+		const d = x - mouth;
+		let k = 0;
+		if (d > -.25 && d <= .19) k = Math.asin(Math.min(1, (d + .25) / L));
+		else if (d > .19 && d - .25 < L * Math.sin(top)) k = top;
+		else if (d - .25 >= L * Math.sin(top)) k = top * Math.max(0, 1 - (d - .25 - L * Math.sin(top)) / .2);
+		a = Math.max(a, Math.min(top, k));
+	}
+	return Array.from({length: 6}, () => a);
+};
+
 const Factory: SetDef['C'] = ({t}) => (
 	<group>
 		<Bg c={'#1a1c22'} />
 		<Light k={.85} />
 		<Room wall="#4b5058" floor="#5a5d63" w={16} d={10} h={6} fk="concrete" wk="metal" />
-		<group position={[0, 0, -1.6]}><D.Conveyor len={9} /></group>
-		{Array.from({length: 10}, (_, i) => { const x = ((i * 1.0 + t * .8) % 10) - 5; return Math.abs(x) < 4.4 ? <Box key={i} s={[.5, .36, .5]} p={[x, .96, -1.6]} c="#c49a64" /> : null; })}
-		{[-3, 2.5].map((x) => (
+		<group position={[0, 0, -1.6]}><D.Conveyor len={11.6} /></group>
+		{/* boxes ride out of the left tunnel and into the right one: each is only drawn while it is wholly
+		    inside the belt's span, and it is out of sight behind a tunnel's walls and curtain at both ends */}
+		{BELT_BOXES(t).map((x, i) => Math.abs(x) < BELT_HIDE ? <Box key={i} s={[.5, .36, .5]} p={[x, .96, -1.6]} c="#c49a64" /> : null)}
+		{[-1, 1].map((side) => (
+			<group key={side} position={[0, 0, -1.6]}>
+				<D.ConveyorTunnel mouth={side * BELT_MOUTH} side={side} swing={curtain(BELT_BOXES(t), side * BELT_MOUTH)} />
+			</group>
+		))}
+		{[-3, 2].map((x) => (
 			<group key={x} position={[x, 0, -3.2]}>
 				<D.Machine />
 			</group>
 		))}
-		<D.RobotArm p={[-.6, 0, -2.75]} t={t} /><D.RobotArm p={[4.3, 0, -2.75]} t={t + 1.7} c="#e9c46a" />
+		<D.RobotArm p={[-.6, 0, -2.75]} t={t} /><D.RobotArm p={[3.5, 0, -2.75]} t={t + 1.7} c="#e9c46a" />
 		{[-1.05, -2.15].map((z) => <D.FloorStripe key={z} p={[0, 0, z]} len={9.6} hazard w={.16} />)}
-		<D.ControlPanel p={[5.6, 0, -.9]} r={-Math.PI / 2} t={t} />
+		<D.ControlPanel p={[6.4, 0, -.9]} r={-Math.PI / 2} t={t} />
 		{[-6.5, 6.5].map((x) => [-4.6, 1.5].map((z) => <D.IBeam key={`${x}${z}`} p={[x, 0, z]} h={6} />))}
 		<D.Duct p={[0, 5.2, .5]} len={14} />
 		<D.Pipe p={[0, 4.6, -4.75]} len={15} c="#2a6b4f" /><D.Pipe p={[0, 4.25, -4.75]} len={15} c="#8a4a2a" />
-		<D.Pallet p={[-6.2, 0, -.3]} load="#c49a64" h={.8} /><D.Pallet p={[-6.2, 0, 1.1]} load="#c49a64" h={.5} r={.08} />
+		<D.Pallet p={[-6.6, 0, -.2]} load="#c49a64" h={.8} /><D.Pallet p={[-6.6, 0, 1.2]} load="#c49a64" h={.5} r={.08} />
 		{[[6.2, 1.4, '#e9c46a'], [6.7, 1.0, '#e9c46a']].map(([x, z, c], i) => <D.Barrel key={i} p={[x as number, 0, z as number]} c={c as string} />)}
 		<D.Extinguisher p={[-7.88, 0, -2]} r={Math.PI / 2} />
 		<D.ExitSign p={[0, 4.2, -4.9]} />
