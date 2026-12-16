@@ -719,6 +719,133 @@ def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85) -
     return problems
 
 
+def _drawn(o, dg) -> float:
+    """How much of a mesh is drawn at the current frame: 0 when hidden (itself or a parent) or scaled to nothing,
+    else its size times its least opacity."""
+    p = o
+    while p is not None:
+        if p.hide_render:
+            return 0.0
+        p = p.parent
+    a = 1.0
+    for slot in o.material_slots:
+        m = slot.material
+        if m is not None and m.use_nodes and m.node_tree:
+            for n in m.node_tree.nodes:
+                if n.type == "BSDF_PRINCIPLED":
+                    a = min(a, n.inputs["Alpha"].default_value)
+    return max(abs(v) for v in o.evaluated_get(dg).matrix_world.to_scale()) * a
+
+
+def check_pops(step: int = 3) -> list:
+    """Things that travel (boxes on a belt, cars, crates) and come into being or vanish in plain view: a viewer
+    sees a box appear out of nothing at the start of the conveyor and blink out at its end. A moving thing has to
+    arrive from out of frame or out of something (a machine, a chute, a doorway, a tunnel) and leave the same way.
+    Prints and returns the problems ([] = all good)."""
+    from bpy_extras.object_utils import world_to_camera_view
+    sc = bpy.context.scene
+    if not sc.camera:
+        return []
+    meshes = [o for o in sc.objects if o.type == "MESH"]
+    frames = list(range(1, FRAMES + 1, step))
+    seen = {o.name: [] for o in meshes}   # (frame, drawn, world centre)
+    for f in frames:
+        sc.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+        for o in meshes:
+            ev = o.evaluated_get(dg)
+            c = sum((ev.matrix_world @ Vector(v) for v in ev.bound_box), Vector()) / 8
+            seen[o.name].append((f, _drawn(o, dg), c.copy()))
+    problems = []
+    for o in meshes:
+        rows = seen[o.name]
+        top = max(d for _, d, _ in rows)
+        if top <= 1e-6:
+            continue
+        ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        size = max(ev.dimensions) or 0.1
+        far = max((a[2] - b[2]).length for a in rows[::4] for b in rows[::4]) if len(rows) > 1 else 0
+        if far < max(0.3, size):   # it doesn't travel: a callout popping on is not this
+            continue
+        for k in range(1, len(rows)):
+            (f0, d0, _), (f1, d1, _) = rows[k - 1], rows[k]
+            on, off = d0 < .05 * top <= d1, d1 < .05 * top <= d0
+            if not (on or off):
+                continue
+            f = f1 if on else f0   # the frame it is there at, next to the one it isn't
+            sc.frame_set(f)
+            dg = bpy.context.evaluated_depsgraph_get()
+            ev = o.evaluated_get(dg)
+            c = sum((ev.matrix_world @ Vector(v) for v in ev.bound_box), Vector()) / 8
+            v = world_to_camera_view(sc, sc.camera, c)
+            if not (0.02 < v.x < 0.98 and 0.02 < v.y < 0.98 and v.z > 0):
+                continue   # off screen when it comes or goes: fine
+            cam = sc.camera.matrix_world.translation
+            d = c - cam
+            hit = _ray(sc, dg, cam, d.normalized(), far=d.length + size)
+            if hit and hit[1] != o.name and hit[0] < d.length - size / 2:
+                continue   # inside or behind something when it comes or goes: fine
+            problems.append({"object": o.name, "frame": f,
+                             "why": ("appears out of nothing" if on else "vanishes") + " in plain view while moving"})
+            break
+    sc.frame_set(1)
+    print("POP_CHECK", json.dumps(problems[:12]) if problems else "nothing pops in or out in view", flush=True)
+    return problems
+
+
+def drop_texts(names) -> None:
+    """Take texts out of the shot, with the card behind each (the pipeline adds this line before kit.done when a
+    text stays unreadable after every fix: the shot airs without it rather than not at all). A text's card is its
+    parent, or a flat mesh just behind it about its size, if it carries no other text."""
+    sc = bpy.context.scene
+    gone = set()
+    for name in names:
+        o = bpy.data.objects.get(name)
+        if o is None or o.type != "FONT":
+            continue
+        # where the text is fully there: its middle frame on screen, else the shot's middle
+        sc.frame_set(FRAMES // 2)
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = o.evaluated_get(dg)
+        pts = [ev.matrix_world @ Vector(c) for c in ev.bound_box]
+        mid = sum(pts, Vector()) / 8
+        span = max((a - b).length for a in pts for b in pts) or 0.1
+        cards = []
+        p = o.parent
+        if p is not None and p.type == "MESH":
+            cards.append(p)
+        for m in sc.objects:
+            if m.type != "MESH" or m in cards or m.name in gone:
+                continue
+            me = m.evaluated_get(dg)
+            q = [me.matrix_world @ Vector(c) for c in me.bound_box]
+            c = sum(q, Vector()) / 8
+            size = max((a - b).length for a in q for b in q)
+            # about the text's size (a backing, not a wall) and right behind it
+            if span * .8 <= size <= span * 3.5 and (c - mid).length < span * .6:
+                cards.append(m)
+        for c in cards:   # never a card that carries another text, kept
+            if any(t.type == "FONT" and t.name not in names and (t.parent == c) for t in sc.objects):
+                continue
+            for ch in list(c.children_recursive):
+                if ch.type == "FONT" and ch.name not in names:
+                    break
+            else:
+                gone.add(c.name)
+        gone.add(o.name)
+        for ch in o.children_recursive:
+            gone.add(ch.name)
+    sc.frame_set(1)
+    for n in gone:
+        ob = bpy.data.objects.get(n)
+        if ob is not None:
+            if ob in _labels:
+                _labels.remove(ob)
+            bpy.data.objects.remove(ob, do_unlink=True)
+    _texts[:] = [t for t in _texts if t["object"] not in gone]
+    print("TEXTS_DROPPED", json.dumps(sorted(gone)), flush=True)
+
+
 def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth: float = 0.0):
     """End of build.py. Saves the finish (applied after rendering: bloom on bright parts 0-1,
     film grain 0-0.06 and keep it low, vignette 0-1, warmth -1 cool to +1 warm), runs the
@@ -751,6 +878,11 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
         except OSError:
             pass
     if MODE == "still":   # (tests only: the final render has passed it)
+        try:
+            check_pops()
+        except Exception as e:   # a check that can't run never fails the shot
+            print(f"POP_CHECK not run ({type(e).__name__}: {e})", flush=True)
+            bpy.context.scene.frame_set(1)
         try:
             check_camera()
         except Exception as e:   # a check that can't run never fails the shot

@@ -474,6 +474,20 @@ function buildFlow(b, i) {
 // the run of beats of one kind that build on each other (each a "cut" from the one before)
 // a run's sheet is the first beat's: the same torn edge, tilt and sway in every beat of it (each beat drew its
 // own, and the sheet shifted at every cut)
+// a photo cropped to its frame keeps its subject in view: the window is centred on the focus point the photo picker
+// gave (faces), else a little above the middle (heads were cut off by a centred crop)
+function aim(img, f) {
+  const go = () => {
+    const iw = img.naturalWidth, ih = img.naturalHeight, bw = img.clientWidth, bh = img.clientHeight;
+    if (!iw || !ih || !bw || !bh) return;
+    const s = Math.max(bw / iw, bh / ih), ww = bw / (iw * s), wh = bh / (ih * s);
+    const fx = f ? f[0] : .5, fy = f ? f[1] : .38, c = v => Math.min(1, Math.max(0, v));
+    const px = ww >= .999 ? .5 : c((fx - ww / 2) / (1 - ww)), py = wh >= .999 ? .5 : c((fy - wh / 2) / (1 - wh));
+    img.style.objectPosition = `${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%`;
+  };
+  if (img.complete && img.naturalWidth) go(); else img.addEventListener("load", go);
+}
+
 function seat(i) { let a = i; while (a > 0 && DATA.beats[a].cut && DATA.beats[a - 1].kind === DATA.beats[i].kind) a--; return a; }
 function runOf(i) {
   const k = DATA.beats[i].kind;
@@ -887,6 +901,7 @@ function buildWeb(b, i) {
          <div style="font-family:Caveat;font-size:44px;line-height:1;color:${INK};padding:10px 0 4px">${esc(n.label)}</div>
          ${n.role ? `<div style="font-family:Inter;font-weight:700;font-size:21px;color:#6b6457;padding-bottom:12px">${esc(n.role)}</div>` : `<div style="height:10px"></div>`}
          ${n.credit ? `<div style="position:absolute;left:16px;top:232px;font:500 11px Inter;color:#fff;text-shadow:0 1px 2px #000;max-width:228px;text-align:left">${esc(n.credit)}</div>` : ""}`, cardLayer);
+      aim(card.querySelector("img"), n.focus);
     } else {   // a name card
       card = paper(`width:280px;padding:30px 20px 22px;text-align:center;color:${INK}`,
         `${n.icon && ICONS[n.icon] ? icon(n.icon, 64, INK) : `<div style="width:84px;height:84px;margin:0 auto 10px;border-radius:50%;border:4px solid ${INK};font:400 44px/76px Anton">${esc((n.label.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase())}</div>`}
@@ -1244,7 +1259,7 @@ function buildSheet(b, i) {
   const mine = new Map(rows.map(r => [r.label + "|" + r.value, r]));
   const ringSvg = svgEl("svg", { width: SW, height: 2000, style: `position:absolute;left:${SX}px;top:${FY}px;overflow:visible;pointer-events:none` }, view);
   const rings = [];
-  cells.forEach(c => { const r = mine.get(c.r0.label + "|" + c.r0.value); if (r?.mark === "answer") { const p = svgEl("path", { d: ringPath(NW + AW + BW / 2, c.y + RH / 2, BW / 2 + 10, RH / 2 + 16), fill: "none", stroke: MARK, "stroke-width": 7, "stroke-linecap": "round" }, ringSvg); drawOn(p, r.at + .5, .5); rings.push(c); } });
+  cells.forEach(c => { const r = mine.get(c.r0.label + "|" + c.r0.value); if (r?.mark === "answer") { const p = svgEl("path", { d: ringPath(NW + AW + BW / 2, c.y + RH / 2, BW / 2 + 6, RH / 2 - 3), fill: "none", stroke: MARK, "stroke-width": 7, "stroke-linecap": "round" }, ringSvg); drawOn(p, r.at + .5, .5); rings.push(c); } });
   UPDATES.push(t => {
     let barText = "", active = null;
     for (const c of cells) {

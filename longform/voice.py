@@ -341,12 +341,14 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
     return wav, [(w, round(moved(t), 3)) for w, t in words]
 
 
-def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0) -> list:
+def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0, pause: float = 0.12) -> list:
     """Each beat's cut moved back to where its first word really starts. ElevenLabs' character times
     can run late (in the Las Vegas episode "So" was timed 0.3 s after its "S" began), and a cut at that
     time left the start of the word on the end of the beat before: "so-o", with a gap in the middle.
-    From the aligned time, step back (at most `back` seconds) while the take is still sounding; the cut
-    goes where it falls quiet. A start already in a pause stays where it is."""
+    From the aligned time, look back (at most `back` seconds) for the pause before the word: the latest quiet
+    stretch of at least `pause` seconds, else the longest quiet stretch there is; the cut goes where it ends.
+    (Stopping at the first quiet moment cut "Still" between its "s" and its "t": the "s" stayed on the end
+    of the line before, and the Delta episode said "s... still".) A start already in a pause stays where it is."""
     import wave
 
     import numpy as np
@@ -359,19 +361,36 @@ def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0)
         return starts
     rms = np.sqrt((x[:n * hop].astype(np.float32).reshape(n, hop) ** 2).mean(axis=1)) / 32768
     loud = rms >= 10 ** (floor_db / 20)
+    need = max(1, int(round(pause * 100)))
     out = list(starts)
     for i in range(1, len(out)):
         if out[i] is None:
             continue
         k = min(n - 1, int(out[i] * 100))
-        if not loud[k]:
-            continue
         lo = max(0, k - int(back * 100), int((out[i - 1] or 0) * 100) + 1)
-        j = k
-        while j > lo and loud[j - 1]:
-            j -= 1
-        if j > lo:   # found the quiet before the word (else the word runs on from the last one: leave the cut alone)
-            out[i] = round(j / 100, 3)
+        if not loud[k]:   # in a quiet moment: a real pause, or only the gap inside a word (between "s" and "till")
+            q0, q1 = k, k
+            while q0 > lo and not loud[q0 - 1]:
+                q0 -= 1
+            while q1 < n and not loud[q1]:
+                q1 += 1
+            if q1 - q0 >= need or q0 <= lo:
+                continue
+            k = q0 - 1   # the sound just before belongs to this word: look on back past it
+        runs, j = [], k   # quiet stretches between lo and k: (first frame, frame after it)
+        while j > lo:
+            if loud[j - 1]:
+                j -= 1
+                continue
+            e = j
+            while j > lo and not loud[j - 1]:
+                j -= 1
+            runs.append((j, e))
+        if not runs:   # the word runs on from the last one: leave the cut alone
+            continue
+        good = [r for r in runs if r[1] - r[0] >= need or r[0] == lo]
+        r = good[0] if good else max(runs, key=lambda r: r[1] - r[0])
+        out[i] = round(r[1] / 100, 3)
     return out
 
 

@@ -187,7 +187,11 @@ const Hair: React.FC<{style?: string; mat: THREE.Material}> = ({style = 'short',
 	);
 };
 
-export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string; since?: number}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds, since}) => {
+// the right hand of someone pulling a case, in their own frame (facing +z): the arm (shoulder at x .21, y 1.42;
+// about .6 m to the hand) swung back by PULL_BACK
+export const PULL_BACK = .5;
+export const PULL_HAND: [number, number, number] = [.21, 1.42 - .6 * Math.cos(PULL_BACK), -.6 * Math.sin(PULL_BACK)];
+export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string; since?: number; pull?: boolean}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds, since, pull}) => {
 	const m = useMemo(() => ({
 		skin: flat(look.skin, .6), shirt: flat(look.shirt), pants: flat(look.pants, .85), hair: flat(look.hair, .9),
 		jacket: flat(look.jacket ?? look.shirt), tie: flat(look.tie ?? '#000', .5), shoe: flat('#1c1c22', .45), lens: flat('#111', .3),
@@ -208,6 +212,8 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 			const sw = Math.sin(tt * 7) * w, bend = .16 * w;
 			r = {...r, r: [r.r[0], r.r[1] - .4 * sw, r.r[2] - bend - .14 * Math.max(0, sw), r.r[3]], l: [r.l[0], r.l[1] + .4 * sw, r.l[2] - bend - .14 * Math.max(0, -sw), r.l[3]]};
 		}
+		// pulling a wheeled case: the right arm held back and straight, the hand on the case's handle (PULL_HAND)
+		if (pull) r = {...r, r: [0, PULL_BACK, 0, 0]};
 		return r;
 	};
 	// in a pose where a hand touches something (a hip, the chin, the other hand) the joints move

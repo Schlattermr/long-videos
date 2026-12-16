@@ -101,14 +101,23 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
             "or product must be that very one, and the main subject of the picture (not someone beside them, a relative, "
             "a book about them, or an event they attended, or someone else with the same name). A blurry, streaked, glitched "
             "or half-loaded picture never fits. Reply with JSON "
-            '{"pick": <number>, "fits": true|false}. fits=false if none of them actually shows it.')}]
+            '{"pick": <number>, "fits": true|false, "focus": [x, y]}. fits=false if none of them actually shows it. '
+            "focus: where in the picked photo the part that must stay in view is centred, as fractions of its width and "
+            "height from the top-left (a person's face, a group's faces, the building, the product): the photo is cropped "
+            "to a frame of another shape around it, and it must never cut off a head.")}]
         for i, (c, f) in enumerate(files, 1):
             blocks += [{"type": "text", "text": f"Photo {i}: {c['title']}"}, llm.image_block(f)]
         ans = llm.ask_json("You choose photos for a documentary. Be strict about what is really in the picture.",
                            blocks, light=True)
         if not ans.get("fits", True):
             return None, None
-        return files[max(0, min(len(files), int(ans.get("pick", 1))) - 1)]
+        c, f = files[max(0, min(len(files), int(ans.get("pick", 1))) - 1)]
+        try:   # where the crop centres (faces never cut off)
+            fx, fy = (float(v) for v in ans.get("focus") or [])
+            c["_focus"] = [round(min(1.0, max(0.0, fx)), 3), round(min(1.0, max(0.0, fy)), 3)]
+        except (TypeError, ValueError):
+            pass
+        return c, f
     except Exception as e:
         print(f"  photo choice by Claude failed ({str(e)[:120]}); taking the first", flush=True)
         return files[0]
@@ -236,6 +245,8 @@ def gather(ep: Episode) -> dict:
                 index[key] = {"file": str(path.relative_to(ep.dir)), "credit": photos.credit(pick),
                               "landing": pick["landing"], "file_key": photos.same_file(pick), "print": fp,
                               "needs_credit": photos.needs_credit(pick)}
+                if pick.get("_focus"):
+                    index[key]["focus"] = pick["_focus"]
                 print(f"  {key}: {pick['title'][:70]} ({pick.get('source', '')})", flush=True)
             else:
                 index[key] = None  # the board writes the caption by hand instead

@@ -1,7 +1,7 @@
 import React from 'react';
 import {finish} from './Finish';
 import * as D from './Detail';
-import {LowPerson, Look, Pose} from './Person';
+import {LowPerson, Look, Pose, PULL_HAND} from './Person';
 import {Box} from './Sets';
 import {Plan, clearLine} from './Floor';
 
@@ -67,17 +67,23 @@ const Passer: React.FC<{z: number; speed: number; t: number; look: Look; phase: 
 	const x = (((t * speed + phase * span) % span) - span / 2) * dir;
 	return <LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} />;
 };
-// a traveller pulling a wheeled case across the frame
+// a traveller pulling a wheeled case across the frame: the case trails on its wheels, tilted back, its handle in the
+// traveller's right hand and its wheels and handle side toward them (it used to float half a metre behind, upright,
+// and for those walking right it faced the wrong way, so it plainly followed them rather than being pulled)
 const Traveller: React.FC<{z: number; speed: number; t: number; look: Look; phase: number; dir?: 1 | -1; span?: number; cast: V2[]; plan?: Plan; room?: number; c: string}> = ({z: z0, speed, t, look, phase, dir = 1, span = 18, cast, plan, room = .2, c}) => {
 	const zz = crossing(z0, cast, plan, room);
 	if (zz === null) return null;
 	const z = zz;
 	const x = (((t * speed + phase * span) % span) - span / 2) * dir;
+	// the hand in the world (the traveller faces +x when dir is 1: their own +z turned by rotY)
+	const hx = x + PULL_HAND[2] * dir, hy = PULL_HAND[1], hz = z - PULL_HAND[0] * dir;
+	// the case's handle bar is .99 m above its axle: tilted by phi it reaches the hand's height
+	const reach = .99, phi = Math.acos(Math.min(1, (hy - .03) / reach));
+	const px = hx - dir * reach * Math.sin(phi);
 	return (<group>
-		<LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} />
-		<group position={[x - dir * .55, 0, z + .28]} rotation={[0, 0, dir * .35]}>
-			<D.Suitcase p={[0, 0, 0]} r={Math.PI / 2} c={c} />
-			<D.Cy r={.012} h={.55} p={[dir * .12, .85, 0]} rot={[0, 0, -dir * .35]} c="#22252f" n={6} />
+		<LowPerson look={look} pose="walk" t={t + phase} pos={[x, 0, z]} rotY={dir > 0 ? Math.PI / 2 : -Math.PI / 2} gesture={0} pull />
+		<group position={[px, .03, hz]} rotation={[0, 0, -dir * phi]}>
+			<D.Suitcase p={[-.1 * dir, -.03, 0]} r={-dir * Math.PI / 2} c={c} />
 		</group>
 	</group>);
 };

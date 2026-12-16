@@ -169,6 +169,20 @@ function paperBox(inner, x, y, w, h, rot, at, bg = "") {
   slap(el, at, rot); return el;
 }
 
+// a photo cropped to its frame keeps its subject in view: the window is centred on the focus point the photo picker
+// gave (faces), else a little above the middle (heads were cut off by a centred crop)
+function aim(img, f) {
+  const go = () => {
+    const iw = img.naturalWidth, ih = img.naturalHeight, bw = img.clientWidth, bh = img.clientHeight;
+    if (!iw || !ih || !bw || !bh) return;
+    const s = Math.max(bw / iw, bh / ih), ww = bw / (iw * s), wh = bh / (ih * s);
+    const fx = f ? f[0] : .5, fy = f ? f[1] : .38, c = v => Math.min(1, Math.max(0, v));
+    const px = ww >= .999 ? .5 : c((fx - ww / 2) / (1 - ww)), py = wh >= .999 ? .5 : c((fy - wh / 2) / (1 - wh));
+    img.style.objectPosition = `${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%`;
+  };
+  if (img.complete && img.naturalWidth) go(); else img.addEventListener("load", go);
+}
+
 // ---- item renderers: each takes the item, its box {x, y, w, h} and returns nothing
 const R = {
   photo(it, b) {
@@ -177,6 +191,7 @@ const R = {
       <img src="${it.src}" style="position:absolute;inset:20px;width:calc(100% - 40px);height:calc(100% - 40px);object-fit:cover;filter:sepia(.18) contrast(1.05);clip-path:${torn(.8)}">`,
       b.x, b.y, b.w, b.h, rot, "item photo");
     tape(el, b.w); slap(el, it.at, rot);
+    aim(el.querySelector("img"), it.focus);
     if (it.flash) {   // a camera flash as it lands: the frame blows out white, then the photo is there, a touch overexposed
       const f = document.getElementById("flash"), img = el.querySelector("img");
       tl.fromTo(f, { opacity: 0 }, { opacity: .9, duration: .04, ease: "none" }, it.at - .02);

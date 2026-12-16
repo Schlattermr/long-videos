@@ -110,8 +110,9 @@ RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one af
 - Many small things changing (tiles going dark, lights going out, boxes appearing): each fades over at least
   half a second and they go one after another in waves, never dozens snapping at once: snapping reads as flicker.
 - Things that travel (boxes on a belt, cars on a road, barrels in a line) come in from outside the frame or from behind
-  something (a wall, a hatch, a tunnel mouth) and leave the same way: never appearing or vanishing in view, faded or
-  not (boxes popping on and off the ends of a conveyor looked broken).
+  something (a wall, a hatch, a tunnel mouth; a belt runs out of one machine housing and into another) and leave the
+  same way: never appearing or vanishing in view, faded or not (boxes popping on and off the ends of a conveyor looked
+  broken; every moving thing is tracked through the shot and one that pops in or out in view is sent back).
 - No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall, the base of a tank
   or a box standing on the floor: lift one a few centimetres; a tank's bottom fought the floor in the Delta episode), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
   no bright hot spot that comes and goes as the camera moves. Every frame is checked for flicker.
@@ -240,19 +241,26 @@ INTRO_SHOTS = int(os.getenv("CINEMA_INTRO_SHOTS", "3"))
 
 def _intro_groups(run: list, n: int) -> list:
     """The cold open's beats [(beat, timeline entry)] in up to n consecutive groups, each ending on a spoken line
-    (the silent opening goes with the hook): one shot per line when there are n lines, else as even as they come."""
+    (the silent opening goes with the hook): one shot per line when there are n lines or fewer, else the cuts go
+    after the spoken lines nearest each nth of the length. (The Delta episode's three lines, of 7.7, 9.6 and 6.4 s,
+    came out as one 24 s shot: the first line ended short of a third, and the old rule then had no line to spare.)"""
     spoken = [k for k, (b, _) in enumerate(run) if str(b.get("say") or "").strip()]
     if not spoken:
         return []
     n = max(1, min(n, len(spoken)))
-    total = sum(t["seconds"] for _, t in run)
-    ends, acc, want = [], 0.0, 1
-    for k, (b, t) in enumerate(run):   # the cut after the spoken line nearest each nth of the length
-        acc += t["seconds"]
-        if k in spoken and want < n and acc >= total * want / n - 1e-6 and len(spoken) - spoken.index(k) - 1 >= n - want:
-            ends.append(k)
-            want += 1
-    ends.append(spoken[-1])
+    if n == len(spoken):
+        ends = spoken
+    else:
+        at, acc = {}, 0.0
+        for k, (_, t) in enumerate(run):
+            acc += t["seconds"]
+            at[k] = acc
+        total, ends = acc, []
+        for want in range(1, n):
+            # a line after the last cut, leaving one line for each shot still to come
+            pool = [k for k in spoken[:len(spoken) - (n - want)] if not ends or k > ends[-1]]
+            ends.append(min(pool, key=lambda k: abs(at[k] - total * want / n)))
+        ends.append(spoken[-1])
     out, a = [], 0
     for e in ends:
         out.append(run[a:e + 1])
@@ -303,7 +311,9 @@ Design the episode's {len(groups)} OPENING shot(s), at 30 fps, one after another
   piece, no metaphor. Together they are one sequence in one world (the same subject, light and palette), each from
   a clearly different view (wide establishing, then closer on what its line names, then the detail the question is
   about), each showing what its own line says.
-- The first fades up from black over its first second (lights coming on, or the camera rising out of darkness).
+- The first fades up from black over its first second (lights coming on, or the camera rising out of darkness),
+  and is fully lit by 1 s: a picture still dark after that is checked and thrown away (the Delta episode's
+  opening stayed dark for 3.4 s and was lost). The others start fully lit.
   Each has one slow, continuous camera move.
 - On-screen text: only the key figures and names its line says (at most two pieces a shot, each short), each coming
   on as its words are said, on a solid card or panel with its own backing, large and readable. No invented facts.
@@ -780,6 +790,10 @@ def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
     cam = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("CAMERA_CHECK ")), "")
     if cam.startswith("["):   # stretches where the camera sees nothing: the shot would render as a flat colour
         check += "\nCAMERA: " + "; ".join(f"frames {p['from']}-{p['to']}: {p['why']}" for p in json.loads(cam))
+    pops = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("POP_CHECK ")), "")
+    if pops.startswith("["):   # boxes appearing and vanishing at the ends of a conveyor belt
+        check += ("\nPOPS (moving things must come from and go into something: a machine housing, a chute, a doorway, "
+                  "a tunnel, or out of frame): " + "; ".join(f"{p['object']} {p['why']} at frame {p['frame']}" for p in json.loads(pops)))
     texts = next((ln.split(" ", 1)[1] for ln in log.splitlines() if ln.startswith("TEXTS_ON_SCREEN ")), "")
     if texts and (shot_dir / "words.json").exists():
         try:
@@ -1017,6 +1031,35 @@ def text_gate(shot_dir: Path, frames: int) -> list:
             return ["the shot no longer renders its test frames"]
         got = json.loads(v.read_text()) if v.exists() else {}
     return got.get("unreadable", ["the text check did not run"])
+
+
+FAULT_OBJECT = re.compile(r'^"(?:[^"\\]|\\.)*" \(([^()]+)\)(?:, frames|:)', re.S)
+
+
+def leave_out_texts(shot_dir: Path, frames: int, bad: list, tries: int = 2) -> tuple:
+    """The texts still unreadable after every fix, taken out of build.py (kit.drop_texts, with each one's card)
+    and checked again: (faults left, objects left out). Eight of the Delta episode's 21 shots were dropped over
+    one unreadable label each. Nothing is changed unless every fault names its text and the result reads clean."""
+    script = (shot_dir / "build.py").read_text(encoding="utf-8")
+    names = []
+    for _ in range(tries):
+        got = [FAULT_OBJECT.match(b) for b in bad]
+        if not got or not all(got):
+            break
+        names += [m.group(1) for m in got if m.group(1) not in names]
+        cut = script.rfind("kit.done(")
+        if cut < 0:
+            break
+        line = script.rfind("\n", 0, cut) + 1
+        indent = script[line:cut]
+        if indent.strip():
+            break
+        (shot_dir / "build.py").write_text(script[:line] + f"{indent}kit.drop_texts({names!r})\n" + script[line:], encoding="utf-8")
+        bad = text_gate(shot_dir, frames)
+        if not bad:
+            return [], names
+    (shot_dir / "build.py").write_text(script, encoding="utf-8")
+    return bad, []
 
 
 def test(shot_dir: Path, frames: int, n: int) -> dict:
@@ -1506,6 +1549,14 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 seen.append("text: " + "; ".join(t["unreadable"])[:200])
                 reply = _call(f"{brief}\n\n" + TEXTFIX.format(why="\n".join("- " + u for u in t["unreadable"]), script=script),
                               shot_dir, False, usage, wait)
+            elif reply.strip().upper().startswith("OK") and "\nPOPS" in t["check"] and not last_round:
+                # things popping in and out of view as they travel (the conveyor's boxes): fixed before the motion check
+                why = t["check"].split("\nPOPS", 1)[1].split("\n", 1)[0]
+                print(f"  {s['id']} pops {n}: {why[:160]}", flush=True)
+                seen.append("pops: " + why[:200])
+                reply = _call(f"{brief}\n\n" + MOTION.format(why="Moving things pop in or out in plain view" + why
+                              + "\nGive each a way in and out: a machine housing, chute or tunnel mouth it rides into and "
+                              "out of, or start and end its path outside the frame.", script=script), shot_dir, False, usage, wait)
             elif reply.strip().upper().startswith("OK"):
                 # the stills look right: now the motion, every frame at low resolution
                 m = preview(shot_dir, s["frames"], n)
@@ -1641,6 +1692,15 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
                 bad = text_gate(shot_dir.resolve(), s["frames"])
             except Exception as e:
                 bad = [f"the text check failed ({type(e).__name__}: {str(e)[:200]})"]
+            if bad:   # the shot airs without the texts that stay unreadable, rather than not at all
+                try:
+                    bad, left = leave_out_texts(shot_dir.resolve(), s["frames"], bad)
+                except Exception as e:
+                    left = []
+                    print(f"  {s['id']}: leaving its text out failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
+                if not bad and left:
+                    entry["notes"] = (entry.get("notes") or "") + "; text left out: " + ", ".join(left)[:200]
+                    print(f"  {s['id']}: text that stayed unreadable is left out ({', '.join(left)[:200]}); rendering", flush=True)
             if bad:
                 ok, entry["ok"] = False, False
                 entry["notes"] = "text unreadable: " + "; ".join(bad)[:400]

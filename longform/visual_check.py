@@ -207,10 +207,16 @@ def scan(ep: Episode, only: set | None = None, group: list | None = None) -> lis
     from .segments import FADE_IN, FADE_OUT
     spans = [(w, a, b) for w, a, b in spans   # the episode's own fade in from black and out to it
              if not (a < 0.1 and b <= FADE_IN + 0.3) and not (a >= total - FADE_OUT - 0.5)]
+    try:   # a beat under a 3D shot is left empty on purpose (the shot is laid over it at the end): not a fault
+        from . import cinema
+        under = cinema.hidden_beats(ep)
+    except Exception as e:
+        print(f"visual check: 3D shot beats not found ({e})")
+        under = set()
     for what, a, b in spans:
         for t in timeline:
             lo, hi = max(a, t["start"]), min(b, t["start"] + t["seconds"])
-            if hi - lo < 0.3 or t["id"] in out or (only is not None and t["id"] not in only):
+            if hi - lo < 0.3 or t["id"] in out or t["id"] in under or (only is not None and t["id"] not in only):
                 continue
             mid = (lo + hi) / 2
             f = folder / f"scan-{t['id']}.jpg"

@@ -561,6 +561,8 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                     name = f"photos/{bid}-{i}.jpg"
                     files[name] = ep.dir / m["file"]
                     q["src"] = "assets/" + name
+                    if m.get("focus"):
+                        q["focus"] = m["focus"]
                     if m.get("needs_credit"):
                         q["credit"] = m["credit"][:90]
                     # the first photo of a beat, now and then, flashes in like a camera flash (seen and heard)
@@ -839,6 +841,12 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
                         if n["value"] and n["value"] != worth.get(n["id"], ""):   # a new figure on a card already up:
                             n["value_at"] = round(max(n["at"], clk.start + .2), 3)   # it counts up then, not there at the cut
                         n["at"] = when[n["id"]] = round(clk.start - 5, 3)
+                # an arrow's sticky, once up, keeps its words for the run ("gasoline and diesel" became "gasoline,
+                # diesel", "crude oil in" became "crude": the note swapped and jumped to the other side of the arrow)
+                said = {(x["from"], x["to"]): x["label"] for x in prev["links"] if x.get("label")}
+                for x in links:
+                    if (x["from"], x["to"]) in said:
+                        x["label"] = said[(x["from"], x["to"])]
                 nodes, links = carry_flow(prev, nodes, links, when, clk.start)
                 b["cut"] = True
                 if prev["title"]:   # the same picture keeps its caption while it builds
@@ -988,6 +996,38 @@ def _timeline_data(ep, bid, shot, b, clk, late, prev, files):
         b["focus"] = {"i": f, "at": late(max(clk.at({"at": .7}), b["events"][f]["at"] + .8), .8)}
 
 
+RATIO = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:x|×|times)\s*(more|less|higher|lower|bigger|smaller|larger|as much)?\s*[!.]?\s*$", re.I)
+
+
+def ratio_note(text: str, k: int, pts: list) -> str:
+    """A bare ratio on a bar ("2.8× more") says what it is compared with: the bar whose value it is that many times
+    ("2.8× more than 2024"). Left as it is when it already names something, or no bar fits."""
+    m = RATIO.match(str(text or ""))
+    if not m:
+        return text
+    try:
+        n, mine = float(m.group(1)), float(pts[k]["value"])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return text
+    word = (m.group(2) or "").lower()
+    best = None
+    for j, p in enumerate(pts):
+        try:
+            v = float(p["value"])
+        except (TypeError, ValueError):
+            continue
+        if j == k or not v or not mine:
+            continue
+        r = mine / v if word not in ("less", "lower", "smaller") else v / mine
+        err = abs(r - n) / n
+        if err < .06 and (best is None or err < best[0]):
+            best = (err, str(p["label"]))
+    if not best:
+        return text
+    num = m.group(1)
+    return f"{num}× {word} than {best[1]}" if word and word != "as much" else f"{num}× {best[1]}"
+
+
 def _chart_data(ep, bid, shot, b, clk, late, prev, files):
     pts, last = [], None
     for p in shot.get("points") or []:
@@ -998,7 +1038,7 @@ def _chart_data(ep, bid, shot, b, clk, late, prev, files):
         last = at
     b.update(style=shot.get("style", "line"), prefix=str(shot.get("prefix") or ""), suffix=str(shot.get("suffix") or ""), points=pts)
     _carry(b, prev, "points", lambda p: (p["label"], p["value"]), clk.start)
-    b["notes"] = [{"point": n["point"], "text": n["text"], "at": late(max(n["_at"], pts[n["point"]]["at"] + .4), 1.0)}
+    b["notes"] = [{"point": n["point"], "text": ratio_note(n["text"], n["point"], pts), "at": late(max(n["_at"], pts[n["point"]]["at"] + .4), 1.0)}
                   for n in shot.get("notes") or [] if n.get("point", 99) < len(pts)]
     hl = shot.get("highlight")
     if isinstance(hl, int) and 0 <= hl < len(pts):
@@ -1015,6 +1055,8 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
             name = f"photos/{bid}-{re.sub(r'[^A-Za-z0-9_-]', '_', n['id'])}.jpg"
             files[name] = str(ep.dir / m["file"])
             node["src"] = "assets/" + name
+            if m.get("focus"):
+                node["focus"] = m["focus"]
             if m.get("needs_credit"):
                 node["credit"] = m["credit"][:90]
         nodes.append(node)
