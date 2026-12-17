@@ -299,8 +299,11 @@ def _sound_ok(final: Path) -> bool:
     """The finished file has a sound track that runs (within a second) as long as its picture."""
     def dur(sel):
         r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", sel, "-show_entries", "stream=duration",
-                            "-of", "csv=p=0", str(final)], capture_output=True, text=True).stdout.split()
-        return float(r[0]) if r and r[0] not in ("", "N/A") else 0.0
+                            "-of", "default=nw=1:nk=1", str(final)], capture_output=True, text=True).stdout.split()
+        try:
+            return float(r[0].strip(","))
+        except (IndexError, ValueError):   # no such stream, or N/A
+            return 0.0
     v, a = dur("v:0"), dur("a:0")
     if not (a > 0 and abs(a - v) < 1):
         print(f"  {final.name}: sound {a:.1f}s against picture {v:.1f}s", flush=True)
