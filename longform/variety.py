@@ -272,6 +272,9 @@ def speed_factor(rate: int) -> float:
 def compensate(script: dict) -> None:
     """Chapter word counts scaled so every chapter fills the time it was planned for at the default pace: a brisk
     chapter gets more words, a slow one fewer, and the episode's length does not move."""
+    from .config import TTS_PROVIDER
+    if TTS_PROVIDER != "edge":   # the delivery's rate is only read by Edge: an ElevenLabs chapter speaks at its usual pace
+        return
     for ci, ch in enumerate(script.get("chapters") or []):
         r = rate_of(script, ci)
         if r and isinstance(ch.get("words"), (int, float)):
@@ -402,8 +405,8 @@ def enforce(shot: dict, script: dict, say: str, notes: list) -> dict:
 
 # ---------------------------------------------------------------- the same pose, the same angle
 
-POSES_MORE = ("pitch", "think", "point", "lean", "present", "shrug", "arms_up", "head_in_hands", "clasp", "count", "read",
-              "pockets", "hands_hips", "crossed", "nod", "shocked")
+# only calm, neutral poses: the line decides whether anyone is shocked or despairing, never a hash of the beat's id
+POSES_MORE = ("think", "point", "lean", "present", "clasp", "pockets", "crossed", "nod")
 MOVES_ROTATE = ("push", "pull", "orbit", "pan_left", "pan_right", "crane_up", "crane_down")
 PRESETS_ROTATE = ("medium", "close", "wide", "two_shot", "over_shoulder", "low", "high")
 
@@ -421,7 +424,7 @@ def vary_scene(shot: dict, slug: str, bid: str, notes: list) -> dict:
     cast = [dict(a) for a in shot.get("cast") or [] if isinstance(a, dict)]
     changed = False
     for j, a in enumerate(cast):
-        if not a.get("then") and not a.get("walk") and a.get("pose") in (None, "stand", "walk") and len(cast) <= 3:
+        if not a.get("then") and not a.get("walk") and a.get("pose") in (None, "stand") and len(cast) <= 3:
             pose = POSES_MORE[_h(slug, bid, j) % len(POSES_MORE)]
             a["pose"] = pose
             changed = True

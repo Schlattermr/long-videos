@@ -121,6 +121,52 @@ def cards(script: dict, beats: list, timeline: list) -> list:
     return out
 
 
+def quiet_spans(video: Path, x: int, y: int, w: int, h: int, step: float = .25) -> list:
+    """[(a, b)]: the stretches of `video` where the device's corner holds nothing but plain background (no text, no
+    card, no person, no chart), measured on the finished picture. The device may only sit there, so it never covers
+    anything a check has passed."""
+    import numpy as np
+    sw, sh = 88, 50
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-an", "-vf",
+                          f"fps={1 / step},crop={w}:{h}:{x}:{y},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, sh, sw).astype(np.float32)
+    out, start = [], None
+    for k, f in enumerate(frames):
+        # busy: any edge (text strokes, card borders) or a wide spread of tones; paper grain and soft vignettes are not
+        edges = max(np.abs(np.diff(f, axis=0)).max(), np.abs(np.diff(f, axis=1)).max())
+        lo, hi = np.percentile(f, (2, 98))
+        quiet = edges < 26 and hi - lo < 48
+        t = k * step
+        if quiet and start is None:
+            start = t
+        if not quiet and start is not None:
+            out.append((start, t - step))
+            start = None
+    if start is not None:
+        out.append((start, len(frames) * step))
+    return out
+
+
+def _shown(a: float, b: float, hide: list, quiet: list) -> list:
+    """The parts of (a, b) the device is drawn in: outside the cards, inside the quiet stretches, each with room to
+    fade in and out fully (a margin of one fade on each side), and long enough to be worth showing."""
+    parts = []
+    for qa, qb in quiet:
+        lo, hi = max(a, qa + FADE), min(b, qb - FADE)
+        if hi - lo <= 0:
+            continue
+        cuts = sorted((ca, cb) for ca, cb in hide if cb > lo and ca < hi)
+        cur = lo
+        for ca, cb in cuts:
+            if ca - FADE > cur:
+                parts.append((cur, ca - FADE))
+            cur = max(cur, cb + FADE)
+        if hi > cur:
+            parts.append((cur, hi))
+    return [(p, q) for p, q in parts if q - p >= 2.5]
+
+
 def overlay_args(ep: Episode, video: Path) -> tuple | None:
     """(extra ffmpeg inputs, filter_complex, the output label) to put the device over `video`, or None without one."""
     script = ep.load("script.json")
@@ -133,19 +179,28 @@ def overlay_args(ep: Episode, video: Path) -> tuple | None:
     accent = looks.style(look)["accent"]
     hide = cards(script, ep.beats(), timeline)
     where = corner(ep.slug)
-    x = f"W-w-{MARGIN}" if where.endswith("right") else f"{MARGIN}"
-    y = f"{MARGIN}" if where.startswith("top") else f"H-h-{MARGIN}"
-    inputs, chain, label = [], "", "0:v"
+    vw, vh = (int(v) for v in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                               "stream=width,height", "-of", "csv=p=0", str(video)],
+                                              capture_output=True, text=True, check=True).stdout.strip().split(",")[:2])
+    px = vw - SIZE[0] - MARGIN if where.endswith("right") else MARGIN
+    py = MARGIN if where.startswith("top") else vh - SIZE[1] - MARGIN
+    quiet = quiet_spans(video, px, py, SIZE[0], SIZE[1])
+    inputs, chain, label, n = [], "", "0:v", 0
     folder = ep.path("build", "device")
     folder.mkdir(parents=True, exist_ok=True)
     for k, (st, a, b) in enumerate(sp):
         png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), str(st.get("text", "")), accent, folder / f"stop{k}.png")
-        inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(png)]
-        # shown from its chapter's start to the next stop's, fading in and out, except over the cards
-        cut = "".join(f"*not(between(t,{ca:.3f},{cb:.3f}))" for ca, cb in hide)
-        chain += (f"[{k + 1}:v]format=rgba,fade=t=in:st={a:.3f}:d={FADE}:alpha=1,fade=t=out:st={max(a, b - FADE):.3f}:d={FADE}:alpha=1[d{k}];"
-                  f"[{label}][d{k}]overlay=x={x}:y={y}:enable='between(t,{a:.3f},{b:.3f}){cut}':eof_action=pass[v{k}];")
-        label = f"v{k}"
+        for pa, pb in _shown(a, b, hide, quiet):
+            # every appearance fades in and out in full: never a cut on or off
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(png)]
+            n += 1
+            chain += (f"[{n}:v]format=rgba,fade=t=in:st={pa:.3f}:d={FADE}:alpha=1,fade=t=out:st={pb - FADE:.3f}:d={FADE}:alpha=1[d{n}];"
+                      f"[{label}][d{n}]overlay=x={px}:y={py}:enable='between(t,{pa:.3f},{pb:.3f})':eof_action=pass[v{n}];")
+            label = f"v{n}"
+    if not n:
+        print("  device: its corner is never clear long enough: not shown", flush=True)
+        return None
+    print(f"  device: shown {n} times in the {where.replace('_', ' ')} corner, only where it covers nothing", flush=True)
     return inputs, chain.rstrip(";"), label
 
 

@@ -16,7 +16,9 @@ def script(**kw):
     return base
 
 
-def test_compensation_keeps_length():
+def test_compensation_keeps_length(monkeypatch):
+    from longform import config
+    monkeypatch.setattr(config, "TTS_PROVIDER", "edge")
     s = script()
     before = [c["words"] for c in s["chapters"]]
     variety.compensate(s)
@@ -146,3 +148,51 @@ def test_device_draw_and_spans(tmp_path):
           {"chapter": 2, "start": 15, "seconds": 10}]
     sp = device.spans(s, tl)
     assert [(a, b) for _, a, b in sp] == [(5, 15), (15, 25)]
+
+
+def test_compensation_leaves_elevenlabs_alone(monkeypatch):
+    from longform import config
+    monkeypatch.setattr(config, "TTS_PROVIDER", "elevenlabs")
+    s = script()
+    variety.compensate(s)
+    assert [c["words"] for c in s["chapters"]] == [200, 200, 200]
+
+
+def test_device_only_where_the_corner_is_empty():
+    # a card from 10 to 14 s, quiet corner 0-8 and 9-30 s: the device fades in/out around both, never over them
+    parts = device._shown(5, 30, [(10, 14)], [(0, 8), (9, 30)])
+    for a, b in parts:
+        assert b - a >= 2.5
+        assert not (a < 14 + device.FADE and b > 10 - device.FADE)   # clear of the card, fades included
+        assert a >= 5 and b <= 30 - device.FADE
+        assert not (a < 8 and b > 8 - device.FADE)                   # gone before the corner gets busy
+    assert parts and parts[0][0] == 5
+
+
+def test_quiet_corner_detects_text(tmp_path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    v = tmp_path / "v.mp4"
+    # plain grey for 2 s, then a white box with black text in the top-left corner
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=1920x1080:d=4:r=30", "-vf",
+                    "drawbox=x=80:y=80:w=300:h=150:c=white:t=fill:enable='gte(t,2)',"
+                    "drawtext=text=HELLO:x=100:y=120:fontsize=60:fontcolor=black:enable='gte(t,2)'",
+                    "-pix_fmt", "yuv420p", str(v)], check=True)
+    q = device.quiet_spans(v, 48, 48, 440, 250)
+    assert q and q[0][0] == 0 and 1.5 <= q[0][1] < 2.0 and len(q) == 1
+
+
+def test_recent_picks_are_replaced(monkeypatch):
+    from longform import write
+    monkeypatch.setattr(variety, "recent_values", lambda key, n, slug="": ["ledger"] if key == "format" else [])
+    out = {"format": "ledger", "chapters": [{}]}
+    write.choose_variety(out, "x")
+    assert out["format"] in variety.FORMATS and out["format"] != "ledger"
+
+
+def test_vary_scene_keeps_walkers_and_calm_poses():
+    shot = {"kind": "scene", "cast": [{"who": "a", "pose": "walk"}, {"who": "b"}]}
+    out = variety.vary_scene(shot, "slug", "b1", [])
+    assert out["cast"][0]["pose"] == "walk"
+    assert out["cast"][1]["pose"] in variety.POSES_MORE
+    assert not {"shocked", "head_in_hands", "arms_up", "shrug", "hands_hips"} & set(variety.POSES_MORE)

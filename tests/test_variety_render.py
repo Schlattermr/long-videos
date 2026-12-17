@@ -33,14 +33,20 @@ def test_device_overlay_renders_over_the_video():
                      {"title": "y", "beats": [{"id": "1.0", "say": "b", "shot": {}}]},
                      {"title": "z", "beats": [{"id": "2.0", "say": "c", "shot": {}}]}]}
     ep.save("script.json", script)
-    ep.save("timeline.json", [{"id": "0.0", "chapter": 0, "start": 0, "seconds": 1},
-                              {"id": "1.0", "chapter": 1, "start": 1, "seconds": 1.5},
-                              {"id": "2.0", "chapter": 2, "start": 2.5, "seconds": 1.5}])
-    video = make(ep, "v.mp4", ["-f", "lavfi", "-i", "color=c=gray:s=640x360:d=4:r=24"], ["-pix_fmt", "yuv420p"])
-    audio = make(ep, "a.wav", ["-f", "lavfi", "-i", "sine=f=220:d=4"])
+    ep.save("timeline.json", [{"id": "0.0", "chapter": 0, "start": 0, "seconds": 2},
+                              {"id": "1.0", "chapter": 1, "start": 2, "seconds": 6},
+                              {"id": "2.0", "chapter": 2, "start": 8, "seconds": 6}])
+    video = make(ep, "v.mp4", ["-f", "lavfi", "-i", "color=c=gray:s=1920x1080:d=14:r=24"], ["-pix_fmt", "yuv420p"])
+    audio = make(ep, "a.wav", ["-f", "lavfi", "-i", "sine=f=220:d=14"])
     final = ep.path("final.mp4")
     assert device.apply(ep, video, audio, final, ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
-    assert abs(float(probe(final)) - 4) < .3
+    assert abs(float(probe(final)) - 14) < .3
+    # it is on screen in its corner mid-chapter (the plain grey corner is empty, so it may sit there)
+    where = device.corner(ep.slug)
+    x = 1920 - device.SIZE[0] - device.MARGIN if where.endswith("right") else device.MARGIN
+    y = device.MARGIN if where.startswith("top") else 1080 - device.SIZE[1] - device.MARGIN
+    assert not device.quiet_spans(final, x, y, *device.SIZE, step=1) or \
+        all(not (a <= 5 <= b) for a, b in device.quiet_spans(final, x, y, *device.SIZE, step=1))
     # without a device the overlay steps aside
     script.pop("device")
     ep.save("script.json", script)

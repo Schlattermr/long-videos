@@ -11,6 +11,7 @@ import subprocess
 
 import requests
 
+from . import llm
 from .config import USER_AGENT
 from .episode import Episode, beat_id
 
@@ -101,6 +102,44 @@ def fetch(item: dict, dest) -> dict | None:
             "seconds": round(min(CLIP_SECONDS, total - start), 2)}
 
 
+def fits(clip, say: str, query: str, caption: str = "") -> bool:
+    """Whether a cut clip really shows what the line is about: Claude looks at four stills from it. A film is matched
+    on its catalogue words, so without this a "jet fuel" search can air a 1950s cartoon or a lecture's title card.
+    No Claude, or no answer: not used (a board photo is checked too, a clip no one has looked at is not)."""
+    if not llm.available():
+        return False
+    import tempfile
+    from pathlib import Path
+    total = duration(clip)
+    if total < 2:
+        return False
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            blocks = [{"type": "text", "text": (
+                f"Narration: {say}\nWhat the archival clip should show: {query}\n"
+                + (f"Its caption on screen: {caption}\n" if caption else "")
+                + "These are four stills from a public-domain film clip, in order. Does the clip clearly show this subject "
+                "(the real thing, the period, the place, the activity), so a viewer would see it matches the line? It does "
+                "not fit if it is a title card, credits, a black or blank screen, a cartoon or animation (unless that is "
+                "the subject), mostly text, a person talking to camera about something else, or simply a different "
+                "subject with the same words. Reply with JSON {\"fits\": true|false, \"why\": \"...\"}.")}]
+            shown = min(total, 14.0)   # a beat shows the clip from its start: look at what will actually air
+            for k, f in enumerate((.04, .3, .6, .9)):
+                png = Path(tmp) / f"s{k}.png"
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{shown * f:.2f}", "-i", str(clip), "-frames:v", "1",
+                                str(png)], check=True)
+                blocks += [{"type": "text", "text": f"Still {k + 1}"}, llm.image_block(png)]
+            ans = llm.ask_json("You check archival footage for a documentary. Be strict: a wrong clip is worse than none.",
+                               blocks, light=True)
+        ok = bool(ans.get("fits")) if isinstance(ans, dict) else False
+        if not ok:
+            print(f"  footage: clip for {query!r} doesn't fit ({str(ans.get('why') if isinstance(ans, dict) else '')[:100]})", flush=True)
+        return ok
+    except Exception as e:
+        print(f"  footage: the clip check failed ({str(e)[:120]}); not used", flush=True)
+        return False
+
+
 def as_photo(shot: dict) -> dict:
     """A footage shot nothing was found for: the board's photo of the same search."""
     item = {"type": "photo", "query": shot.get("query", ""), **({"caption": shot["caption"]} if shot.get("caption") else {})}
@@ -128,15 +167,21 @@ def gather(ep: Episode) -> dict:
                 q = sh.get("query", "")
                 if q not in tried:
                     tried[q] = None
+                    looked = 0
                     try:
                         for item in search(q):
                             if any(v.get("landing", "").endswith(item["identifier"]) for v in index.values()):
                                 continue   # no film twice in an episode
                             dest = ep.path("media", "footage", f"{bid}.mp4")
-                            tried[q] = fetch(item, dest)
-                            if tried[q]:
-                                tried[q]["file"] = str(dest.relative_to(ep.dir))
+                            got = fetch(item, dest)
+                            if got and fits(dest, b.get("say", ""), q, sh.get("caption", "")):
+                                tried[q] = {**got, "file": str(dest.relative_to(ep.dir))}
                                 break
+                            dest.unlink(missing_ok=True)   # wrong film: try the next match
+                            if got is not None:
+                                looked += 1
+                                if looked >= 3:   # three films that didn't show it: the photo will do
+                                    break
                     except Exception as e:   # a clip is a bonus: never a reason to stop
                         print(f"  footage {bid}: {q!r} failed ({str(e)[:120]})", flush=True)
                 found = tried.get(q)

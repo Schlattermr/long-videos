@@ -1663,11 +1663,15 @@ function buildBroadcast(b, i) {
   const txt = (b.ticker && b.ticker.length ? b.ticker : [head]).map(x => esc(x)).join("   ◆   ");
   const crawl = el("div", "position:absolute;top:0;white-space:nowrap;color:#fff;font:600 40px/78px Inter", txt + "   ◆   " + txt + "   ◆   " + txt, tick);
   const cw = crawl.offsetWidth / 3;
+  // every chyron line fits the bar whole: a long one gets a smaller size instead of running off the end
+  const probe = el("span", "position:absolute;visibility:hidden;white-space:nowrap;font:400 62px Anton;text-transform:uppercase", "", layer);
+  const sizeOf = new Map(lines.map(l => { probe.textContent = l.text; return [l, Math.max(30, Math.min(62, 62 * 1490 / Math.max(1, probe.offsetWidth)))]; }));
+  probe.remove();
   UPDATES.push(t => {
     live.style.opacity = Math.floor(t * 1.6) % 2 ? .35 : 1;
     crawl.style.transform = `translateX(${-((t * 150) % Math.max(1, cw))}px)`;
     let cur = null; lines.forEach(l => { if (t >= l.at) cur = l; });
-    bar.textContent = cur ? cur.text : "";
+    bar.textContent = cur ? cur.text : ""; if (cur) bar.style.fontSize = sizeOf.get(cur) + "px";
     const u = cur ? clamp((t - cur.at) / .3) : 0;
     chy.style.opacity = cur ? 1 : 0; chy.style.transform = `translateX(${(1 - ease(u)) * -160}px)`;
   });
@@ -1680,9 +1684,14 @@ function buildDesktop(b, i) {
   icons.forEach(([n, c], k) => el("div", `position:absolute;left:46px;top:${50 + k * 130}px;width:96px;text-align:center;color:#fff;font:600 20px Inter`,
     `<div style="width:56px;height:46px;margin:0 auto 8px;background:${c};border:3px solid #fff;box-shadow:3px 3px 0 #004a4a"></div>${n}`, layer));
   const bevel = "border:3px solid;border-color:#fff #404040 #404040 #fff;";
+  // the windows stack down the screen, each below the last, never over another's text; if they don't all fit
+  // above the taskbar the whole stack is scaled down to fit
+  const stack = el("div", "position:absolute;left:0;top:0;transform-origin:0 0", "", layer);
+  const boxes = [];
   wins.forEach((w, k) => {
-    const x = 300 + k * 150, y = 120 + k * 120, ww = 980, bad = /error|warn|fail|denied|alert/i.test(w.title);
-    const box = el("div", `position:absolute;left:${x}px;top:${y}px;width:${ww}px;background:#c0c0c0;${bevel}box-shadow:10px 12px 0 rgba(0,0,0,.3);transform-origin:0 0`, "", layer);
+    const ww = 1180, bad = /error|warn|fail|denied|alert/i.test(w.title);
+    const box = el("div", `position:absolute;left:${k * 110}px;top:0;width:${ww}px;background:#c0c0c0;${bevel}box-shadow:10px 12px 0 rgba(0,0,0,.3);transform-origin:0 0`, "", stack);
+    boxes.push(box);
     el("div", "background:linear-gradient(90deg,#000080,#1084d0);color:#fff;font:700 28px Inter;padding:8px 12px", esc(w.title), box);
     const body = el("div", "display:flex;gap:28px;padding:30px 36px 20px;align-items:flex-start", "", box);
     el("div", `flex:none;width:76px;height:76px;border-radius:50%;background:${bad ? "#d11a2a" : "#1e6fd9"};color:#fff;font:900 54px/76px Inter;text-align:center`, bad ? "×" : "i", body);
@@ -1690,6 +1699,10 @@ function buildDesktop(b, i) {
     if (w.button) el("div", `margin:6px auto 26px;width:200px;text-align:center;background:#c0c0c0;${bevel}font:700 28px Inter;padding:8px 0`, esc(w.button), box);
     UPDATES.push(t => { const u = clamp((t - w.at) / .22); box.style.opacity = u > 0 ? 1 : 0; box.style.transform = `scale(${.85 + .15 * ease(u)})`; });
   });
+  const GAP = 34, top = 60, room = H - 64 - 40 - top;   // between the top margin and the taskbar
+  let y = 0; boxes.forEach(bx => { bx.style.top = y + "px"; y += bx.offsetHeight + GAP; });
+  const tall = y - GAP, wide = 1180 + 110 * (boxes.length - 1) + 12, sc = Math.min(1, room / tall, (W - 200 - 60) / wide);
+  stack.style.left = Math.max(200, (W - wide * sc) / 2 + 60) + "px"; stack.style.top = top + "px"; stack.style.transform = `scale(${sc})`;
   el("div", `position:absolute;left:0;right:0;bottom:0;height:64px;background:#c0c0c0;border-top:3px solid #fff`, "", layer);
   el("div", `position:absolute;left:10px;bottom:9px;padding:6px 20px;background:#c0c0c0;${bevel}font:900 28px Inter`, "Start", layer);
   const clock = el("div", `position:absolute;right:12px;bottom:9px;padding:6px 18px;border:3px solid;border-color:#404040 #fff #fff #404040;font:600 26px Inter`, "9:41 AM", layer);

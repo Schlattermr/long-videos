@@ -724,7 +724,7 @@ def choose_variety(out: dict, slug: str) -> None:
     for key, options in (("format", variety.FORMATS), ("delivery", variety.DELIVERY), ("hook_type", variety.HOOKS),
                          ("intro_type", variety.INTRO_EXTRAS), ("ending_type", variety.ENDINGS)):
         free = variety.allowed(options, key, slug)
-        if out.get(key) not in options:
+        if out.get(key) not in free:   # invalid, or one of the last episodes' picks: choose a fresh one
             names = sorted(free)
             out[key] = names[variety._h(slug, key) % len(names)]
     chs = out.get("chapters") or []
