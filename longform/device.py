@@ -137,9 +137,9 @@ def quiet_spans(video: Path, x: int, y: int, w: int, h: int, step: float = .25) 
     anything a check has passed."""
     import numpy as np
     sw, sh = 88, 50
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-an", "-vf",
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(video), "-an", "-vf",
                           f"fps={1 / step},crop={w}:{h}:{x}:{y},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"],
-                         capture_output=True, check=True).stdout
+                         capture_output=True, check=True, timeout=600).stdout
     frames = np.frombuffer(raw, np.uint8).reshape(-1, sh, sw).astype(np.float32)
     out, start = [], None
     for k, f in enumerate(frames):
@@ -224,8 +224,9 @@ def apply(ep: Episode, video: Path, audio: Path, final: Path, enc: list) -> bool
     if not spec:
         return False
     inputs, graph, label = spec
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), *inputs, "-i", str(audio), "-filter_complex", graph,
+    # progress every 30 s so a slow encode shows in the log; a stuck one is killed and the caller joins without the device
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-stats_period", "30", "-stats", "-y", "-i", str(video), *inputs, "-i", str(audio), "-filter_complex", graph,
                     "-map", f"[{label}]", "-map", f"{len(inputs) // 8 + 1}:a", *[a for a in enc if a != "-an"],   # -an drops the mapped audio
                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(final)],
-                   check=True, timeout=1200)   # a stuck encode falls back to the plain join (the caller catches it)
+                   check=True, timeout=900)
     return True
