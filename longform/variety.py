@@ -356,13 +356,14 @@ def graphic_to_board(shot: dict, say: str) -> dict:
     from . import shots
     k, items = shot.get("kind"), []
     if k == "timeline":
-        ev = [[str(e.get("date", "")), str(e.get("text", ""))] for e in shots._dicts(shot.get("events"))][:6]
-        if len(ev) >= 2:
+        ev = [[str(e.get("date", "")), str(e.get("text", ""))] for e in shots._dicts(shot.get("events"))]
+        ev = ev if len(ev) <= 6 else []
+        if 2 <= len(ev) == len(shots._dicts(shot.get("events"))):   # never cut short: a longer one stays a graphic
             items.append({"type": "timeline", "events": ev})
     elif k == "chart":
         pts = [[str(p.get("label", "")), p.get("value")] for p in shots._dicts(shot.get("points")) if shots.num(p.get("value"), None) is not None]
-        if len(pts) >= 2:
-            items.append({"type": "chart", "title": shot.get("title", ""), "points": pts[:8],
+        if 2 <= len(pts) <= 8 and len(pts) == len(shots._dicts(shot.get("points"))) and not shot.get("notes"):   # its notes would be lost
+            items.append({"type": "chart", "title": shot.get("title", ""), "points": pts,
                           "prefix": shot.get("prefix", ""), "suffix": shot.get("suffix", "")})
     if items:
         return {"kind": "board", "items": items}
@@ -370,6 +371,25 @@ def graphic_to_board(shot: dict, say: str) -> dict:
     if title:
         return {"kind": "board", "items": [{"type": "note", "text": title}]}
     return shots.fallback({"kind": "board"}, say, {})
+
+
+def _as_note(it: dict) -> str:
+    """A board item's whole content as a note's text, or '' when a note would lose some of it (a list's rows, a
+    compare's sides, a chart's points): those are kept as they are. A number keeps its figure and its label."""
+    from . import shots
+    t = it.get("type")
+    if t == "number":
+        v = shots.num(it.get("value"), None)
+        if v is None:
+            return ""
+        d = int(shots.num(it.get("decimals"), 0) or 0)
+        fig = f"{it.get('prefix', '')}{v:,.{d}f}{it.get('suffix', '')}"
+        text = f"{fig}: {it['label']}" if it.get("label") else fig
+        return text if len(text) <= 60 else ""
+    if t in ("sticky", "stamp", "strike", "article"):
+        text = shots._text_of(it)
+        return text if text and len(text) <= 60 else ""
+    return ""
 
 
 def enforce(shot: dict, script: dict, say: str, notes: list) -> dict:
@@ -385,20 +405,23 @@ def enforce(shot: dict, script: dict, say: str, notes: list) -> dict:
     if k in shots.GRAPHIC_KINDS:
         if k in f["graphics"]:
             return shot
+        board = graphic_to_board(shot, say)
+        if not any(it.get("type") in ("timeline", "chart") for it in board.get("items") or []):
+            return shot   # only a timeline or chart keeps its data on the board: a flow, map or stack would become a bare title
         notes.append(f"format {script['format']}: {k} -> board")
-        return graphic_to_board(shot, say)
+        return board
     if k in ("scene",) + MEDIA_KINDS + ("footage",):
         return shot
     keep = ALWAYS_ITEMS | set(f["items"])
     items, changed = [], False
     for it in shot.get("items") or []:
         if isinstance(it, dict) and it.get("type") not in keep:
-            changed = True
-            text = shots._text_of(it) or shots._short(it.get("label") or it.get("title"), 60)
-            notes.append(f"format {script['format']}: {it.get('type')} -> {'note' if text else 'dropped'}")
-            if text:
-                items.append({"type": "note", "text": shots._short(text, 60), **{x: it[x] for x in ("on", "at") if x in it}})
-            continue
+            text = _as_note(it)
+            if text:   # only an item whose whole content fits a note is turned into one; anything else stays as it is
+                changed = True
+                notes.append(f"format {script['format']}: {it.get('type')} -> note")
+                items.append({"type": "note", "text": text, **{x: it[x] for x in ("on", "at") if x in it}})
+                continue
         items.append(it)
     return {**shot, "items": items} if changed and items else shot
 

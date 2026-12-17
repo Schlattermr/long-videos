@@ -1031,6 +1031,7 @@ function buildStack(b, i) {
   const vmax = Math.max(...all.map(s => +s.value)), vmin = Math.min(...all.map(s => +s.value));
   const tiny = vmin / vmax * (H - 340 - top) < 10;   // the small pile needs a footnote under it
   const n = all.length, FLOOR = H - (tiny ? 210 : 150), MAXH = FLOOR - top - 190, SWD = Math.min(300, 1100 / n), DEP = 46;
+  let labBottom = 0;
   const svg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
   const defs = svgEl("defs", {}, svg);
   const edge = svgEl("pattern", { id: `bills${i}`, width: 40, height: 7, patternUnits: "userSpaceOnUse" }, defs);
@@ -1050,6 +1051,8 @@ function buildStack(b, i) {
     const topP = svgEl("path", { fill: "#d9ead0", stroke: "#5f7f50", "stroke-width": 2 }, g);
     const topIn = svgEl("path", { fill: "none", stroke: "#86a874", "stroke-width": 2.5 }, g);
     const lab = el("div", `position:absolute;left:${x - 40}px;top:${FLOOR + 30}px;width:${SWD + DEP + 80}px;text-align:center;font-family:Inter;font-weight:800;font-size:32px;color:${SURF_INK};line-height:1.1`, esc(s.label), view);
+    for (let fs = 30; lab.offsetHeight > 75 && fs >= 22; fs -= 2) lab.style.fontSize = fs + "px";   // two lines at most
+    labBottom = Math.max(labBottom, FLOOR + 30 + lab.offsetHeight);
     fit(lab, 32, 22, SWD + DEP + 80, 90);
     const val = el("div", `position:absolute;background:url(assets/paper.jpg) 0 0/300px;color:${INK};font-family:Anton;font-size:58px;padding:6px 20px 8px;white-space:nowrap;
       filter:drop-shadow(0 8px 8px rgba(0,0,0,.35))`, "", view);
@@ -1099,7 +1102,8 @@ function buildStack(b, i) {
     }
   }
   const EV = real.map(p => [p.s.at + .2, p.x + SWD / 2, (p.top + FLOOR) / 2, 1.06]);
-  camera(b, view, EV, [W / (n + 1) - SWD, top + 20, W * n / (n + 1) + SWD, FLOOR + 110], top);
+  // the framing takes in the labels under the piles whole (with room for the slow push), never cutting one off
+  camera(b, view, EV, [W / (n + 1) - SWD, top + 20, W * n / (n + 1) + SWD, Math.max(FLOOR + 110, labBottom + 70)], top);
 }
 
 // ---------------------------------------------------------------- documents: a typed page
@@ -1641,7 +1645,10 @@ function buildThread(b, i) {
         [...r.dots.children].forEach((d, j) => d.style.transform = `translateY(${typing ? -7 * Math.max(0, Math.sin((t * 9) - j * .9)) : 0}px)`);
       }
     });
-    col.style.transform = `translateY(${-Math.max(0, seen + 24 - FH)}px)`;
+    // the feed scrolls up smoothly as each message lands (a jump read as the picture skipping)
+    let off = 0;
+    rows.forEach(r => { const goal = Math.max(0, r.bottom + 24 - FH); off += (goal - off) * ease(clamp((t - r.m.at) / .35)); });
+    col.style.transform = `translateY(${-off}px)`;
   });
 }
 function buildBroadcast(b, i) {

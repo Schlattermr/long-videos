@@ -30,6 +30,16 @@ def _rgb(hexcolor: str) -> tuple:
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
+def _fit(d, text: str, path: Path, size: int, width: int):
+    """The font at the largest size up to `size` that fits `text` in `width` pixels (never cut off at the edge)."""
+    while size > 12:
+        f = ImageFont.truetype(str(path), size)
+        if d.textlength(text, font=f) <= width:
+            return f
+        size -= 2
+    return ImageFont.truetype(str(path), size)
+
+
 def draw(kind: str, label: str, level: float, text: str, accent: str, out: Path) -> Path:
     """One state of the device as a transparent PNG (SIZE)."""
     w, h = SIZE
@@ -38,17 +48,15 @@ def draw(kind: str, label: str, level: float, text: str, accent: str, out: Path)
     ink, paper = (29, 27, 25, 255), (244, 239, 230, 240)
     a = _rgb(accent) + (255,)
     d.rounded_rectangle([0, 0, w - 1, h - 1], radius=22, fill=paper, outline=ink, width=4)
-    f_label = ImageFont.truetype(str(FONT), 26)
-    f_big = ImageFont.truetype(str(HEAD), 74)
-    f_mid = ImageFont.truetype(str(HEAD), 46)
-    d.text((24, 16), (label or "").upper()[:22], font=f_label, fill=(90, 84, 74, 255))
+    lab = (label or "").upper()[:22]
+    d.text((24, 16), lab, font=_fit(d, lab, FONT, 26, w - 48), fill=(90, 84, 74, 255))
     if kind == "meter":
         x0, y0, x1, y1 = 24, 78, w - 24, 122
         d.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(214, 207, 192, 255), outline=ink, width=3)
         fill = int((x1 - x0 - 8) * max(0.0, min(1.0, level)))
         if fill > 8:
             d.rounded_rectangle([x0 + 4, y0 + 4, x0 + 4 + fill, y1 - 4], radius=9, fill=a)
-        d.text((24, 142), text, font=f_big, fill=ink)
+        d.text((24, 142), text, font=_fit(d, text, HEAD, 74, w - 48), fill=ink)
     elif kind == "clock":
         cx, cy, r = 92, 142, 78
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 255), outline=ink, width=5)
@@ -60,7 +68,7 @@ def draw(kind: str, label: str, level: float, text: str, accent: str, out: Path)
             ang = frac * 2 * math.pi
             d.line([cx, cy, cx + math.sin(ang) * length, cy - math.cos(ang) * length], fill=col, width=width)
         d.ellipse([cx - 7, cy - 7, cx + 7, cy + 7], fill=ink)
-        d.text((196, 118), text, font=f_mid if len(text) > 7 else f_big, fill=ink)
+        d.text((196, 118), text, font=_fit(d, text, HEAD, 46 if len(text) > 7 else 74, w - 196 - 20), fill=ink)
     elif kind == "jar":
         jx0, jy0, jx1, jy1 = 36, 70, 156, 232
         d.rounded_rectangle([jx0, jy0, jx1, jy1], radius=22, fill=(235, 242, 245, 200), outline=ink, width=4)
@@ -71,9 +79,9 @@ def draw(kind: str, label: str, level: float, text: str, accent: str, out: Path)
                 y = jy1 - 22 - rr * 20
                 d.ellipse([x - 16, y - 9, x + 16, y + 9], fill=a, outline=ink, width=2)
         d.rectangle([jx0 + 12, jy0 - 14, jx1 - 12, jy0 + 2], fill=ink)
-        d.text((176, 118), text, font=f_mid if len(text) > 7 else f_big, fill=ink)
+        d.text((176, 118), text, font=_fit(d, text, HEAD, 46 if len(text) > 7 else 74, w - 176 - 20), fill=ink)
     else:   # counter
-        d.text((24, 84), text, font=f_big if len(text) <= 8 else f_mid, fill=ink)
+        d.text((24, 84), text, font=_fit(d, text, HEAD, 74 if len(text) <= 8 else 46, w - 48), fill=ink)
         n = max(1, int(round(level * 10)))
         for k in range(10):
             d.rectangle([24 + k * 40, 192, 24 + k * 40 + 30, 208], fill=a if k < n else (214, 207, 192, 255), outline=ink, width=2)

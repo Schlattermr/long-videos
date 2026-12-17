@@ -60,12 +60,12 @@ def test_era_filters_run(tmp_path, era):
 def test_enforce_moves_a_disallowed_graphic_to_the_board():
     s = {"format": "one_object"}
     fmt = variety.FORMATS["one_object"]
-    bad = next((g for g in ("chart", "map", "timeline", "versus", "flow") if g not in fmt["graphics"]), None)
-    if bad is None:
-        pytest.skip("format allows every graphic")
+    if "chart" in fmt["graphics"]:
+        pytest.skip("format allows charts")
     notes = []
-    out = variety.enforce({"kind": bad, "say": "x"}, s, "Some narration here.", notes)
-    assert out["kind"] != bad
+    chart = {"kind": "chart", "title": "Fuel", "points": [{"label": "2012", "value": 3}, {"label": "2013", "value": 4}]}
+    out = variety.enforce(chart, s, "Some narration here.", notes)
+    assert out["kind"] == "board" and out["items"][0]["type"] == "chart" and len(out["items"][0]["points"]) == 2
 
 
 def test_vary_scene_is_seeded():
@@ -196,3 +196,21 @@ def test_vary_scene_keeps_walkers_and_calm_poses():
     assert out["cast"][0]["pose"] == "walk"
     assert out["cast"][1]["pose"] in variety.POSES_MORE
     assert not {"shocked", "head_in_hands", "arms_up", "shrug", "hands_hips"} & set(variety.POSES_MORE)
+
+
+def test_format_never_loses_content():
+    s = {"format": "case_file", "chapters": [{}]}   # case_file has no number items and no flow/stack graphics
+    notes = []
+    shot = {"kind": "board", "items": [{"type": "number", "value": 4.56, "prefix": "$", "decimals": 2, "label": "a gallon"},
+                                       {"type": "list", "title": "x", "items": ["a", "b"]}]}
+    out = variety.enforce(shot, s, "", notes)
+    assert out["items"][0] == {"type": "note", "text": "$4.56: a gallon"}
+    assert out["items"][1]["type"] == "list"   # rows would be lost in a note: kept
+    flow = {"kind": "flow", "title": "How", "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], "links": []}
+    if "flow" not in variety.FORMATS["case_file"]["graphics"]:
+        assert variety.enforce(flow, s, "", []) is flow
+    long_chart = {"kind": "chart", "title": "t", "points": [{"label": str(y), "value": y} for y in range(10)]}
+    noted = {"kind": "chart", "title": "t", "points": [{"label": "a", "value": 1}, {"label": "b", "value": 2}], "notes": [{"point": 1, "text": "x"}]}
+    if "chart" not in variety.FORMATS["case_file"]["graphics"]:
+        assert variety.enforce(long_chart, s, "", []) is long_chart
+        assert variety.enforce(noted, s, "", []) is noted
