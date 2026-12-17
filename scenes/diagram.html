@@ -1697,7 +1697,12 @@ function buildDesktop(b, i) {
   // above the taskbar the whole stack is scaled down to fit
   const stack = el("div", "position:absolute;left:0;top:0;transform-origin:0 0", "", layer);
   const boxes = [];
-  wins.forEach((w, k) => {
+  // laid out from every window the run of beats will show, so a window already open never moves or shrinks
+  // when the next line opens another one
+  const wid = w => w.title + "|" + (w.lines ?? []).join("/");
+  const mine = new Map(wins.map(w => [wid(w), w]));
+  union(i, "windows", wid).forEach((w0, k) => {
+    const w = mine.get(wid(w0)) ?? { ...w0, at: 1e9 };   // (not in this beat: its place is kept, empty)
     const ww = 1180, bad = /error|warn|fail|denied|alert/i.test(w.title);
     const box = el("div", `position:absolute;left:${k * 110}px;top:0;width:${ww}px;background:#c0c0c0;${bevel}box-shadow:10px 12px 0 rgba(0,0,0,.3);transform-origin:0 0`, "", stack);
     boxes.push(box);
@@ -1718,8 +1723,10 @@ function buildDesktop(b, i) {
   UPDATES.push(t => { clock.textContent = "9:" + String(41 + Math.floor(t / 6)).padStart(2, "0") + " AM"; });
 }
 function buildComic(b, i) {
-  const panels = b.panels ?? [];
-  if (!panels.length) return captionOnly(b, i);
+  if (!(b.panels ?? []).length) return captionOnly(b, i);
+  // the page's grid is made from every panel the run of beats will show: a panel already drawn never moves
+  const pid = p => p.caption + "|" + p.balloon, mine = new Map(b.panels.map(p => [pid(p), p]));
+  const panels = union(i, "panels", pid).map(p => mine.get(pid(p)) ?? { ...p, at: 1e9 });
   const layer = mediaLayer(b, i, "#f6edd6");
   const n = panels.length, cols = n <= 3 ? n : 2, rows = Math.ceil(n / cols), gap = 36, m = 70;
   const pw = (W - 2 * m - gap * (cols - 1)) / cols, ph = (H - 2 * m - gap * (rows - 1)) / rows;

@@ -200,9 +200,13 @@ def overlay_args(ep: Episode, video: Path) -> tuple | None:
         png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), str(st.get("text", "")), accent, folder / f"stop{k}.png")
         for pa, pb in _shown(a, b, hide, quiet):
             # every appearance fades in and out in full: never a cut on or off
-            inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(png)]
+            # (each appearance is a still that lasts only as long as it is shown, moved to its time: one looping for the
+            # whole episode per appearance made the final encode several times slower)
+            dur = pb - pa
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(png)]
             n += 1
-            chain += (f"[{n}:v]format=rgba,fade=t=in:st={pa:.3f}:d={FADE}:alpha=1,fade=t=out:st={pb - FADE:.3f}:d={FADE}:alpha=1[d{n}];"
+            chain += (f"[{n}:v]format=rgba,fade=t=in:st=0:d={FADE}:alpha=1,fade=t=out:st={dur - FADE:.3f}:d={FADE}:alpha=1,"
+                      f"setpts=PTS-STARTPTS+{pa:.3f}/TB[d{n}];"
                       f"[{label}][d{n}]overlay=x={px}:y={py}:enable='between(t,{pa:.3f},{pb:.3f})':eof_action=pass[v{n}];")
             label = f"v{n}"
     if not n:
@@ -219,6 +223,6 @@ def apply(ep: Episode, video: Path, audio: Path, final: Path, enc: list) -> bool
         return False
     inputs, graph, label = spec
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), *inputs, "-i", str(audio), "-filter_complex", graph,
-                    "-map", f"[{label}]", "-map", f"{len(inputs) // 6 + 1}:a", *enc, "-c:a", "aac", "-b:a", "192k",
+                    "-map", f"[{label}]", "-map", f"{len(inputs) // 8 + 1}:a", *enc, "-c:a", "aac", "-b:a", "192k",
                     "-movflags", "+faststart", "-shortest", str(final)], check=True)
     return True

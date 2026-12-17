@@ -1239,11 +1239,26 @@ def _timed(items: list, shot_items: list, clk, late, need: float, first: float =
         last = x["at"]
 
 
+def _carry_media(b: dict, prev: dict | None, key: str, start: float, ident) -> None:
+    """A media beat right after one of its kind (the same phone, the same desktop, the same comic page): what was
+    already on screen stays, already there, and the new pieces arrive after it. Each beat drawing only its own
+    pieces made the messages, windows and panels vanish at every line and new ones appear in their place."""
+    if not prev:
+        return
+    old = [dict(x, at=round(start - 5, 3)) for x in prev.get(key) or []]
+    seen = {ident(x) for x in old}
+    b[key] = old + [x for x in b[key] if ident(x) not in seen]
+    b["cut"] = True
+
+
 def _thread_data(ep, bid, shot, b, clk, late, prev, files):
     msgs = [dict(m) for m in shot.get("messages") or []]
     b.update(contact=str(shot.get("contact") or ""), messages=[{"from": m.get("from", ""), "me": bool(m.get("me")),
                                                                    "text": m["text"]} for m in msgs])
     _timed(b["messages"], msgs, clk, late, 1.4)
+    if prev and (not b["contact"] or not prev.get("contact") or prev["contact"] == b["contact"]):   # the same phone
+        b["contact"] = b["contact"] or prev.get("contact", "")
+        _carry_media(b, prev, "messages", clk.start, lambda m: (m["from"], m["me"], m["text"]))   # (old ones scroll up)
 
 
 def _broadcast_data(ep, bid, shot, b, clk, late, prev, files):
@@ -1251,6 +1266,15 @@ def _broadcast_data(ep, bid, shot, b, clk, late, prev, files):
     b.update(channel=str(shot.get("channel") or "NEWS"), anchor=str(shot.get("anchor") or ""), ticker=list(shot.get("ticker") or []),
              headline=str(shot.get("headline") or ""), lines=[{"text": x["text"]} for x in lines])
     _timed(b["lines"], lines, clk, late, 1.6, first=.3)
+    if prev:   # the same broadcast goes on: its channel, anchor, ticker and headline stay unless this line changes them,
+        # and the chyron keeps the last line until the next one lands (it dropped out and slid back in at every cut)
+        b["channel"] = prev.get("channel") or b["channel"]
+        b["anchor"] = b["anchor"] or prev.get("anchor", "")
+        b["ticker"] = b["ticker"] or list(prev.get("ticker") or [])
+        b["headline"] = b["headline"] or prev.get("headline", "")
+        if prev.get("lines"):
+            b["lines"] = [dict(prev["lines"][-1], at=round(clk.start - 5, 3))] + [x for x in b["lines"] if x["text"] != prev["lines"][-1]["text"]]
+        b["cut"] = True
 
 
 def _desktop_data(ep, bid, shot, b, clk, late, prev, files):
@@ -1258,12 +1282,16 @@ def _desktop_data(ep, bid, shot, b, clk, late, prev, files):
     b.update(os=str(shot.get("os") or "win98"), windows=[{"title": w["title"], "lines": w.get("lines") or [],
                                                            "button": w.get("button", "")} for w in wins])
     _timed(b["windows"], wins, clk, late, 1.6, first=.4)
+    _carry_media(b, prev, "windows", clk.start, lambda w: (w["title"], tuple(w["lines"])))
 
 
 def _comic_data(ep, bid, shot, b, clk, late, prev, files):
     panels = [dict(x) for x in shot.get("panels") or []]
     b.update(panels=[{"caption": x.get("caption", ""), "balloon": x.get("balloon", ""), "icon": x.get("icon", "")} for x in panels])
     _timed(b["panels"], panels, clk, late, 1.5, first=.4)
+    # the page fills up to four panels; a beat that would go past that turns to a new page (a fade, not a blink)
+    if prev and len(prev.get("panels") or []) + len(b["panels"]) <= 4:
+        _carry_media(b, prev, "panels", clk.start, lambda x: (x["caption"], x["balloon"]))
 
 
 GRAPHIC_DATA = {"thread": _thread_data, "broadcast": _broadcast_data, "desktop": _desktop_data, "comic": _comic_data, "timeline": _timeline_data, "chart": _chart_data, "web": _web_data, "stack": _stack_data, "document": _document_data,

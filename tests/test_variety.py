@@ -222,3 +222,25 @@ def test_badge_text_is_never_cut_mid_word():
     for t in ("REFINERY LOSSES SO FAR AND MORE", "a very long label of words here"):
         out = _badge_text(t, 22)
         assert len(out) <= 22 and t.startswith(out)
+
+
+def test_media_beats_keep_what_is_on_screen():
+    from types import SimpleNamespace
+    from longform import segments as sg
+    clk = SimpleNamespace(start=10.0)
+    late = lambda t, need: t
+    prev = {"kind": "thread", "contact": "Ed", "messages": [{"from": "CFO", "me": False, "text": "one", "at": 5.0}]}
+    b = {"kind": "thread"}
+    sg._thread_data(None, "x", {"contact": "Ed", "messages": [{"from": "Ed", "me": True, "text": "two", "_at": 11}]}, b, clk, late, prev, {})
+    assert [m["text"] for m in b["messages"]] == ["one", "two"] and b["messages"][0]["at"] < 10 and b["cut"]
+    other = {"kind": "thread"}   # someone else's phone: a new screen
+    sg._thread_data(None, "x", {"contact": "Ann", "messages": [{"text": "hi"}]}, other, clk, late, prev, {})
+    assert [m["text"] for m in other["messages"]] == ["hi"] and not other.get("cut")
+    pb = {"kind": "broadcast", "channel": "NEWS", "headline": "H", "ticker": ["t"], "anchor": "", "lines": [{"text": "a", "at": 3}]}
+    nb = {"kind": "broadcast"}
+    sg._broadcast_data(None, "x", {"lines": [{"text": "b"}]}, nb, clk, late, pb, {})
+    assert [x["text"] for x in nb["lines"]] == ["a", "b"] and nb["headline"] == "H" and nb["ticker"] == ["t"]
+    pc = {"kind": "comic", "panels": [{"caption": "1", "balloon": "", "icon": "", "at": 2}] * 1}
+    nc = {"kind": "comic"}
+    sg._comic_data(None, "x", {"panels": [{"caption": "2"}]}, nc, clk, late, pc, {})
+    assert [p["caption"] for p in nc["panels"]] == ["1", "2"]
