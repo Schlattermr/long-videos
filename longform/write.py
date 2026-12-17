@@ -585,14 +585,15 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"music_mood":"the music under this chapter, one of: ' + "; ".join(f"{k} ({v})" for k, v in MUSIC_MOODS.items()) + '. Chapters that share a mood share one track, so change it only when the story\'s feeling really changes",'
                 '"facts":["f1"],"sets":["office","street"]}]}')
         out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True)
-        why = fingerprint.too_close_plan(out, _done())
+        others = [e for e in _done() if e.get("slug") != ep.slug]   # a redo of this episode is not a repeat
+        why = fingerprint.too_close_plan(out, others)
         if why:   # a plan that repeats the last episode's choices is sent back once
             print(f"  plan too close to a recent episode: {why}; planning again", flush=True)
             try:
                 again = llm.ask_json(SCRIPT_SYSTEM, user + f"\n\nYour plan was sent back: {why}. Plan the episode again and "
                                      "choose differently there (format, delivery, hook type, intro and ending types), "
                                      "everything else as before. Same JSON shape.", max_tokens=24000, plan=True)
-                if again.get("chapters") and not fingerprint.too_close_plan(again, _done()):
+                if again.get("chapters") and not fingerprint.too_close_plan(again, others):
                     out = again
                 else:
                     print("  the second plan was no better; keeping the first", flush=True)
