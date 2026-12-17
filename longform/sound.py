@@ -53,17 +53,19 @@ def _recorded() -> dict:
     return out
 
 
-def sfx_track(events: list, seconds: float, out: Path) -> Path:
+def sfx_track(events: list, seconds: float, out: Path, palette: dict = None) -> Path:
     """A stereo WAV of every effect at its time. Whooshes pan across, the rest sit near the centre."""
     rec = _recorded()
-    used = {}
+    palette = palette or {}
+    used = {k: palette.get("offset", 0) for k in rec}   # each folder starts on this episode's file
+    gain = palette.get("gain") or {}
     n = int(seconds * SR) + SR
     L, R = np.zeros(n), np.zeros(n)
     rng = np.random.default_rng(3)
     for t, kind in events:
         if kind not in rec:   # no recording for this effect: silence
             continue
-        x = rec[kind][used.get(kind, 0) % len(rec[kind])]   # the folder's files in turn
+        x = rec[kind][used.get(kind, 0) % len(rec[kind])] * gain.get(kind, 1.0)   # the folder's files in turn
         used[kind] = used.get(kind, 0) + 1
         i = max(0, int(t * SR))
         if i >= n:

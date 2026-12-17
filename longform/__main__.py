@@ -16,7 +16,7 @@ import sys
 import time
 from datetime import date
 
-from . import channel_stats, cinema, competition, humanize, looks, shots, visual_check, voice_check, media, package, render, scenes, voice, write
+from . import channel_stats, cinema, competition, fingerprint, humanize, looks, shots, visual_check, voice_check, media, package, render, scenes, voice, write
 from .config import STATE
 from .episode import Episode, slugify
 
@@ -26,10 +26,17 @@ def record(ep: Episode, meta: dict):
     p.parent.mkdir(parents=True, exist_ok=True)
     done = json.loads(p.read_text()) if p.exists() else []
     topic = ep.load("topic.json")["topic"] if ep.has("topic.json") else meta["title"]
+    script = ep.load("script.json")
+    look_name = looks.look_for(ep.slug, script)["name"]
+    fp = fingerprint.of(script)   # measured on the finished script, with the look it really got
+    fp["choices"]["look"] = look_name
+    dev = script.get("device") if isinstance(script.get("device"), dict) else {}
     done = [d for d in done if d["slug"] != ep.slug] + [
         {"slug": ep.slug, "topic": topic, "title": meta["title"], "date": date.today().isoformat(),
-         "seconds": meta["seconds"], "look": looks.look_for(ep.slug, ep.load("script.json"))["name"],
-         "structure": ep.load("script.json").get("structure", "")}]
+         "seconds": meta["seconds"], "look": look_name, "structure": script.get("structure", ""),
+         "format": script.get("format", ""), "delivery": script.get("delivery", ""), "hook_type": script.get("hook_type", ""),
+         "intro_type": script.get("intro_type", ""), "ending_type": script.get("ending_type", ""),
+         "device": dev.get("kind", ""), "media": script.get("media") or [], "fingerprint": fp}]
     p.write_text(json.dumps(done, indent=1, ensure_ascii=False))
     cinema.remember(ep)   # the 3D shots it used, so later episodes design different ones
     # The narration with its times, kept privately (STATE is committed to the private repository),

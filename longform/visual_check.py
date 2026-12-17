@@ -47,7 +47,7 @@ SYSTEMIC = 0.4      # this share of frames seriously broken means a renderer fau
 # Repairs get a time budget (on a render machine, on top of its first render): each round takes the
 # beats (serious first) whose segments fit what is left.
 REPAIR_MINUTES = float(os.getenv("VISUAL_REPAIR_MINUTES", "45"))
-RENDER_COST = {"scene": 60.0, "board": 3.0, "diagram": 3.0}   # render seconds per second of video on a 4-core runner (scenes: ~28 flat, ~2.4x that with shallow focus on most shots)
+RENDER_COST = {"scene": 60.0, "board": 3.0, "diagram": 3.0, "footage": 2.0}   # render seconds per second of video on a 4-core runner (scenes: ~28 flat, ~2.4x that with shallow focus on most shots)
 RANK = {None: 0, "minor": 1, "serious": 2}
 # What kind of fault a finding is, so the faults that keep coming back can be counted across episodes
 # (state/repair_history.json) and fixed once in the renderers instead of repaired every run.

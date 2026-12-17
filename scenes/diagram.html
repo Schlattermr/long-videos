@@ -4,7 +4,7 @@
   longform/segments.py fills in __DATA__:
     {duration, colors: {bg, panel, ink, muted, accent, line, land, border, ocean, grid},
      rotate (the map's centre longitude), world (TopoJSON countries, only when there is a map),
-     beats: [{start, end, kind: "flow" | "map" | "timeline" | "chart" | "web" | "stack" | "document", title, title_at,
+     beats: [{start, end, kind: "flow" | "map" | "timeline" | "chart" | "web" | "stack" | "document" | ... | "thread" | "broadcast" | "desktop" | "comic", title, title_at,
               nodes: [{id, label, value, icon, at}], links: [{from, to, amount, label, at}], highlight: {id, at},
               cut (a flow building on the one before it: no fade),
               places: [{label, value, lat, lon, at}], routes: [{from, to, label, at}] (place indexes),
@@ -20,7 +20,9 @@
               heading, source, lines: [{text, clause}], lens_at, clause_at   (fineprint)
               left, right, points: [{side, text, at}], verdict: {text, at}   (versus)
               rungs: [{label, icon, value, at}], amount: {value, text, label, unit, icon, count, at}   (scale)
-              zones: [{id, label, x, y, w, h, at}], arrows: [{from, to, label, at}], notes: [{zone, text, at}], highlight: {id, at}   (blueprint)}]}
+              zones: [{id, label, x, y, w, h, at}], arrows: [{from, to, label, at}], notes: [{zone, text, at}], highlight: {id, at}   (blueprint)
+              contact, messages: [{from, me, text, at}]   (thread)   channel, anchor, ticker, headline, lines: [{text, at}]   (broadcast)
+              os, windows: [{title, lines, button, at}]   (desktop)   panels: [{caption, balloon, icon, at}]   (comic)}]}
   Everything is drawn from the time alone (update(t)), so any frame renders the same on its own.
 -->
 <html lang="en">
@@ -1599,8 +1601,124 @@ function buildBlueprint(b, i) {
   camera(b, view, EV, [BX, BY, BX + BWD, BY + BHT], top);
 }
 
+// ---------------------------------------------------------------- other media: a chapter told as a phone thread, a news broadcast,
+// a retro desktop or a comic strip (variety.MEDIA). Full screen, no board under it; each beat is its own screen.
+function mediaLayer(b, i, bg) {
+  const layer = el("div", `position:absolute;inset:0;overflow:hidden;background:${bg}`);
+  UPDATES.push(t => { const s = shown(b, i, t); layer.style.opacity = s; layer.style.visibility = s > 0 ? "visible" : "hidden"; });
+  return layer;
+}
+function buildThread(b, i) {
+  const msgs = b.messages ?? [];
+  if (!msgs.length) return captionOnly(b, i);
+  const layer = mediaLayer(b, i, "radial-gradient(circle at 50% 35%, #2b3140, #0b0d12 75%)");
+  const PW = 660, PH = 980, px = (W - PW) / 2, py = (H - PH) / 2, FH = PH - 190;
+  const phone = el("div", `position:absolute;left:${px}px;top:${py}px;width:${PW}px;height:${PH}px;border-radius:70px;background:#0f1115;border:11px solid #1d2029;box-shadow:0 40px 90px rgba(0,0,0,.65);overflow:hidden`, "", layer);
+  el("div", `position:absolute;left:50%;top:14px;width:170px;height:34px;margin-left:-85px;border-radius:20px;background:#000`, "", phone);
+  el("div", `position:absolute;left:0;right:0;top:0;height:128px;background:#1a1d25;border-bottom:1px solid #2b2f3b;text-align:center;font:700 32px Inter;color:#f1f3f8;padding-top:66px;box-sizing:border-box`, esc(b.contact || "Messages"), phone);
+  const feed = el("div", "position:absolute;left:0;right:0;top:140px;bottom:30px;overflow:hidden", "", phone);
+  const col = el("div", "position:absolute;left:0;right:0;top:0", "", feed);
+  let y = 24; const rows = [];
+  msgs.forEach(m => {
+    const wrap = el("div", "position:absolute;left:26px;right:26px;top:0", "", col);
+    const side = m.me ? "right" : "left";
+    const bub = el("div", `position:absolute;${side}:0;max-width:440px;padding:16px 24px;border-radius:32px;font:500 31px/1.26 Inter;color:#fff;background:${m.me ? "#2f7cf6" : "#2c303c"};transform-origin:${m.me ? "100%" : "0"} 100%`,
+      (!m.me && m.from ? `<div style="font:700 21px Inter;opacity:.65;margin-bottom:5px">${esc(m.from)}</div>` : "") + esc(m.text), wrap);
+    const dots = m.me ? null : el("div", `position:absolute;left:0;padding:22px 26px;border-radius:32px;background:#2c303c;display:flex;gap:9px`,
+      [0, 1, 2].map(() => `<span style="width:13px;height:13px;border-radius:50%;background:#9aa1b4;display:block"></span>`).join(""), wrap);
+    const h = Math.max(bub.offsetHeight, 70); wrap.style.height = h + "px"; wrap.style.top = y + "px";
+    rows.push({ m, bub, dots, bottom: y + h }); y += h + 16;
+  });
+  UPDATES.push(t => {
+    let seen = 0;
+    rows.forEach((r, k) => {
+      const u = clamp((t - r.m.at) / .3);
+      r.bub.style.opacity = u > 0 ? 1 : 0; r.bub.style.transform = `scale(${.6 + .4 * pop(u)})`;
+      if (u > 0) seen = r.bottom;
+      if (r.dots) {   // the other side is "typing" for a moment before their message lands
+        const typing = t > r.m.at - .9 && t < r.m.at;
+        r.dots.style.opacity = typing ? 1 : 0;
+        [...r.dots.children].forEach((d, j) => d.style.transform = `translateY(${typing ? -7 * Math.max(0, Math.sin((t * 9) - j * .9)) : 0}px)`);
+      }
+    });
+    col.style.transform = `translateY(${-Math.max(0, seen + 24 - FH)}px)`;
+  });
+}
+function buildBroadcast(b, i) {
+  const lines = b.lines ?? [];
+  if (!lines.length && !b.headline) return captionOnly(b, i);
+  const layer = mediaLayer(b, i, "linear-gradient(160deg, #0e2a5a 0%, #0a1733 55%, #060b1a 100%)");
+  el("div", "position:absolute;inset:0;opacity:.22;background:repeating-linear-gradient(90deg, rgba(120,170,255,.35) 0 2px, transparent 2px 120px)", "", layer);
+  el("div", "position:absolute;left:90px;top:130px;width:700px;height:760px;opacity:.5", icon("person", 700, "#9bbcf2"), layer).firstChild.setAttribute("stroke-width", "1.4");
+  const head = b.headline || (lines[0] ? lines[0].text : "");
+  const screen = el("div", `position:absolute;right:90px;top:120px;width:880px;height:520px;border-radius:14px;border:10px solid #1b2a4d;background:linear-gradient(180deg,#d6e4ff,#8fb2ee);box-shadow:0 30px 70px rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:44px;box-sizing:border-box;text-align:center;font:400 108px/1.0 Anton;color:#0a1733;text-transform:uppercase`, `<div class="hd" style="width:790px">${esc(head)}</div>`, layer);
+  fit(screen.firstChild, 120, 46, 790, 430);
+  el("div", "position:absolute;left:50px;top:44px;padding:8px 24px;background:#d11a2a;color:#fff;font:400 44px Anton;letter-spacing:.06em", "<span class='live'>● LIVE</span>", layer);
+  const live = layer.querySelector(".live");
+  el("div", "position:absolute;right:50px;top:44px;color:#cfe0ff;font:600 34px Inter", esc(b.anchor || ""), layer);
+  const chy = el("div", "position:absolute;left:0;right:0;bottom:92px;height:120px", "", layer);
+  el("div", `position:absolute;left:50px;bottom:0;width:230px;height:120px;background:#d11a2a;color:#fff;font:400 54px/120px Anton;text-align:center;letter-spacing:.04em`, esc(b.channel || "NEWS"), chy);
+  const bar = el("div", `position:absolute;left:280px;right:50px;bottom:0;height:120px;background:#f4f6fb;color:#0a1733;font:400 62px/120px Anton;padding-left:40px;white-space:nowrap;overflow:hidden;text-transform:uppercase`, "", chy);
+  const tick = el("div", "position:absolute;left:0;right:0;bottom:0;height:78px;background:#05080f;overflow:hidden;border-top:3px solid #d11a2a", "", layer);
+  const txt = (b.ticker && b.ticker.length ? b.ticker : [head]).map(x => esc(x)).join("   ◆   ");
+  const crawl = el("div", "position:absolute;top:0;white-space:nowrap;color:#fff;font:600 40px/78px Inter", txt + "   ◆   " + txt + "   ◆   " + txt, tick);
+  const cw = crawl.offsetWidth / 3;
+  UPDATES.push(t => {
+    live.style.opacity = Math.floor(t * 1.6) % 2 ? .35 : 1;
+    crawl.style.transform = `translateX(${-((t * 150) % Math.max(1, cw))}px)`;
+    let cur = null; lines.forEach(l => { if (t >= l.at) cur = l; });
+    bar.textContent = cur ? cur.text : "";
+    const u = cur ? clamp((t - cur.at) / .3) : 0;
+    chy.style.opacity = cur ? 1 : 0; chy.style.transform = `translateX(${(1 - ease(u)) * -160}px)`;
+  });
+}
+function buildDesktop(b, i) {
+  const wins = b.windows ?? [];
+  if (!wins.length) return captionOnly(b, i);
+  const layer = mediaLayer(b, i, "#008080");
+  const icons = [["My Computer", "#c0c0c0"], ["Inbox", "#e8d44d"], ["Recycle Bin", "#9ad0a4"]];
+  icons.forEach(([n, c], k) => el("div", `position:absolute;left:46px;top:${50 + k * 130}px;width:96px;text-align:center;color:#fff;font:600 20px Inter`,
+    `<div style="width:56px;height:46px;margin:0 auto 8px;background:${c};border:3px solid #fff;box-shadow:3px 3px 0 #004a4a"></div>${n}`, layer));
+  const bevel = "border:3px solid;border-color:#fff #404040 #404040 #fff;";
+  wins.forEach((w, k) => {
+    const x = 300 + k * 150, y = 120 + k * 120, ww = 980, bad = /error|warn|fail|denied|alert/i.test(w.title);
+    const box = el("div", `position:absolute;left:${x}px;top:${y}px;width:${ww}px;background:#c0c0c0;${bevel}box-shadow:10px 12px 0 rgba(0,0,0,.3);transform-origin:0 0`, "", layer);
+    el("div", "background:linear-gradient(90deg,#000080,#1084d0);color:#fff;font:700 28px Inter;padding:8px 12px", esc(w.title), box);
+    const body = el("div", "display:flex;gap:28px;padding:30px 36px 20px;align-items:flex-start", "", box);
+    el("div", `flex:none;width:76px;height:76px;border-radius:50%;background:${bad ? "#d11a2a" : "#1e6fd9"};color:#fff;font:900 54px/76px Inter;text-align:center`, bad ? "×" : "i", body);
+    el("div", "flex:1;font:400 36px/1.32 'Courier Prime';color:#000;min-height:96px", (w.lines ?? []).map(esc).join("<br>"), body);
+    if (w.button) el("div", `margin:6px auto 26px;width:200px;text-align:center;background:#c0c0c0;${bevel}font:700 28px Inter;padding:8px 0`, esc(w.button), box);
+    UPDATES.push(t => { const u = clamp((t - w.at) / .22); box.style.opacity = u > 0 ? 1 : 0; box.style.transform = `scale(${.85 + .15 * ease(u)})`; });
+  });
+  el("div", `position:absolute;left:0;right:0;bottom:0;height:64px;background:#c0c0c0;border-top:3px solid #fff`, "", layer);
+  el("div", `position:absolute;left:10px;bottom:9px;padding:6px 20px;background:#c0c0c0;${bevel}font:900 28px Inter`, "Start", layer);
+  const clock = el("div", `position:absolute;right:12px;bottom:9px;padding:6px 18px;border:3px solid;border-color:#404040 #fff #fff #404040;font:600 26px Inter`, "9:41 AM", layer);
+  UPDATES.push(t => { clock.textContent = "9:" + String(41 + Math.floor(t / 6)).padStart(2, "0") + " AM"; });
+}
+function buildComic(b, i) {
+  const panels = b.panels ?? [];
+  if (!panels.length) return captionOnly(b, i);
+  const layer = mediaLayer(b, i, "#f6edd6");
+  const n = panels.length, cols = n <= 3 ? n : 2, rows = Math.ceil(n / cols), gap = 36, m = 70;
+  const pw = (W - 2 * m - gap * (cols - 1)) / cols, ph = (H - 2 * m - gap * (rows - 1)) / rows;
+  panels.forEach((p, k) => {
+    const c = k % cols, r = Math.floor(k / cols), x = m + c * (pw + gap), y = m + r * (ph + gap);
+    const hue = [28, 205, 350, 95][k % 4];
+    const box = el("div", `position:absolute;left:${x}px;top:${y}px;width:${pw}px;height:${ph}px;box-sizing:border-box;border:9px solid #111;overflow:hidden;
+      background:radial-gradient(circle, rgba(0,0,0,.14) 2.2px, transparent 2.6px) 0 0/16px 16px, hsl(${hue} 70% 82%);transform-origin:50% 50%;box-shadow:8px 10px 0 rgba(0,0,0,.25)`, "", layer);
+    if (p.icon) el("div", `position:absolute;left:0;right:0;top:${ph * .26}px;opacity:.9`, icon(p.icon, Math.min(pw, ph) * .5, "#111"), box);
+    if (p.caption) { const cap = el("div", `position:absolute;left:0;top:0;max-width:${pw * .86}px;background:#ffd84a;border:5px solid #111;border-width:0 5px 5px 0;padding:10px 18px;font:400 ${n > 3 ? 34 : 40}px/1.1 Anton;color:#111;text-transform:uppercase`, esc(p.caption), box); }
+    if (p.balloon) {
+      const bal = el("div", `position:absolute;right:${pw * .06}px;bottom:${ph * .1}px;max-width:${pw * .56}px;background:#fff;border:6px solid #111;border-radius:34px;padding:16px 24px;font:700 ${n > 3 ? 32 : 38}px/1.12 Caveat;color:#111;text-align:center`, esc(p.balloon), box);
+      el("div", "position:absolute;left:28px;bottom:-26px;width:0;height:0;border:20px solid transparent;border-top:28px solid #111;border-bottom:0", "", bal);
+    }
+    UPDATES.push(t => { const u = clamp((t - p.at) / .28); box.style.opacity = u > 0 ? 1 : 0; box.style.transform = `scale(${.78 + .22 * pop(u)}) rotate(${(1 - pop(u)) * (k % 2 ? 4 : -4)}deg)`; });
+  });
+}
+
 const BUILD = { timeline: buildTimeline, chart: buildChart, web: buildWeb, stack: buildStack, document: buildDocument,
-  split: buildSplit, sheet: buildSheet, headlines: buildHeadlines, fineprint: buildFineprint, versus: buildVersus, scale: buildScale, blueprint: buildBlueprint };
+  split: buildSplit, sheet: buildSheet, headlines: buildHeadlines, fineprint: buildFineprint, versus: buildVersus, scale: buildScale, blueprint: buildBlueprint,
+  thread: buildThread, broadcast: buildBroadcast, desktop: buildDesktop, comic: buildComic };
 
 // ---------------------------------------------------------------- maps
 const hasMap = DATA.beats.some(b => b.kind === "map");

@@ -1,0 +1,161 @@
+"""The episode's signature device: a small element in a corner that changes at every chapter (a counter, a meter, a
+clock face or a jar of coins), drawn here with Pillow and laid over the finished picture with ffmpeg.
+
+The script's "device" is {"kind", "label", "stops": [{"chapter", "level" 0-1, "text"}]}. A stop is in force from its chapter's
+start until the next stop's chapter. It is hidden in the cold open, over chapter cards, and over the closing card.
+"""
+import math
+import subprocess
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from . import looks
+from .config import FPS, SCENES
+from .episode import Episode
+
+SIZE = (440, 250)
+MARGIN = 48
+FONT = SCENES / "assets" / "fonts" / "Inter-Variable.ttf"
+HEAD = SCENES / "assets" / "fonts" / "Anton-Regular.ttf"
+FADE = 0.45
+
+
+def corner(slug: str) -> str:
+    return ("top_right", "top_left", "bottom_right")[sum(map(ord, slug)) % 3]
+
+
+def _rgb(hexcolor: str) -> tuple:
+    h = hexcolor.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def draw(kind: str, label: str, level: float, text: str, accent: str, out: Path) -> Path:
+    """One state of the device as a transparent PNG (SIZE)."""
+    w, h = SIZE
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    ink, paper = (29, 27, 25, 255), (244, 239, 230, 240)
+    a = _rgb(accent) + (255,)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=22, fill=paper, outline=ink, width=4)
+    f_label = ImageFont.truetype(str(FONT), 26)
+    f_big = ImageFont.truetype(str(HEAD), 74)
+    f_mid = ImageFont.truetype(str(HEAD), 46)
+    d.text((24, 16), (label or "").upper()[:22], font=f_label, fill=(90, 84, 74, 255))
+    if kind == "meter":
+        x0, y0, x1, y1 = 24, 78, w - 24, 122
+        d.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(214, 207, 192, 255), outline=ink, width=3)
+        fill = int((x1 - x0 - 8) * max(0.0, min(1.0, level)))
+        if fill > 8:
+            d.rounded_rectangle([x0 + 4, y0 + 4, x0 + 4 + fill, y1 - 4], radius=9, fill=a)
+        d.text((24, 142), text, font=f_big, fill=ink)
+    elif kind == "clock":
+        cx, cy, r = 92, 142, 78
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 255), outline=ink, width=5)
+        for k in range(12):
+            ang = k / 12 * 2 * math.pi
+            d.line([cx + math.sin(ang) * (r - 14), cy - math.cos(ang) * (r - 14), cx + math.sin(ang) * (r - 4), cy - math.cos(ang) * (r - 4)], fill=ink, width=3)
+        turn = (level * 12) % 12
+        for length, frac, width, col in ((r - 26, turn / 12, 7, ink), (r - 10, (turn * 12) % 12 / 12, 4, a)):
+            ang = frac * 2 * math.pi
+            d.line([cx, cy, cx + math.sin(ang) * length, cy - math.cos(ang) * length], fill=col, width=width)
+        d.ellipse([cx - 7, cy - 7, cx + 7, cy + 7], fill=ink)
+        d.text((196, 118), text, font=f_mid if len(text) > 7 else f_big, fill=ink)
+    elif kind == "jar":
+        jx0, jy0, jx1, jy1 = 36, 70, 156, 232
+        d.rounded_rectangle([jx0, jy0, jx1, jy1], radius=22, fill=(235, 242, 245, 200), outline=ink, width=4)
+        rows = int(round(max(0.0, min(1.0, level)) * 7))
+        for rr in range(rows):
+            for cc in range(3 if rr % 2 == 0 else 2):
+                x = jx0 + 22 + cc * 34 + (17 if rr % 2 else 0)
+                y = jy1 - 22 - rr * 20
+                d.ellipse([x - 16, y - 9, x + 16, y + 9], fill=a, outline=ink, width=2)
+        d.rectangle([jx0 + 12, jy0 - 14, jx1 - 12, jy0 + 2], fill=ink)
+        d.text((176, 118), text, font=f_mid if len(text) > 7 else f_big, fill=ink)
+    else:   # counter
+        d.text((24, 84), text, font=f_big if len(text) <= 8 else f_mid, fill=ink)
+        n = max(1, int(round(level * 10)))
+        for k in range(10):
+            d.rectangle([24 + k * 40, 192, 24 + k * 40 + 30, 208], fill=a if k < n else (214, 207, 192, 255), outline=ink, width=2)
+    img.save(out)
+    return out
+
+
+def spans(script: dict, timeline: list) -> list:
+    """[(stop, start seconds, end seconds)]: when each stop shows. The cold open, the chapter cards and the closing
+    card are left out."""
+    dev = script.get("device")
+    if not isinstance(dev, dict) or not dev.get("stops"):
+        return []
+    stops = sorted(dev["stops"], key=lambda s: s["chapter"])
+    ends = {}
+    for t in timeline:
+        c = t["chapter"]
+        ends[c] = max(ends.get(c, 0), t["start"] + t["seconds"])
+    out = []
+    for k, st in enumerate(stops):
+        ch = st["chapter"]
+        starts = [t["start"] for t in timeline if t["chapter"] == ch]
+        if not starts:
+            continue
+        a = min(starts)
+        nxt = stops[k + 1]["chapter"] if k + 1 < len(stops) else None
+        b = min(starts_of(timeline, nxt)) if nxt is not None and starts_of(timeline, nxt) else max(ends.values())
+        out.append((st, round(a, 3), round(b, 3)))
+    return out
+
+
+def starts_of(timeline: list, chapter: int) -> list:
+    return [t["start"] for t in timeline if t["chapter"] == chapter]
+
+
+def cards(script: dict, beats: list, timeline: list) -> list:
+    """The times chapter cards and the closing card are on screen: [(a, b)]."""
+    from .render import is_chapter_card
+    by = {t["id"]: t for t in timeline}
+    out = []
+    for ci, bi, b in beats:
+        t = by.get(b.get("id"))
+        if t and (is_chapter_card(b) or b.get("id") == "outro"):
+            out.append((t["start"], t["start"] + t["seconds"]))
+    return out
+
+
+def overlay_args(ep: Episode, video: Path) -> tuple | None:
+    """(extra ffmpeg inputs, filter_complex, the output label) to put the device over `video`, or None without one."""
+    script = ep.load("script.json")
+    timeline = ep.load("timeline.json")
+    sp = spans(script, timeline)
+    if not sp:
+        return None
+    dev = script["device"]
+    look = looks.look_for(ep.slug, script)
+    accent = looks.style(look)["accent"]
+    hide = cards(script, ep.beats(), timeline)
+    where = corner(ep.slug)
+    x = f"W-w-{MARGIN}" if where.endswith("right") else f"{MARGIN}"
+    y = f"{MARGIN}" if where.startswith("top") else f"H-h-{MARGIN}"
+    inputs, chain, label = [], "", "0:v"
+    folder = ep.path("build", "device")
+    folder.mkdir(parents=True, exist_ok=True)
+    for k, (st, a, b) in enumerate(sp):
+        png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), str(st.get("text", "")), accent, folder / f"stop{k}.png")
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(png)]
+        # shown from its chapter's start to the next stop's, fading in and out, except over the cards
+        cut = "".join(f"*not(between(t,{ca:.3f},{cb:.3f}))" for ca, cb in hide)
+        chain += (f"[{k + 1}:v]format=rgba,fade=t=in:st={a:.3f}:d={FADE}:alpha=1,fade=t=out:st={max(a, b - FADE):.3f}:d={FADE}:alpha=1[d{k}];"
+                  f"[{label}][d{k}]overlay=x={x}:y={y}:enable='between(t,{a:.3f},{b:.3f}){cut}':eof_action=pass[v{k}];")
+        label = f"v{k}"
+    return inputs, chain.rstrip(";"), label
+
+
+def apply(ep: Episode, video: Path, audio: Path, final: Path, enc: list) -> bool:
+    """video + audio -> final with the device over it. False (and nothing written) when the episode has no device."""
+    spec = overlay_args(ep, video)
+    if not spec:
+        return False
+    inputs, graph, label = spec
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), *inputs, "-i", str(audio), "-filter_complex", graph,
+                    "-map", f"[{label}]", "-map", f"{len(inputs) // 6 + 1}:a", *enc, "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", "-shortest", str(final)], check=True)
+    return True

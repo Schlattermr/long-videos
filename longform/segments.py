@@ -20,7 +20,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import looks, shots
+from . import footage, looks, shots, variety
 from .config import CRF, FPS, ROOT, SCENES, X264_PRESET
 from .episode import Episode, beat_id
 from .scenes import headless_shell
@@ -81,14 +81,16 @@ class Clock:
 
 
 DIAGRAM_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document",
-                 "split", "sheet", "headlines", "fineprint", "versus", "scale", "blueprint")   # as shots.GRAPHIC_KINDS
+                 "split", "sheet", "headlines", "fineprint", "versus", "scale", "blueprint",
+                 "thread", "broadcast", "desktop", "comic")   # as shots.GRAPHIC_KINDS
 
 
 def seg_kind(shot) -> str:
     """Which renderer draws a shot: "scene" (3D), "diagram" (money flows and maps) or "board"
     (everything else). Consecutive beats of one segment kind are one segment."""
     k = (shot or {}).get("kind") if isinstance(shot, dict) else None
-    return "scene" if k == "scene" else "diagram" if k in DIAGRAM_KINDS else "board"
+    return "scene" if k == "scene" else "footage" if k == "footage" and (shot or {}).get("clip") \
+        else "diagram" if k in DIAGRAM_KINDS else "board"
 
 
 def plan_segments(ep: Episode) -> list:
@@ -97,6 +99,9 @@ def plan_segments(ep: Episode) -> list:
     segs = []
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)
+        sh = beat.get("shot")
+        if isinstance(sh, dict) and sh.get("kind") == "footage" and not sh.get("clip"):
+            beat = {**beat, "shot": footage.as_photo(sh)}   # no clip was found (or fetched): the board's photo of the same thing
         kind = seg_kind(beat.get("shot"))
         if not segs or segs[-1]["kind"] != kind:
             segs.append({"kind": kind, "beats": []})
@@ -729,7 +734,8 @@ def _ordered(shot: dict) -> list:
         out = [ln for ln in shot.get("lines") or [] if ln.get("clause")]
     else:
         out = list(shot.get({"timeline": "events", "stack": "stacks", "document": "lines", "sheet": "rows", "headlines": "items",
-                             "scale": "amounts"}.get(shot.get("kind"), "")) or [])
+                             "scale": "amounts", "thread": "messages", "broadcast": "lines", "desktop": "windows",
+                             "comic": "panels"}.get(shot.get("kind"), "")) or [])
     return out
 
 
@@ -1224,7 +1230,43 @@ def _blueprint_data(ep, bid, shot, b, clk, late, prev, files):
         b["highlight"] = {"id": shot["highlight"], "at": late(max(clk.at({"at": .7}), end + .8), .9)}
 
 
-GRAPHIC_DATA = {"timeline": _timeline_data, "chart": _chart_data, "web": _web_data, "stack": _stack_data, "document": _document_data,
+def _timed(items: list, shot_items: list, clk, late, need: float, first: float = .5) -> None:
+    """Each piece's time: the script's own, but never before the one ahead of it (they arrive in order), and with
+    time left in the beat to be seen."""
+    last = clk.start + first - .6
+    for x, src in zip(items, shot_items):
+        x["at"] = round(late(max(last + .6, src.get("_at", clk.start)), need), 3)
+        last = x["at"]
+
+
+def _thread_data(ep, bid, shot, b, clk, late, prev, files):
+    msgs = [dict(m) for m in shot.get("messages") or []]
+    b.update(contact=str(shot.get("contact") or ""), messages=[{"from": m.get("from", ""), "me": bool(m.get("me")),
+                                                                   "text": m["text"]} for m in msgs])
+    _timed(b["messages"], msgs, clk, late, 1.4)
+
+
+def _broadcast_data(ep, bid, shot, b, clk, late, prev, files):
+    lines = [dict(x) for x in shot.get("lines") or []]
+    b.update(channel=str(shot.get("channel") or "NEWS"), anchor=str(shot.get("anchor") or ""), ticker=list(shot.get("ticker") or []),
+             headline=str(shot.get("headline") or ""), lines=[{"text": x["text"]} for x in lines])
+    _timed(b["lines"], lines, clk, late, 1.6, first=.3)
+
+
+def _desktop_data(ep, bid, shot, b, clk, late, prev, files):
+    wins = [dict(w) for w in shot.get("windows") or []]
+    b.update(os=str(shot.get("os") or "win98"), windows=[{"title": w["title"], "lines": w.get("lines") or [],
+                                                           "button": w.get("button", "")} for w in wins])
+    _timed(b["windows"], wins, clk, late, 1.6, first=.4)
+
+
+def _comic_data(ep, bid, shot, b, clk, late, prev, files):
+    panels = [dict(x) for x in shot.get("panels") or []]
+    b.update(panels=[{"caption": x.get("caption", ""), "balloon": x.get("balloon", ""), "icon": x.get("icon", "")} for x in panels])
+    _timed(b["panels"], panels, clk, late, 1.5, first=.4)
+
+
+GRAPHIC_DATA = {"thread": _thread_data, "broadcast": _broadcast_data, "desktop": _desktop_data, "comic": _comic_data, "timeline": _timeline_data, "chart": _chart_data, "web": _web_data, "stack": _stack_data, "document": _document_data,
                 "split": _split_data, "sheet": _sheet_data, "headlines": _headlines_data, "fineprint": _fineprint_data,
                 "versus": _versus_data, "scale": _scale_data, "blueprint": _blueprint_data}
 
@@ -1544,12 +1586,83 @@ def rewind_filter(seg: dict) -> str:
     return out
 
 
+def era_spans(ep: Episode, seg: dict) -> list:
+    """[(era, start, end)] in the segment's own seconds: the beats of chapters set in the past (variety.eras)."""
+    script = ep.load("script.json")
+    era_of = variety.eras(script)
+    spans = []
+    for bid, beat, t in seg["beats"]:
+        era = era_of.get(t.get("chapter"))
+        if not era or bid in ("intro", "outro"):
+            continue
+        a, z = round(t["start"] - seg["start"], 3), round(t["start"] + t["seconds"] - seg["start"], 3)
+        if spans and spans[-1][0] == era and abs(spans[-1][2] - a) < .01:
+            spans[-1] = (era, spans[-1][1], z)
+        else:
+            spans.append((era, a, z))
+    return spans
+
+
+def footage_spec(ep: Episode, seg: dict) -> dict:
+    """What a footage segment is made of (and cached under): each beat's clip, seconds and caption."""
+    beats = []
+    for bid, beat, t in seg["beats"]:
+        sh = beat.get("shot") or {}
+        clip = ep.dir / str(sh.get("clip") or "")
+        beats.append({"clip": _file_hash(clip) if clip.is_file() else "", "frames": t["frames"],
+                      "caption": str(sh.get("caption") or ""), "credit": str(sh.get("credit") or "")})
+    return {"footage": beats}
+
+
+def _caption_png(text: str, out: Path, look: dict) -> Path:
+    """A tape label for the footage's caption, bottom left, in the episode's accent."""
+    from PIL import Image, ImageDraw, ImageFont
+    st = looks.style(look)
+    font = ImageFont.truetype(str(SCENES / "assets" / "fonts" / "Inter-Variable.ttf"), 44)
+    small = ImageFont.truetype(str(SCENES / "assets" / "fonts" / "Inter-Variable.ttf"), 24)
+    img = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if text:
+        w = int(d.textlength(text, font=font)) + 64
+        d.rectangle([80, 880, 80 + w, 880 + 84], fill=(244, 239, 230, 235))
+        d.rectangle([80, 880, 90, 880 + 84], fill=st["accent"])
+        d.text((112, 898), text, font=font, fill=(29, 27, 25, 255))
+    d.rectangle([80, 836, 80 + 260, 836 + 36], fill=(0, 0, 0, 170))
+    d.text((94, 840), "ARCHIVE FILM", font=small, fill=(255, 255, 255, 235))
+    img.save(out)
+    return out
+
+
+def render_footage(ep: Episode, seg: dict, out: Path) -> Path:
+    """Archival clips cut to their beats' lengths, 1080p, a little grain and a vignette, a caption label on each."""
+    look = looks.look_for(ep.slug, ep.load("script.json"))
+    parts = []
+    for k, (bid, beat, t) in enumerate(seg["beats"]):
+        sh = beat.get("shot") or {}
+        clip = ep.dir / str(sh.get("clip") or "")
+        png = _caption_png(str(sh.get("caption") or ""), out.with_suffix(f".cap{k}.png"), look)
+        part = out.with_suffix(f".part{k}.mp4")
+        secs = t["frames"] / FPS
+        vf = ("[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,fps=%d,"
+              "eq=contrast=1.06:saturation=0.9,noise=alls=10:allf=t,vignette=PI/5[v];[v][1:v]overlay=0:0,format=yuv420p" % FPS)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-i", str(clip), "-i", str(png),
+                        "-filter_complex", vf, "-t", f"{secs:.4f}", "-an", *ENC, str(part)], check=True)
+        parts.append(part)
+    lst = out.with_suffix(".parts.txt")
+    lst.write_text("".join(f"file '{p}'\n" for p in parts))
+    raw = out.with_suffix(".raw.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(raw)], check=True)
+    for p in parts + [lst] + list(out.parent.glob(out.stem + ".cap*.png")):
+        Path(p).unlink(missing_ok=True)
+    return raw
+
+
 def render_all(ep: Episode, force: bool = False, only: set | None = None) -> list:
     """Every segment rendered to segments/NN.mp4 (exact frame count, common encoding).
     only: render just these segment numbers (one machine's share); the rest are skipped."""
     segs = plan_segments(ep)
     tmpl = {"board": _file_hash(SCENES / "board.html"), "diagram": _file_hash(SCENES / "diagram.html"),
-            "scene": _sig(*[_file_hash(p) for p in sorted((REMOTION / "src").rglob("*.ts*"))])}
+            "scene": _sig(*[_file_hash(p) for p in sorted((REMOTION / "src").rglob("*.ts*"))]), "footage": "footage-v1"}
     outs, prev_out = [], None
     for n, seg in enumerate(segs):
         out = ep.path("segments", f"{n:02d}-{seg['kind']}.mp4")
@@ -1562,9 +1675,11 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
         under = sorted(_hidden(ep) & {bid for bid, _, _ in seg["beats"]})
         covered = len(under) == len(seg["beats"])   # all of it under 3D shots: nothing to draw
         spec = {"covered": seg["frames"]} if covered else scene_props(ep, seg) if seg["kind"] == "scene" else \
+            footage_spec(ep, seg) if seg["kind"] == "footage" else \
             diagram_data(ep, seg) if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
         fade = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
-            (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "") + rewind_filter(seg)
+            (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "") + rewind_filter(seg) \
+            + variety.era_filter(era_spans(ep, seg))
         sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None, fade,
                    under)
         sig_file = out.with_suffix(".sig")
@@ -1585,6 +1700,8 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
                                 "-frames:v", str(seg["frames"]), "-pix_fmt", "yuv420p", str(raw)], check=True)
             elif seg["kind"] == "scene":
                 raw = render_scene(ep, seg, out)
+            elif seg["kind"] == "footage":
+                raw = render_footage(ep, seg, out)
             elif seg["kind"] == "diagram":
                 raw = render_diagram(ep, seg, out)
             else:

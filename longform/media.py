@@ -198,6 +198,11 @@ def photo_slots(bid: str, shot: dict) -> list:
 def gather(ep: Episode) -> dict:
     import shutil
     llm.STAGE["name"] = "photos"
+    try:   # archival clips for the footage beats first: one with nothing found becomes a photo beat, searched below
+        from . import footage
+        footage.gather(ep)
+    except Exception as e:
+        print(f"  footage skipped ({str(e)[:160]})", flush=True)
     global _cache
     _cache = ep.dir / "media" / "candidates"
     index = ep.load("media/index.json") if ep.has("media/index.json") else {}

@@ -271,6 +271,10 @@ def description(ep: Episode, music_credit: str) -> str:
     creds = media.credits(ep)
     if creds:
         parts += ["", "Photo credits:"] + [f"- {c}" for c in creds]
+    from . import footage
+    clips = footage.credits(ep)
+    if clips:
+        parts += ["", "Archival film:"] + [f"- {c}" for c in clips]
     parts += ["", music_credit, "",
               "Narrated with a synthetic (AI) voice. Researched and fact-checked against the sources above. "
               "This video is for information and entertainment, not financial advice."]

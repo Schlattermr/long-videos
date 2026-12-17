@@ -1,0 +1,59 @@
+"""The device overlay and the archival-footage segment, on a tiny synthetic episode (ffmpeg only)."""
+import os
+import shutil
+import subprocess
+import tempfile
+
+import pytest
+
+os.environ.setdefault("EPISODES_DIR", tempfile.mkdtemp(prefix="eps-"))
+
+from longform import device, segments  # noqa: E402
+from longform.episode import Episode  # noqa: E402
+
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+
+
+def make(ep, name, src, extra=()):
+    out = ep.path(name)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *src, *extra, str(out)], check=True)
+    return out
+
+
+def probe(path, entry="format=duration"):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", entry, "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def test_device_overlay_renders_over_the_video():
+    ep = Episode("device-test")
+    script = {"title": "T", "look": "midnight", "device": {"kind": "counter", "label": "DAY", "stops": [
+        {"chapter": 1, "level": .2, "text": "1"}, {"chapter": 2, "level": .8, "text": "9"}]},
+        "chapters": [{"title": "x", "beats": [{"id": "0.0", "say": "a", "shot": {}}]},
+                     {"title": "y", "beats": [{"id": "1.0", "say": "b", "shot": {}}]},
+                     {"title": "z", "beats": [{"id": "2.0", "say": "c", "shot": {}}]}]}
+    ep.save("script.json", script)
+    ep.save("timeline.json", [{"id": "0.0", "chapter": 0, "start": 0, "seconds": 1},
+                              {"id": "1.0", "chapter": 1, "start": 1, "seconds": 1.5},
+                              {"id": "2.0", "chapter": 2, "start": 2.5, "seconds": 1.5}])
+    video = make(ep, "v.mp4", ["-f", "lavfi", "-i", "color=c=gray:s=640x360:d=4:r=24"], ["-pix_fmt", "yuv420p"])
+    audio = make(ep, "a.wav", ["-f", "lavfi", "-i", "sine=f=220:d=4"])
+    final = ep.path("final.mp4")
+    assert device.apply(ep, video, audio, final, ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
+    assert abs(float(probe(final)) - 4) < .3
+    # without a device the overlay steps aside
+    script.pop("device")
+    ep.save("script.json", script)
+    assert device.apply(ep, video, audio, ep.path("none.mp4"), []) is False
+
+
+def test_footage_segment_is_cut_to_its_beat_length():
+    ep = Episode("footage-test")
+    clip = make(ep, "media/clip.mp4", ["-f", "lavfi", "-i", "testsrc=s=640x360:d=3:r=30"], ["-pix_fmt", "yuv420p"])
+    ep.save("script.json", {"title": "T", "look": "midnight", "chapters": [{"title": "x", "beats": []}]})
+    seg = {"beats": [("1.0", {"shot": {"kind": "footage", "clip": "media/clip.mp4", "caption": "A supermarket, 1957"}},
+                      {"frames": 60, "start": 0, "seconds": 2})], "frames": 60}
+    out = segments.render_footage(ep, seg, ep.path("segments", "00-footage.mp4"))
+    assert out.exists()
+    assert 1.8 < float(probe(out)) < 2.3
+    assert probe(out, "stream=width,height").replace("\n", ",") in ("1920,1080", "1920,1080,")

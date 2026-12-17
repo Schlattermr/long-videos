@@ -27,7 +27,7 @@ from pathlib import Path
 
 import requests
 
-from . import delivery
+from . import delivery, variety
 from .config import (BEAT_GAP, DELIVERY_TAGS, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY, ELEVENLABS_VOICE_ID,
                      MAX_PAUSE, RATE, TTS_PROVIDER, VOICE)
 from .episode import Episode, beat_id
@@ -208,7 +208,7 @@ def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE
     raise RuntimeError("; ".join(errors[-4:]))
 
 
-def _edge_words(text: str, out: Path, voice: str, rate: str) -> list:
+def _edge_words(text: str, out: Path, voice: str, rate: str, pitch: str = "+0Hz") -> list:
     """One take with Edge, returning each spoken word's start in seconds: [(word, start)]."""
     import edge_tts
 
@@ -216,7 +216,7 @@ def _edge_words(text: str, out: Path, voice: str, rate: str) -> list:
 
     async def go():
         proxy = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy") or None
-        c = edge_tts.Communicate(text, voice, rate=rate, boundary="WordBoundary", proxy=proxy)
+        c = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, boundary="WordBoundary", proxy=proxy)
         with open(out, "wb") as f:
             async for ch in c.stream():
                 if ch["type"] == "audio":
@@ -231,11 +231,19 @@ def _norm(w: str) -> str:
     return re.sub(r"[^a-z0-9]", "", w.lower())
 
 
-def _take_words(text: str, out: Path, voice: str, before: str = "", after: str = "") -> list:
+def _take_words(text: str, out: Path, voice: str, before: str = "", after: str = "", rate: str = "", pitch: str = "+0Hz") -> list:
     """One take of a chapter with the chosen provider, returning [(word, start_seconds)]."""
     if TTS_PROVIDER == "elevenlabs":
         return _eleven_words(text, out, voice, before, after)
-    return _edge_words(text, out, voice, RATE)
+    return _edge_words(text, out, voice, rate or RATE, pitch)
+
+
+def edge_rate(percent: int) -> str:
+    return f"{'+' if percent >= 0 else '-'}{abs(int(percent))}%"
+
+
+def edge_pitch(hz: int) -> str:
+    return f"{'+' if hz >= 0 else '-'}{abs(int(hz))}Hz"
 
 
 def _beat_starts(beat_texts: list, words: list) -> list:
@@ -400,13 +408,14 @@ def _said(text: str) -> list:
     return [w for w in out if w]
 
 
-def _voice_settings(voice: str) -> str:
-    """What makes a take sound the way it does, apart from its words and tags: a change here voices it again."""
+def _voice_settings(voice: str, extra: str = "") -> str:
+    """What makes a take sound the way it does, apart from its words and tags: a change here voices it again.
+    extra: the chapter's own delivery (variety.tag_for), empty for the default one, so older takes are still theirs."""
     return hashlib.sha1(json.dumps([voice, TTS_PROVIDER, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY,
-                                    RATE]).encode()).hexdigest()[:16]
+                                    RATE] + ([extra] if extra else [])).encode()).hexdigest()[:16]
 
 
-def kept_take(folder: Path, name: str, texts: list, key: str = "", voice: str = "") -> list:
+def kept_take(folder: Path, name: str, texts: list, key: str = "", voice: str = "", extra: str = "") -> list:
     """The words of the kept raw take of a chapter when it can be used again: made with these very settings (key), or
     saying exactly the chapter's words (a run redoing an episode writes the audio tags afresh, so its key differs,
     but the take already says every word: voicing it again would pay twice for the same chapter), with the same
@@ -420,27 +429,31 @@ def kept_take(folder: Path, name: str, texts: list, key: str = "", voice: str = 
         words = [(w, t) for w, t in saved.get("words") or []]
     except (OSError, ValueError, TypeError):
         return []
-    same_voice = saved.get("voice") in (None, _voice_settings(voice))
+    same_voice = saved.get("voice") in (None, _voice_settings(voice, extra))
     if words and (saved.get("key") == key or (same_voice and _said(" ".join(texts)) == _said(" ".join(w for w, _ in words)))):
         return words
     return []
 
 
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
-                  before: str = "", after: str = "", spoken: list = None, closing: bool = False) -> list:
+                  before: str = "", after: str = "", spoken: list = None, closing: bool = False,
+                  delivery: tuple = None) -> list:
     """The chapter's beats spoken in one take (natural pacing between sentences), cut at the
     start of each beat's first word into one file per beat. closing: this is the episode's last chapter, so its
-    last beat is settled (slowed, soft tail). Returns each beat's length and its words with their times from
+    last beat is settled (slowed, soft tail). delivery: (rate percent, pitch Hz, longest pause) this chapter is read
+    with, or None for the default. Returns each beat's length and its words with their times from
     the start of the beat (so pictures can land on a word)."""
     take = folder / f"{name}.mp3"   # one file per chapter, so chapters can be voiced at the same time
     words = []
     # The raw take (what the voice service sent back) is kept beside the beats, with its word times: cutting it up
     # again (a fix to the cutting, a check that failed) never means paying for the voice a second time.
     full = " ".join(spoken or texts)
+    rate, pitch, pause = (edge_rate(delivery[0]), edge_pitch(delivery[1]), delivery[2]) if delivery else (RATE, "+0Hz", MAX_PAUSE)
+    extra = f" r{delivery[0]} p{delivery[1]} m{delivery[2]}" if delivery else ""
     key = hashlib.sha1(json.dumps([full, voice, TTS_PROVIDER, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY,
-                                   RATE, before, after]).encode()).hexdigest()[:16]
+                                   RATE, before, after] + ([extra] if extra else [])).encode()).hexdigest()[:16]
     raw, meta = folder / f"{name}.raw.mp3", folder / f"{name}.raw.json"
-    words = kept_take(folder, name, texts, key, voice)
+    words = kept_take(folder, name, texts, key, voice, extra)
     if words:
         take.write_bytes(raw.read_bytes())
         print(f"  {name}: re-cutting the kept take (no new voicing)", flush=True)
@@ -449,10 +462,11 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
                        "(VOICE_NO_NEW=1: an episode redone from its saved takes)")
     for attempt in range(0 if words else (1 if TTS_PROVIDER == "elevenlabs" else 4)):   # ElevenLabs bills each request: no blind retries
         try:
-            words = _take_words(full, take, voice, before, after)   # spoken: the same beats with audio tags
+            words = (_take_words(full, take, voice, before, after, rate, pitch) if delivery
+                     else _take_words(full, take, voice, before, after))   # spoken: the same beats with audio tags
             if take.stat().st_size > 1000 and words:
                 raw.write_bytes(take.read_bytes())
-                meta.write_text(json.dumps({"key": key, "voice": _voice_settings(voice), "words": words}))
+                meta.write_text(json.dumps({"key": key, "voice": _voice_settings(voice, extra), "words": words}))
                 break
         except TTSFatal:
             raise
@@ -462,7 +476,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     if not words:
         raise RuntimeError("no chapter take")
     mp3 = take
-    take, words = tighten(mp3, words)   # Edge's long gaps between sentences, cut down
+    take, words = tighten(mp3, words, pause)   # Edge's long gaps between sentences, cut down
     mp3.unlink(missing_ok=True)
     total = duration(take)
     starts = _onsets(take, _beat_starts(texts, words)) + [total]
@@ -558,6 +572,7 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
            + (" tags" if tags_on else "")
            if eleven else f"{voice} {RATE} take pause{MAX_PAUSE}")
     beat_tag = f"eleven {voice} {ELEVENLABS_MODEL}" if eleven else f"{voice} {RATE}"
+    chapter_tag = {} if eleven else {ci: variety.tag_for(script, ci) for ci in range(len(script.get("chapters") or []))}   # the narrator's delivery per chapter
     chapters = {}
     for ci, bi, beat in ep.beats():
         bid = beat_id(ci, bi, beat)
@@ -581,13 +596,15 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
         ci, items, key = job
         if fatal:   # another chapter hit a failure that retrying can't fix: don't spend more on this one
             return ci, items, key, None
+        dv = None if eleven else variety.rate_of(script, ci)
         print(f"Voicing chapter {ci} ({len(items)} beats) in one take with {voice}"
-              + ("" if eleven else f" at {RATE}"), flush=True)
+              + ("" if eleven else f" at {edge_rate(dv[0]) if dv else RATE}"), flush=True)
         try:
             before, after = around(ci) if eleven else ("", "")
             secs = voice_chapter([t for _, t in items], [ep.path("audio", b + ".wav") for b, _ in items], voice,
                                  ep.dir / "audio", name=f"take-{ci:02d}", before=before, after=after,
-                                 spoken=[tagged.get(b, t) for b, t in items], closing=ci == order[-1])
+                                 spoken=[tagged.get(b, t) for b, t in items], closing=ci == order[-1],
+                                 delivery=None if eleven else variety.rate_of(script, ci))
             return ci, items, key, secs
         except TTSFatal as e:
             fatal.append(e)
@@ -603,7 +620,7 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             return ci, items, key, None
     jobs = []
     for ci, items in chapters.items():
-        key = hashlib.sha1(json.dumps([tag, items, [tagged.get(b) for b, _ in items]]
+        key = hashlib.sha1(json.dumps([tag + chapter_tag.get(ci, ""), items, [tagged.get(b) for b, _ in items]]
                                       + ([f"end{END_TEMPO}"] if ci == order[-1] else [])).encode()).hexdigest()[:12]
         if not all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
             jobs.append((ci, items, key))
@@ -628,13 +645,14 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
         for ci, items, key, secs in pool.map(take, jobs):
             if secs:
                 for (b, t), (sec, ws) in zip(items, secs):
-                    timing[b] = {"seconds": sec, "text": t, "voice": tag, "take": key, "words": ws}
+                    timing[b] = {"seconds": sec, "text": t, "voice": tag + chapter_tag.get(ci, ""), "take": key, "words": ws}
                 ep.save(timing_path, timing)
     if fatal:   # what was voiced is saved; stop before the beat-by-beat path spends more
         _report_usage(ep, eleven)
         raise fatal[0]
+    ok_tags = {tag, beat_tag} | {tag + v for v in chapter_tag.values()}
     todo = [(b, t, ep.path("audio", b + ".wav")) for items in chapters.values() for b, t in items
-            if not (timing.get(b, {}).get("text") == t and timing[b].get("voice") in (tag, beat_tag)
+            if not (timing.get(b, {}).get("text") == t and timing[b].get("voice") in ok_tags
                     and ep.path("audio", b + ".wav").exists())]
 
     def one(job):

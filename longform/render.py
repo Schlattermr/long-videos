@@ -12,7 +12,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import cinema, segments, sound
+from . import cinema, segments, sound, variety
 from .config import CHAPTER_GAP, CHAPTER_HOLD, FPS, MUSIC, MUSIC_ACT_SECONDS, MUSIC_CARVE_DB, MUSIC_VOLUME, TARGET_LUFS
 from .episode import Episode, beat_id, num
 
@@ -168,7 +168,7 @@ def mix(ep: Episode, voice: Path, total: float) -> tuple:
     bed, credits = music_bed(ep, total)
     gone = cinema.covered(ep)   # a 3D shot replaced the picture there: its stamps and slaps go too
     events = [e for e in segments.sound_events(ep) if not any(a <= e[0] < b for a, b in gone)]
-    sfx = sound.sfx_track(events, total, ep.path("build", "sfx.wav"))
+    sfx = sound.sfx_track(events, total, ep.path("build", "sfx.wav"), variety.sfx_palette(ep.slug))
     # The script's music cues: "drop" cuts the music out under a beat, "swell" lifts it (0.3 s ramps).
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     cues = []
@@ -179,12 +179,14 @@ def mix(ep: Episode, voice: Path, total: float) -> tuple:
                         f"*min(max(({t['start'] + t['seconds']:.2f}-t)/0.3,0),1))")
     music_cues = f",volume='{'*'.join(cues)}':eval=frame" if cues else ""
     out = ep.path("build", "mix.wav")
-    ff("-i", voice, "-i", bed, "-i", sfx, "-filter_complex",
+    _, colour, lo, hi, db = variety.room_tone(ep.slug)
+    ff("-i", voice, "-i", bed, "-i", sfx, "-f", "lavfi", "-i", f"anoisesrc=c={colour}:r=48000:a=0.5:d={total + 1}", "-filter_complex",
        f"[1:a]aresample=48000,highpass=f=45,equalizer=f=2200:t=q:w=0.7:g={MUSIC_CARVE_DB},volume={MUSIC_VOLUME}{music_cues},afade=t=in:d=2,afade=t=out:st={max(total - 4, 0)}:d=4,atrim=0:{total}[m];"
        f"[0:a]aresample=48000,{sound.VOICE_CHAIN},asplit=2[v][key];"
        f"[m][key]sidechaincompress=threshold=0.02:ratio=6:attack=80:release=600[duck];"
        f"[2:a]atrim=0:{total}[fx];"
-       f"[v][duck][fx]amix=inputs=3:duration=first:normalize=0,loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11",
+       f"[3:a]highpass=f={lo},lowpass=f={hi},volume={db}dB[room];"
+       f"[v][duck][fx][room]amix=inputs=4:duration=first:normalize=0,loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11",
        "-ar", 48000, "-ac", 2, out)
     return out, "\n".join(credits)
 
@@ -280,6 +282,12 @@ def _join(ep: Episode, audio: Path) -> Path:
     video = ep.path("build", "video.mp4")
     ff("-f", "concat", "-safe", 0, "-i", lst, "-c", "copy", video)
     final = ep.path("final", "episode.mp4")
+    from . import device
+    try:
+        if device.apply(ep, video, audio, final, segments.ENC):   # the episode's signature element over the picture
+            return final
+    except Exception as e:   # a corner element is never worth losing the episode
+        print(f"  device overlay skipped ({str(e)[:200]})", flush=True)
     ff("-i", video, "-i", audio, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
        "-movflags", "+faststart", "-shortest", final)
     return final

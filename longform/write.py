@@ -7,7 +7,7 @@ in the episode folder; a stage that already has its file is skipped.
 import json
 import re
 
-from . import channel_stats, competition, coverage, imagegen, llm
+from . import channel_stats, competition, coverage, fingerprint, imagegen, llm, variety
 from .config import MUSIC_MOODS, NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids, num
 
@@ -566,9 +566,12 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "every chapter is board evidence and graphics).\n"
                 + TITLE_RULES
                 + (f"  Recent titles (don't reuse their wording): {json.dumps(recent_titles, ensure_ascii=False)}\n" if recent_titles else "")
+                + (f"  Words the last titles have worn out (use none of them in the title or the options): "
+                   f"{', '.join(variety.overused_title_words(recent_titles))}\n" if variety.overused_title_words(recent_titles) else "")
                 + competition.brief(ep)
                 + channel_stats.brief()
                 + STEAL
+                + variety.outline_brief(ep.slug)
                 + f"\n{VISUALS}\n\n"
                 'Reply with JSON: {"structure":"' + "|".join(allowed) + '",'
                 '"title":"final YouTube title","title_options":["3 alternatives"],'
@@ -582,11 +585,25 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"music_mood":"the music under this chapter, one of: ' + "; ".join(f"{k} ({v})" for k, v in MUSIC_MOODS.items()) + '. Chapters that share a mood share one track, so change it only when the story\'s feeling really changes",'
                 '"facts":["f1"],"sets":["office","street"]}]}')
         out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True)
+        why = fingerprint.too_close_plan(out, _done())
+        if why:   # a plan that repeats the last episode's choices is sent back once
+            print(f"  plan too close to a recent episode: {why}; planning again", flush=True)
+            try:
+                again = llm.ask_json(SCRIPT_SYSTEM, user + f"\n\nYour plan was sent back: {why}. Plan the episode again and "
+                                     "choose differently there (format, delivery, hook type, intro and ending types), "
+                                     "everything else as before. Same JSON shape.", max_tokens=24000, plan=True)
+                if again.get("chapters") and not fingerprint.too_close_plan(again, _done()):
+                    out = again
+                else:
+                    print("  the second plan was no better; keeping the first", flush=True)
+            except Exception as e:
+                print(f"  planning again failed ({str(e)[:120]}); keeping the first plan", flush=True)
+        choose_variety(out, ep.slug)
         if out.get("structure") not in allowed:
             print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
         packaging(ep, out, facts)
         fix_titles(out, facts)
-        choose_hook(out, facts)
+        choose_hook(out, facts, ep.slug)
         advice = (ep.load("competition.json") if ep.has("competition.json") else {}).get("thumbnail") or {}
         th = out.setdefault("thumbnail", {})
         for k in ("color", "side"):   # the thumbnail designer's pick, unless the outline chose
@@ -596,6 +613,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         if planned and not .9 * words <= planned <= 1.15 * words:   # the shares should add up to the episode's length
             for ch in out["chapters"]:
                 ch["words"] = max(60, round(num(ch.get("words")) * words / planned))
+        variety.compensate(out)   # a brisk chapter gets more words, a slow one fewer: the length stays
         for ch in out["chapters"]:
             ch["beats"] = []
         out["_writing"] = True
@@ -635,8 +653,16 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         shared = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"
                   "How to write a chapter: beats are 1-3 sentences (4-12 seconds spoken), each with the shot that fits "
                   "that line. Put the evidence on the board and in graphics, and keep 3D scenes for the few moments where "
-                  "people act (at most one beat in five; poses changing on the words that matter). Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n" + scouted
+                  "people act (at most one beat in five, unless the format below says otherwise; poses changing on the words that matter). Use only the cast in the outline.\n" + EAR + EDIT + f"\n{VISUALS}\n\n" + variety.chapter_brief(out) + scouted
                   + 'Reply with JSON: {"beats":[{"say":"narration","shot":{...},"edit":{...},"facts":["f1"]}]}\n\n')
+        if ci == 0 and out.get("intro_type") in variety.INTRO_EXTRAS:
+            first += (f"The second line (the extra) is about: {variety.INTRO_EXTRAS[out['intro_type']]}. ")
+        if ch.get("medium") in variety.MEDIA and ci:
+            first += (f"This chapter is told in the {ch['medium']} medium: {variety.MEDIA[ch['medium']]}. Apart from the chapter "
+                      f"card, every beat's shot is a {{\"kind\": \"{ch['medium']}\"}} shot as described in MEDIA above; the "
+                      "narration is unchanged in style. ")
+        if ci and ch.get("pace") in ("slow", "brisk"):
+            first += ("Read " + ("slowly: fewer, weightier sentences. " if ch["pace"] == "slow" else "briskly: short, quick sentences. "))
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
                 + f"Write chapter {ci} (\"{ch.get('title', '')}\") in full: about {ch.get('words', 250)} spoken words, and no "
                   f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}")
@@ -681,8 +707,51 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         ep.save("script.json", out)
     out.pop("_writing", None)
     ensure_ids(out)
+    try:
+        out["fingerprint"] = fp = fingerprint.of(out)
+        near = fingerprint.report(fp, _done(), ep.slug)
+        for title, d in near:
+            print(f"  fingerprint: {d:.2f} from {title[:50]!r}" + ("  (too close)" if d < fingerprint.TOO_CLOSE else ""), flush=True)
+    except Exception as e:   # a measurement, never a reason to lose the script
+        print(f"  fingerprint skipped ({str(e)[:120]})", flush=True)
     ep.save("script.json", out)
     return out
+
+
+def choose_variety(out: dict, slug: str) -> None:
+    """The outline's variety choices made valid: a format, delivery and device the writer didn't pick (or picked from the
+    ones just used) are chosen here, the device's stops and each chapter's medium, pace and year tidied."""
+    for key, options in (("format", variety.FORMATS), ("delivery", variety.DELIVERY), ("hook_type", variety.HOOKS),
+                         ("intro_type", variety.INTRO_EXTRAS), ("ending_type", variety.ENDINGS)):
+        free = variety.allowed(options, key, slug)
+        if out.get(key) not in options:
+            names = sorted(free)
+            out[key] = names[variety._h(slug, key) % len(names)]
+    chs = out.get("chapters") or []
+    dev = out.get("device")
+    if isinstance(dev, dict) and dev.get("kind") in variety.DEVICES:
+        stops = []
+        for st in dev.get("stops") or []:
+            if isinstance(st, dict) and 0 < int(num(st.get("chapter"), -1)) < len(chs):
+                stops.append({"chapter": int(num(st["chapter"])), "level": min(1.0, max(0.0, num(st.get("level"), .5))),
+                              "text": str(st.get("text") or "")[:12]})
+        if stops:
+            out["device"] = {"kind": dev["kind"], "label": str(dev.get("label") or "")[:22].upper(), "stops": sorted(stops, key=lambda x: x["chapter"])}
+        else:
+            out.pop("device", None)
+    else:
+        out.pop("device", None)
+    media = 0
+    for ci, ch in enumerate(chs):
+        if ch.get("medium") not in variety.MEDIA or ci == 0 or media >= 2:
+            ch.pop("medium", None)
+        else:
+            media += 1
+        if ch.get("pace") not in variety.PACE_STEP:
+            ch.pop("pace", None)
+        if ch.get("year") is not None and not variety.era_for_year(ch["year"]) and not re.match(r"^\d{4}", str(ch["year"])):
+            ch.pop("year", None)
+    out["media"] = [ch["medium"] for ch in chs if ch.get("medium")]
 
 
 INTRO_LINES = 3      # the hook, the extra, the question
@@ -894,11 +963,12 @@ HOOK_STYLES = {
 }
 
 
-def choose_hook(out: dict, facts: str):
+def choose_hook(out: dict, facts: str, slug: str = ""):
     """The first five seconds decide whether anyone stays. The outline wrote one hook; the
     planning model writes one per style, then picks the strongest for this title and thumbnail.
     The outline's own hook stays in the running, and stays if the round fails."""
     th = out.get("thumbnail") or {}
+    styles = variety.allowed(variety.HOOKS, "hook_type", slug)   # not the last episodes' shapes
     try:
         ans = llm.ask_json(SCRIPT_SYSTEM, (
             f"Title: {out.get('title')}\nThumbnail: {th.get('number', '')} {th.get('text', '')}\n"
@@ -906,7 +976,7 @@ def choose_hook(out: dict, facts: str):
             f"{(out.get('chapters') or [{}])[0].get('summary', '')}\nThe outline's hook: {out.get('hook', '')}\n\n"
             f"Fact sheet:\n{facts}\n\n{channel_stats.brief()}"
             "Write the episode's first line, the hook, in each of these styles:\n"
-            + "".join(f"- {k}: {v}\n" for k, v in HOOK_STYLES.items()) +
+            + "".join(f"- {k}: {v}\n" for k, v in styles.items()) +
             "Each: at most 16 words, spoken in about five seconds, true to the fact sheet. Its first words say what "
             "the title and thumbnail promised, plainly (a viewer who clicked 'Tether is a scam' hears 'Tether is a "
             "scam, and I'm going to show you why'), so nobody wonders whether they clicked the right video. Never "
@@ -925,6 +995,9 @@ def choose_hook(out: dict, facts: str):
         if best != out.get("hook"):
             print(f"  hook: {out.get('hook')!r} -> {best!r} ({ans.get('why', '')})", flush=True)
         out["hook"] = best
+        won = next((h.get("style") for h in out["hook_options"] if str(h.get("line", "")).strip().strip('"') == best), None)
+        if won in variety.HOOKS:
+            out["hook_type"] = won
     else:
         print(f"  hook round gave no usable line; keeping {out.get('hook')!r}", flush=True)
 

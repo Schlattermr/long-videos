@@ -1,0 +1,484 @@
+"""What makes one episode look, sound and move differently from the last, beyond its story.
+
+Every episode picks, and rotates away from the last few episodes':
+  format      the container the story is told in (a case file, a ledger, one object followed through...):
+              which graphics and board items it may use and how much of it is 3D scenes
+  device      one signature on-screen element that exists only in that episode (a meter, a coin jar...)
+  delivery    how the one narrator reads it (pace, pitch, pause length, writing register), length-neutral
+  hook, intro_extra and ending archetypes
+  media       chapters told in another medium (a news broadcast, a text thread, a retro desktop, a comic)
+  era         a chapter set in the past gets the picture of its time (silent film, film, VHS)
+
+state/episodes.json remembers each episode's picks (main.record); fingerprint.py measures how far apart
+episodes really are and holds the plan to it.
+"""
+import hashlib
+import json
+import re
+
+from .config import STATE
+
+ALWAYS_ITEMS = {"photo", "note", "chapter", "title"}   # every format can use these board items
+
+FORMATS = {
+    "case_file": {
+        "pitch": "a case file: the story as exhibits pulled from a folder, each one stamped and tagged",
+        "graphics": ("document", "fineprint", "headlines", "web", "versus", "sheet", "timeline"),
+        "items": ("stamp", "sticky", "article", "strike", "compare", "list"),
+        "scene_share": 0.08, "sets": ("interrogation", "courtroom", "office", "newsroom"),
+        "devices": ("counter", "meter"),
+        "show": "exhibit labels and stamps on everything; documents, fine print and headlines carry the story",
+    },
+    "ledger": {
+        "pitch": "a ledger: every chapter is a line of the books, and the story is the arithmetic",
+        "graphics": ("sheet", "split", "stack", "chart", "scale", "flow", "versus"),
+        "items": ("number", "compare", "chart", "dots", "strike", "list"),
+        "scene_share": 0.10, "sets": ("office", "boardroom", "bank", "trading_floor", "store"),
+        "devices": ("counter", "jar"),
+        "show": "numbers, sheets and stacks; the money is always on screen and always adding up",
+    },
+    "one_object": {
+        "pitch": "one object followed from start to finish (one dollar, one product, one ticket, one shipment), "
+                 "the story told by where it goes and who touches it",
+        "graphics": ("flow", "map", "timeline", "scale", "split", "blueprint"),
+        "items": ("number", "timeline", "compare", "stamp", "dots"),
+        "scene_share": 0.22, "sets": ("store", "warehouse", "port", "factory", "street", "airport"),
+        "devices": ("clock", "counter"),
+        "show": "the object in the picture as often as possible (a prop, a photo, an icon); maps and flows follow it",
+    },
+    "countdown": {
+        "pitch": "a countdown: the story told in the hours, days or months before the moment it turned",
+        "graphics": ("timeline", "headlines", "chart", "map", "document"),
+        "items": ("timeline", "article", "stamp", "number", "strike", "sticky"),
+        "scene_share": 0.18, "sets": ("boardroom", "newsroom", "office", "press_conference", "trading_floor"),
+        "devices": ("clock", "meter"),
+        "show": "dated cards and time stamps everywhere; each chapter is a step closer to the deadline",
+    },
+    "trial": {
+        "pitch": "a trial: two sides argue the story in front of the viewer, evidence is entered one piece at a time",
+        "graphics": ("versus", "document", "fineprint", "headlines", "web", "sheet"),
+        "items": ("stamp", "sticky", "article", "strike", "compare", "list"),
+        "scene_share": 0.26, "sets": ("courtroom", "press_conference", "interrogation", "boardroom"),
+        "devices": ("meter", "counter"),
+        "show": "claims against the record; every chapter ends with a verdict stamped on it",
+    },
+    "map_led": {
+        "pitch": "a map-led story: where things are decides what happened, so the map and the floor plan lead",
+        "graphics": ("map", "flow", "blueprint", "timeline", "scale", "stack"),
+        "items": ("number", "dots", "compare", "stamp", "timeline"),
+        "scene_share": 0.16, "sets": ("city", "port", "airport", "warehouse", "storefront", "street", "map_room"),
+        "devices": ("counter", "clock"),
+        "show": "a map or a plan on screen for most of the story; people only where something happened",
+    },
+    "scene_led": {
+        "pitch": "a staged story: the low-poly figures act out the key moments and the narration plays over them, "
+                 "with the board as the occasional evidence cut-in",
+        "graphics": ("flow", "chart", "stack", "timeline", "versus"),
+        "items": ("number", "sticky", "stamp", "compare", "strike", "article"),
+        "scene_share": 0.38, "sets": (),
+        "devices": ("meter", "jar", "clock"),
+        "show": "scenes carrying whole chapters: many poses, camera moves, props and walk-ins",
+    },
+}
+
+DEVICES = {
+    "counter": "a running figure in a corner, updated each chapter (money lost, stores left, days to go)",
+    "meter": "a bar that fills or drains chapter by chapter (trust, cash left, pressure, how close to collapse)",
+    "clock": "a clock face that moves on each chapter (time running out, the hour of the day, years passing)",
+    "jar": "a jar of coins that fills or empties as the money does",
+}
+
+MEDIA = {
+    "broadcast": "a TV news broadcast: a chyron, a ticker and a headline over the anchor desk (for a moment the "
+                 "press covered, a statement, a market open)",
+    "thread": "a phone text thread: messages arriving one by one between real people (for what was said in private; "
+              "only words from the fact sheet, otherwise paraphrase and label it a reconstruction)",
+    "desktop": "a retro computer screen: windows, dialogs and an inbox (a company's internal systems, a memo, an "
+               "error, a login, a first website)",
+    "comic": "a comic strip: three or four panels with captions and speech balloons (a moment that is better drawn "
+             "than described; the words only from the fact sheet)",
+}
+MEDIA_KINDS = tuple(MEDIA)
+
+# How the one narrator reads it. Pace is Edge's rate, so the words per minute of the script are scaled to match
+# and the video's length stays the same. "register" is what the writer is told about how it should read.
+BASE_RATE = 15   # percent: the narrator's default pace (config.RATE)
+DELIVERY = {
+    "steady": {"rate": 15, "pitch": 0, "pause": 0.42,
+               "register": "calm and sharp: concrete, a little wry, even rhythm"},
+    "urgent": {"rate": 19, "pitch": 2, "pause": 0.30,
+               "register": "urgent and close: short sentences, forward lean, fewer asides, every line pushes to the next"},
+    "measured": {"rate": 11, "pitch": -2, "pause": 0.55,
+                 "register": "measured and dry: longer sentences that land on a plain short one, understatement, the "
+                             "odd deadpan aside"},
+    "storyteller": {"rate": 13, "pitch": 1, "pause": 0.50,
+                    "register": "warm storyteller: scenes and people first, sensory detail, the numbers carried by "
+                                "what they meant to somebody"},
+}
+PACE_STEP = {"slow": -3, "steady": 0, "brisk": 3}   # a chapter's pace, in points of rate on top of the delivery's
+
+HOOKS = {
+    "claim_promise": "the plain claim, then the promise: 'X did Y, and I'm going to show you why.'",
+    "number_lead": "lead with the one number, then the claim it proves: '$16 billion a year. And almost none of it is gambling.'",
+    "contrast": "what everyone believes, then the record: 'Everyone says X. The filings say Y.'",
+    "direct_question": "ask the title's question in plain words, then give the short answer and promise the proof",
+    "verdict": "the blunt verdict in under ten words, then 'Here's the proof.'",
+    "quote_lead": "open on one short real quote from the fact sheet, then the claim it leads to",
+}
+INTRO_EXTRAS = {
+    "bigger_stake": "the bigger thing at stake than they clicked for",
+    "twist": "a twist the story really delivers: who actually came out ahead",
+    "human_cost": "the person or people who paid for it",
+    "time_bomb": "how close it came, or how fast it happened",
+    "villain": "the unexpected party behind it",
+}
+ENDINGS = {
+    "ring_back": "return to the opening image or number, now carrying everything the viewer learned",
+    "epilogue": "where things stand today, in one concrete before-and-after",
+    "the_number": "end on one number that sums the whole story, said plainly",
+    "the_object": "end on a single physical image (a store sign, a door, a ticket), described and left alone",
+    "flat_verdict": "a plain, unadorned statement of what it all meant, with no flourish",
+}
+
+RECENT = 2   # an option used by either of the last RECENT episodes is not offered again
+
+
+# ---------------------------------------------------------------- history
+
+def history() -> list:
+    p = STATE / "episodes.json"
+    try:
+        return json.loads(p.read_text()) if p.exists() else []
+    except (OSError, ValueError):
+        return []
+
+
+def recent_values(key: str, n: int = RECENT, slug: str = "") -> list:
+    return [e.get(key) for e in history()[-n:] if e.get(key) and e.get("slug") != slug]
+
+
+def allowed(options: dict, key: str, slug: str = "") -> dict:
+    """The options not used by the last episodes (all of them if that would leave none)."""
+    recent = set(recent_values(key, RECENT, slug))
+    out = {k: v for k, v in options.items() if k not in recent}
+    return out or dict(options)
+
+
+def allowed_media(slug: str = "") -> dict:
+    """Media not used by the last episode (the one before is fair game: a medium is a chapter, not the episode)."""
+    last = set()
+    for e in history()[-1:]:
+        if e.get("slug") != slug:
+            last |= set(e.get("media") or [])
+    return {k: v for k, v in MEDIA.items() if k not in last} or dict(MEDIA)
+
+
+# ---------------------------------------------------------------- what the writer is told
+
+def outline_brief(slug: str = "") -> str:
+    """The outline stage's part of the brief: choose a format, a device, a delivery, the hook, intro and ending types,
+    and which chapters (if any) are told in another medium."""
+    fm = allowed(FORMATS, "format", slug)
+    dv = allowed(DELIVERY, "delivery", slug)
+    hk = allowed(HOOKS, "hook_type", slug)
+    ex = allowed(INTRO_EXTRAS, "intro_type", slug)
+    en = allowed(ENDINGS, "ending_type", slug)
+    md = allowed_media(slug)
+    devs = {k: v for k, v in DEVICES.items()}
+    return (
+        "- The format (the container the story is told in, so no two episodes look like the same video with a new story "
+        "in it; the recent ones used the others): choose the one that suits this story:\n"
+        + "".join(f"  {k}: {v['pitch']}. Uses mostly {', '.join(v['graphics'])}"
+                  f"{'; scenes about ' + str(round(v['scene_share'] * 100)) + '% of the narration'}\n" for k, v in fm.items())
+        + "  The format's graphics and board items replace the default mix in the visuals section: use only what it lists "
+          "(plus photos, notes and the chapter and title cards), and its share of 3D scenes.\n"
+        + "- The device: one signature on-screen element that exists only in this episode, a small piece in a corner that "
+          "changes at every chapter and tells the story's running number or tension. Choose a kind: "
+        + "; ".join(f"{k} ({v})" for k, v in devs.items())
+        + ". Give it a label and one stop per chapter: {\"kind\":\"meter\",\"label\":\"CASH LEFT\",\"stops\":"
+          "[{\"chapter\":1,\"level\":0.9,\"text\":\"$4.1B\"}, ...]} where level is 0 to 1 (for a counter it only sets "
+          "the size; for a clock it is the fraction of a full turn) and text is what is written on it (up to 12 characters, "
+          "true to the fact sheet).\n"
+        + "- The narrator's delivery (one voice, a different way of reading it): "
+        + "; ".join(f"{k} ({v['register']})" for k, v in dv.items())
+        + ". Write the whole script in that register. Each chapter may also set \"pace\": slow, steady or brisk "
+          "(slow for a moment that should land, brisk for a rush); its \"words\" count is adjusted automatically so the "
+          "episode keeps its length.\n"
+        + "- The hook's type (it still states the title's claim at once, only the shape differs): "
+        + "; ".join(f"{k}: {v}" for k, v in hk.items()) + ".\n"
+        + "- The intro's extra line (the second line) is about: " + "; ".join(f"{k}: {v}" for k, v in ex.items()) + ".\n"
+        + "- The ending's type: " + "; ".join(f"{k}: {v}" for k, v in en.items()) + ".\n"
+        + "- Media: at most two chapters, never the intro, may be told in another medium when the story has a moment "
+          "that fits it, each chapter's beats then all in that one kind: "
+        + "; ".join(f"{k}: {v}" for k, v in md.items())
+        + ". Mark such a chapter with \"medium\": the kind. Most episodes have one or none.\n"
+        + "- Time: give each chapter that is set in a particular year \"year\": 1987 (its main year; leave it out for "
+          "recent or timeless chapters). Chapters before 1999 get the picture of their time automatically (silent film, "
+          "film, VHS).\n"
+        + "- Archival footage: where a real clip of the period or place would carry a line better than a photo (a 1950s "
+          "supermarket, a rocket launch, an old factory floor), a beat's shot may be {\"kind\": \"footage\", "
+          "\"query\": \"what to search for in the Internet Archive's public-domain films\", \"caption\": \"short\"}; "
+          "at most five in an episode, only where the story is before about 1990 or concerns a place, a process or a "
+          "machine. It becomes a board photo if nothing is found.\n"
+        + 'Add to the reply JSON: "format":"' + "|".join(fm) + '","device":{...},"delivery":"' + "|".join(dv)
+        + '","hook_type":"' + "|".join(hk) + '","intro_type":"' + "|".join(ex) + '","ending_type":"' + "|".join(en) + '".\n')
+
+
+def chapter_brief(script: dict) -> str:
+    """What every chapter's writer is told about the episode's format, delivery and media (the outline has them)."""
+    fm = FORMATS.get(script.get("format") or "")
+    out = ""
+    if fm:
+        out += (f"FORMAT: {script['format']}: {fm['pitch']}. Visual rules for this episode: graphics only from "
+                f"{', '.join(fm['graphics'])}; board items beside photos and notes only from {', '.join(fm['items'])}; "
+                f"about {round(fm['scene_share'] * 100)}% of the narration in 3D scenes (the format's share replaces the "
+                f"15-20% above"
+                + (f"; sets that fit: {', '.join(fm['sets'])}" if fm["sets"] else "")
+                + f"). Show: {fm['show']}.\n")
+    dv = DELIVERY.get(script.get("delivery") or "")
+    if dv:
+        out += f"DELIVERY: {script['delivery']}: write it {dv['register']}.\n"
+    dev = script.get("device")
+    if isinstance(dev, dict) and dev.get("kind") in DEVICES:
+        out += (f"DEVICE: the episode's {dev['kind']} reads \"{dev.get('label', '')}\" and changes at each chapter; "
+                "the narration can point at it when it moves a lot, never read it out.\n")
+    out += ("MEDIA kinds a chapter marked with \"medium\" is drawn in (every beat of it one of these): "
+            + "; ".join(f"{k}: " + v for k, v in MEDIA.items()) + ".\n"
+            "  thread: {\"kind\":\"thread\",\"title\":\"optional\",\"contact\":\"who the phone belongs to\",\"messages\":[{\"from\":\"name\",\"me\":false,\"text\":\"up to 14 words\",\"on\":\"word\"}]} (2-6 messages)\n"
+            "  broadcast: {\"kind\":\"broadcast\",\"channel\":\"NEWS 24\",\"headline\":\"up to 10 words\",\"ticker\":[\"short crawl line\"],\"anchor\":\"optional name\",\"lines\":[{\"text\":\"chyron line\",\"on\":\"word\"}]}\n"
+            "  desktop: {\"kind\":\"desktop\",\"os\":\"win98\",\"title\":\"window title\",\"windows\":[{\"title\":\"Inbox\",\"lines\":[\"short line\"],\"button\":\"OK\",\"on\":\"word\"}]} (1-3 windows, each up to 5 short lines)\n"
+            "  comic: {\"kind\":\"comic\",\"panels\":[{\"caption\":\"up to 12 words\",\"balloon\":\"optional up to 8 words\",\"icon\":ICON,\"on\":\"word\"}]} (3-4 panels)\n"
+            "  footage: {\"kind\":\"footage\",\"query\":\"search\",\"caption\":\"optional\"}\n")
+    return out
+
+
+# ---------------------------------------------------------------- length-neutral pace
+
+def rate_of(script: dict, chapter: int = 0) -> tuple:
+    """(rate percent, pitch Hz, longest pause seconds) the narrator reads a chapter with."""
+    d = DELIVERY.get(script.get("delivery") or "")
+    if not d:
+        return None
+    chs = script.get("chapters") or []
+    step = PACE_STEP.get(str((chs[chapter] if chapter < len(chs) else {}).get("pace") or "steady").lower(), 0)
+    return d["rate"] + step, d["pitch"], d["pause"]
+
+
+def speed_factor(rate: int) -> float:
+    """How much faster than the default pace a rate reads: the words a chapter needs to fill the same time."""
+    return (100 + rate) / (100 + BASE_RATE)
+
+
+def compensate(script: dict) -> None:
+    """Chapter word counts scaled so every chapter fills the time it was planned for at the default pace: a brisk
+    chapter gets more words, a slow one fewer, and the episode's length does not move."""
+    for ci, ch in enumerate(script.get("chapters") or []):
+        r = rate_of(script, ci)
+        if r and isinstance(ch.get("words"), (int, float)):
+            ch["words"] = max(40, round(ch["words"] * speed_factor(r[0])))
+
+
+def tag_for(script: dict, chapter: int) -> str:
+    """What a chapter's voiced take is stamped with beyond the global settings ('' for the default delivery)."""
+    r = rate_of(script, chapter)
+    return f" r{r[0]} p{r[1]} m{r[2]}" if r else ""
+
+
+# ---------------------------------------------------------------- era
+
+def era_for_year(year) -> str:
+    try:
+        y = int(str(year)[:4])
+    except (TypeError, ValueError):
+        return ""
+    if y < 1930:
+        return "silent"
+    if y < 1970:
+        return "film"
+    if y < 2000:
+        return "vhs"
+    return ""
+
+
+def eras(script: dict) -> dict:
+    """{chapter index: era} for the chapters that have one (a chapter's own "era" wins over its "year")."""
+    out = {}
+    for ci, ch in enumerate(script.get("chapters") or []):
+        e = ch.get("era") if ch.get("era") in ("silent", "film", "vhs") else era_for_year(ch.get("year"))
+        if e and ci > 0:
+            out[ci] = e
+    return out
+
+
+# Every filter takes the timeline option, so one chain grades only the beats it is told to.
+ERA_FILTERS = {
+    "silent": ["colorchannelmixer=.3:.59:.11:0:.3:.59:.11:0:.3:.59:.11:0:enable='{e}'",
+               "eq=contrast=1.22:brightness=-0.03:enable='{e}'",
+               "noise=alls=24:allf=t:enable='{e}'",
+               "drawgrid=w=0:h=1080:t=2:c=white@0.05:enable='{e}'"],
+    "film": ["colorchannelmixer=.55:.55:.15:0:.30:.62:.14:0:.2:.42:.2:0:enable='{e}'",
+             "eq=contrast=1.08:saturation=0.85:enable='{e}'",
+             "noise=alls=16:allf=t:enable='{e}'"],
+    "vhs": ["rgbashift=rh=-4:bh=4:enable='{e}'",
+            "eq=saturation=1.3:contrast=1.06:enable='{e}'",
+            "noise=alls=14:allf=t:enable='{e}'",
+            "drawgrid=w=0:h=4:t=1:c=black@0.16:enable='{e}'"],
+}
+
+
+def era_filter(spans: list) -> str:
+    """ffmpeg filters (with a leading comma, or '') grading [(era, start seconds, end seconds)] of a segment."""
+    out = ""
+    for era, a, b in spans:
+        if era not in ERA_FILTERS or b <= a:
+            continue
+        e = f"between(t,{a:.3f},{b:.3f})"
+        out += "".join("," + f.format(e=e) for f in ERA_FILTERS[era])
+    return out
+
+
+# ---------------------------------------------------------------- holding shots to the format
+
+def format_of(script: dict) -> dict | None:
+    return FORMATS.get(script.get("format") or "")
+
+
+def scene_share(script: dict, default: float) -> float:
+    f = format_of(script)
+    return f["scene_share"] if f else default
+
+
+def graphic_to_board(shot: dict, say: str) -> dict:
+    """A graphic as board evidence: a timeline or chart keeps its data, anything else is its title or the line's words."""
+    from . import shots
+    k, items = shot.get("kind"), []
+    if k == "timeline":
+        ev = [[str(e.get("date", "")), str(e.get("text", ""))] for e in shots._dicts(shot.get("events"))][:6]
+        if len(ev) >= 2:
+            items.append({"type": "timeline", "events": ev})
+    elif k == "chart":
+        pts = [[str(p.get("label", "")), p.get("value")] for p in shots._dicts(shot.get("points")) if shots.num(p.get("value"), None) is not None]
+        if len(pts) >= 2:
+            items.append({"type": "chart", "title": shot.get("title", ""), "points": pts[:8],
+                          "prefix": shot.get("prefix", ""), "suffix": shot.get("suffix", "")})
+    if items:
+        return {"kind": "board", "items": items}
+    title = shots._short(shot.get("title") or shot.get("heading"), 60)
+    if title:
+        return {"kind": "board", "items": [{"type": "note", "text": title}]}
+    return shots.fallback({"kind": "board"}, say, {})
+
+
+def enforce(shot: dict, script: dict, say: str, notes: list) -> dict:
+    """The shot held to the episode's format: a graphic or board item the format doesn't use becomes the nearest
+    thing it does (a note, a board timeline or chart). Media kinds, footage and scenes are left alone."""
+    f = format_of(script)
+    if not f or not isinstance(shot, dict):
+        return shot
+    from . import shots
+    k = shot.get("kind")
+    if k in ("scene", "footage") + MEDIA_KINDS:
+        return shot
+    if k in shots.GRAPHIC_KINDS:
+        if k in f["graphics"]:
+            return shot
+        notes.append(f"format {script['format']}: {k} -> board")
+        return graphic_to_board(shot, say)
+    if k in ("scene",) + MEDIA_KINDS + ("footage",):
+        return shot
+    keep = ALWAYS_ITEMS | set(f["items"])
+    items, changed = [], False
+    for it in shot.get("items") or []:
+        if isinstance(it, dict) and it.get("type") not in keep:
+            changed = True
+            text = shots._text_of(it) or shots._short(it.get("label") or it.get("title"), 60)
+            notes.append(f"format {script['format']}: {it.get('type')} -> {'note' if text else 'dropped'}")
+            if text:
+                items.append({"type": "note", "text": shots._short(text, 60), **{x: it[x] for x in ("on", "at") if x in it}})
+            continue
+        items.append(it)
+    return {**shot, "items": items} if changed and items else shot
+
+
+# ---------------------------------------------------------------- the same pose, the same angle
+
+POSES_MORE = ("pitch", "think", "point", "lean", "present", "shrug", "arms_up", "head_in_hands", "clasp", "count", "read",
+              "pockets", "hands_hips", "crossed", "nod", "shocked")
+MOVES_ROTATE = ("push", "pull", "orbit", "pan_left", "pan_right", "crane_up", "crane_down")
+PRESETS_ROTATE = ("medium", "close", "wide", "two_shot", "over_shoulder", "low", "high")
+
+
+def _h(*parts) -> int:
+    return int(hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:8], 16)
+
+
+def vary_scene(shot: dict, slug: str, bid: str, notes: list) -> dict:
+    """A scene whose people never change pose, and whose camera does what every other scene's does, gets a pose change
+    and a different move (chosen from the beat's id, so the same shot always gets the same one)."""
+    if shot.get("kind") != "scene":
+        return shot
+    shot = dict(shot)
+    cast = [dict(a) for a in shot.get("cast") or [] if isinstance(a, dict)]
+    changed = False
+    for j, a in enumerate(cast):
+        if not a.get("then") and not a.get("walk") and a.get("pose") in (None, "stand", "walk") and len(cast) <= 3:
+            pose = POSES_MORE[_h(slug, bid, j) % len(POSES_MORE)]
+            a["pose"] = pose
+            changed = True
+    if changed:
+        shot["cast"] = cast
+        notes.append("scene: the people held a stand, so they got a pose")
+    cam = dict(shot.get("camera") or {})
+    if not cam.get("move"):
+        cam["move"] = MOVES_ROTATE[_h(slug, bid, "m") % len(MOVES_ROTATE)]
+        shot["camera"] = cam
+        notes.append(f"scene: camera move {cam['move']}")
+    return shot
+
+
+# ---------------------------------------------------------------- titles
+
+TITLE_STOP = {"how", "why", "what", "the", "a", "an", "of", "for", "to", "in", "on", "and", "or", "is", "are", "with",
+              "its", "that", "this", "from", "was", "were", "did", "does"}
+
+
+def overused_title_words(titles: list, n: int = 4) -> list:
+    """Words that appear in two or more of the last n titles (the channel's own frame, which wears out)."""
+    seen = {}
+    for t in titles[-n:]:
+        for w in set(re.findall(r"[a-z]{3,}", str(t).lower())):
+            seen[w] = seen.get(w, 0) + 1
+    return sorted(w for w, c in seen.items() if c >= 2 and w not in TITLE_STOP)
+
+
+# ---------------------------------------------------------------- audio palette (one voice, no silent chapters)
+
+ROOM_TONES = {   # a barely-there bed under the narration: colour of the noise, band, level (dB)
+    "paper_room": ("pink", 180, 3800, -52),
+    "night_office": ("brown", 60, 900, -48),
+    "street_air": ("pink", 120, 2400, -51),
+    "studio_hush": ("white", 2500, 9000, -58),
+}
+
+
+def _pick(slug: str, salt: str, n: int) -> int:
+    import hashlib
+    return int(hashlib.sha1(f"{slug}:{salt}".encode()).hexdigest(), 16) % n
+
+
+def sfx_palette(slug: str) -> dict:
+    """This episode's sound effects: which recording each folder starts on, a gain nudge per effect
+    (so one episode's stamps are heavier and another's whooshes are airier), and one accent effect
+    played down so the palette differs. Seeded by the slug, so a re-render sounds the same."""
+    kinds = ("whoosh", "slap", "stamp", "scratch", "pin", "impact", "typewriter", "cash", "click", "flash")
+    gain = {k: (.8, .9, 1.0, 1.1, 1.2)[_pick(slug, "g" + k, 5)] for k in kinds}
+    quiet = kinds[_pick(slug, "quiet", len(kinds))]
+    gain[quiet] *= .55
+    return {"offset": _pick(slug, "offset", 7), "gain": gain}
+
+
+def room_tone(slug: str) -> tuple:
+    """(name, colour, low_hz, high_hz, dB) of this episode's room tone."""
+    name = sorted(ROOM_TONES)[_pick(slug, "room", len(ROOM_TONES))]
+    colour, lo, hi, db = ROOM_TONES[name]
+    return name, colour, lo, hi, db

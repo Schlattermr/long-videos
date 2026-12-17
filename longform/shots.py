@@ -17,6 +17,7 @@ import re
 from functools import lru_cache
 
 from .config import ROOT, SCENES
+from . import variety
 from .episode import Episode, beat_id, num
 
 REMOTION = ROOT / "remotion" / "src" / "lowpoly"
@@ -36,8 +37,15 @@ MAX_RECEIPT, MAX_PARTS, MAX_ROWS, MAX_HEADLINES, MAX_FINE, MAX_SIDE, MAX_ZONES, 
 DOC_STYLES = ("memo", "letter", "email", "receipt", "contract")
 # the full-screen graphics (drawn by scenes/diagram.html), beside the 3D scenes and the board
 GRAPHIC_KINDS = ("flow", "map", "timeline", "chart", "web", "stack", "document",
-                 "split", "sheet", "headlines", "fineprint", "versus", "scale", "blueprint")
-KIND_ALIASES = {"flow": "flow", "money_flow": "flow", "moneyflow": "flow", "diagram": "flow", "flowchart": "flow",
+                 "split", "sheet", "headlines", "fineprint", "versus", "scale", "blueprint",
+                 "thread", "broadcast", "desktop", "comic")   # the last four: another medium for a chapter (variety.MEDIA)
+KIND_ALIASES = {"text_thread": "thread", "texts": "thread", "chat": "thread", "imessage": "thread", "sms": "thread",
+                "news_broadcast": "broadcast", "tv_news": "broadcast", "newscast": "broadcast", "tv_broadcast": "broadcast",
+                "retro_desktop": "desktop", "computer": "desktop", "win98": "desktop", "old_computer": "desktop",
+                "comic_strip": "comic", "comics": "comic", "panels": "comic", "archive": "footage", "archival": "footage",
+                "archive_footage": "footage", "stock_footage": "footage", "film": "footage", "thread": "thread",
+                "broadcast": "broadcast", "desktop": "desktop", "comic": "comic", "footage": "footage",
+                "flow": "flow", "money_flow": "flow", "moneyflow": "flow", "diagram": "flow", "flowchart": "flow",
                 "flow_chart": "flow", "sankey": "flow", "money": "flow", "map": "map", "world_map": "map", "globe": "map",
                 "geo": "map", "route": "map", "routes": "map", "scene": "scene", "board": "board",
                 "timeline": "timeline", "history": "timeline", "chronology": "timeline", "dates": "timeline",
@@ -255,7 +263,7 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
     notes = []
     shot = dict(shot) if isinstance(shot, dict) else {}
     k = str(shot.get("kind") or "").strip().lower().replace(" ", "_").replace("-", "_")
-    if k and KIND_ALIASES.get(k, k) != shot.get("kind") and KIND_ALIASES.get(k) in GRAPHIC_KINDS + ("scene", "board"):
+    if k and KIND_ALIASES.get(k, k) != shot.get("kind") and KIND_ALIASES.get(k) in GRAPHIC_KINDS + ("scene", "board", "footage"):
         notes.append(f"kind {shot.get('kind')!r} -> {KIND_ALIASES[k]!r}")
         if KIND_ALIASES[k] == "document" and k in DOC_STYLES and not shot.get("style"):
             shot["style"] = k   # "kind": "receipt" is a document in the receipt style
@@ -617,6 +625,8 @@ def empty(shot: dict) -> bool:
         return not shot.get("nodes") and not shot.get("title")
     if shot.get("kind") == "map":
         return not (shot.get("places") or shot.get("countries") or shot.get("title"))
+    if shot.get("kind") == "footage":
+        return not shot.get("query")
     if shot.get("kind") in CONTENT:
         return not (shot.get(CONTENT[shot["kind"]]) or shot.get("title"))
     if shot.get("kind") == "scene":
@@ -649,6 +659,8 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
         return {"kind": "map", **({"title": shot["title"]} if shot.get("title") else {} if place else {"title": line}),
                 "places": [{k: place[k] for k in ("name", "label", "lat", "lon") if k in place}] if place else [],
                 "routes": [], "countries": []}
+    if (shot or {}).get("kind") == "footage":   # a clip that couldn't be had: the line's words on the board
+        return {"kind": "board", "items": [{"type": "note", "text": line}]}
     if (shot or {}).get("kind") in CONTENT:   # the new graphics: what's left of it, or its title
         k = shot["kind"]
         rest = {key: v for key, v in shot.items() if key in ("style", "prefix", "suffix", "heading", "left", "right", "source")}
@@ -727,6 +739,9 @@ def lint(ep: Episode) -> list:
     for ci, ch in enumerate(sc.get("chapters", [])):
         for bi, b in enumerate(ch.get("beats", [])):
             fixed, notes = fix_shot(b.get("shot") or {}, cast, titles, ci)
+            if b.get("id") not in ("intro", "outro") and not (ci == 0):   # the cold open keeps its own shape
+                fixed = variety.enforce(fixed, sc, str(b.get("say") or ""), notes)
+                fixed = variety.vary_scene(fixed, ep.slug, beat_id(ci, bi, b), notes)
             notes = moved.get(id(b), []) + notes
             if fixed["kind"] != "scene" and empty(fixed) and str(b.get("say") or "").strip():
                 fixed = fallback(fixed, b["say"], cast)   # an empty board or diagram: the line's first words
@@ -914,11 +929,12 @@ def fewer_scenes(sc: dict, research: dict | None = None) -> dict:
         st = _scene_set(b["shot"])
         rank[id(b)] = (seen.get(st, 0), -acting(b))
         seen[st] = seen.get(st, 0) + 1
-    over = sum(words(b) for b in scenes) - SCENE_SHARE * total
+    share = variety.scene_share(sc, SCENE_SHARE)   # the episode's format sets how much of it is 3D
+    over = sum(words(b) for b in scenes) - share * total
     for b in sorted(scenes, key=lambda b: rank[id(b)], reverse=True):
         if over <= 0:
             break
-        convert(b, f"over {SCENE_SHARE:.0%} of the episode in 3D")
+        convert(b, f"over {share:.0%} of the episode in 3D")
         over -= words(b)
     return notes
 
@@ -1352,10 +1368,94 @@ def _fix_blueprint(shot: dict, notes: list) -> dict:
     return out
 
 
-FIXERS = {"timeline": _fix_timeline, "chart": _fix_chart, "web": _fix_web, "stack": _fix_stack, "document": _fix_document,
+def _fix_thread(shot: dict, notes: list) -> dict:
+    """A phone text thread: messages {from, me, text} arriving one by one."""
+    out = _title(shot, {"kind": "thread", "contact": _short(shot.get("contact") or shot.get("with"), 30)})
+    msgs = []
+    for x in _dicts(shot.get("messages") or shot.get("lines")):
+        text = _short(x.get("text"), 110)
+        if not text:
+            continue
+        if len(msgs) >= MAX_MESSAGES:
+            notes.append(f"thread: more than {MAX_MESSAGES} messages")
+            break
+        msgs.append(_timing(x, {"from": _short(x.get("from") or x.get("who"), 24), "me": bool(x.get("me")), "text": text}))
+    out["messages"] = msgs
+    return out
+
+
+def _fix_broadcast(shot: dict, notes: list) -> dict:
+    """A TV news broadcast: a channel bug, an anchor name, a ticker, a headline and chyron lines."""
+    out = _title(shot, {"kind": "broadcast", "channel": _short(shot.get("channel"), 18).upper() or "NEWS",
+                        "anchor": _short(shot.get("anchor"), 30)})
+    out["ticker"] = [t for t in (_short(x, 90) for x in _list(shot.get("ticker"))) if t][:6]
+    lines = []
+    for x in _list(shot.get("lines")):
+        x = x if isinstance(x, dict) else {"text": x}
+        text = _short(x.get("text"), 70)
+        if text and len(lines) < 4:
+            lines.append(_timing(x, {"text": text}))
+    if not lines and _short(shot.get("headline"), 70):
+        lines = [{"text": _short(shot.get("headline"), 70)}]
+    if lines and _short(shot.get("headline"), 70) and lines[0]["text"] != _short(shot.get("headline"), 70):
+        out["headline"] = _short(shot.get("headline"), 70)
+    out["lines"] = lines
+    return out
+
+
+def _fix_desktop(shot: dict, notes: list) -> dict:
+    """A retro computer screen: windows {title, lines, button} opening one after another."""
+    out = _title(shot, {"kind": "desktop", "os": "win98"})
+    wins = []
+    for x in _dicts(shot.get("windows")):
+        lines = [t for t in (_short(l, 60) for l in _list(x.get("lines"))) if t][:5]
+        if not lines and not _short(x.get("title"), 30):
+            continue
+        if len(wins) >= MAX_WINDOWS:
+            notes.append(f"desktop: more than {MAX_WINDOWS} windows")
+            break
+        wins.append(_timing(x, {"title": _short(x.get("title"), 30) or "Message", "lines": lines,
+                                "button": _short(x.get("button"), 12)}))
+    out["windows"] = wins
+    return out
+
+
+def _fix_comic(shot: dict, notes: list) -> dict:
+    """A comic strip: 3-4 panels {caption, balloon, icon}."""
+    out = _title(shot, {"kind": "comic"})
+    panels = []
+    for x in _dicts(shot.get("panels")):
+        cap = _short(x.get("caption"), 90)
+        if not cap and not _short(x.get("balloon"), 60):
+            continue
+        if len(panels) >= MAX_PANELS:
+            notes.append(f"comic: more than {MAX_PANELS} panels")
+            break
+        icon = x.get("icon") if x.get("icon") in icons() else ""
+        panels.append(_timing(x, {"caption": cap, "balloon": _short(x.get("balloon"), 60), "icon": icon}))
+    out["panels"] = panels
+    return out
+
+
+def _fix_footage(shot: dict, notes: list) -> dict:
+    """An archival clip: a search for the Internet Archive's public-domain films and a caption. The pipeline fills
+    "clip" and "credit" when it has found one (footage.gather); without a find it becomes a board photo."""
+    q = _short(shot.get("query"), 80)
+    out = {"kind": "footage", "query": q}
+    if _short(shot.get("caption"), 60):
+        out["caption"] = _short(shot.get("caption"), 60)
+    for k in ("clip", "credit", "offset"):
+        if shot.get(k) is not None:
+            out[k] = shot[k]
+    return out
+
+
+MAX_MESSAGES, MAX_WINDOWS, MAX_PANELS = 6, 3, 4
+FIXERS = {"thread": _fix_thread, "broadcast": _fix_broadcast, "desktop": _fix_desktop, "comic": _fix_comic,
+          "footage": _fix_footage, "timeline": _fix_timeline, "chart": _fix_chart, "web": _fix_web, "stack": _fix_stack, "document": _fix_document,
           "split": _fix_split, "sheet": _fix_sheet, "headlines": _fix_headlines, "fineprint": _fix_fineprint,
           "versus": _fix_versus, "scale": _fix_scale, "blueprint": _fix_blueprint}
 # where each one's content is (empty without it)
-CONTENT = {"timeline": "events", "chart": "points", "web": "nodes", "stack": "stacks", "document": "lines",
+CONTENT = {"thread": "messages", "broadcast": "lines", "desktop": "windows", "comic": "panels", "timeline": "events", "chart": "points", "web": "nodes", "stack": "stacks", "document": "lines",
            "split": "items", "sheet": "rows", "headlines": "items", "fineprint": "lines", "versus": "points",
            "scale": "amounts", "blueprint": "zones"}
