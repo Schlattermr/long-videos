@@ -967,15 +967,6 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
           f"{paired[0].get('number', '')} {paired[0]['text']!r}", flush=True)
 
 
-# Every style says the title and thumbnail's claim in the first words (the expectation met at once,
-# not 20 seconds in); they differ in how they then promise the explanation.
-HOOK_STYLES = {
-    "claim_and_why": "the claim, then 'and here's how' / 'and I'll show you why'",
-    "number": "the title's number stated as the claim, then the promise to explain it",
-    "verdict": "the thumbnail's words as a flat verdict, then what the viewer will see that proves it",
-    "stakes": "the claim, then what was won or lost because of it",
-}
-
 
 def choose_hook(out: dict, facts: str, slug: str = ""):
     """The first five seconds decide whether anyone stays. The outline wrote one hook; the

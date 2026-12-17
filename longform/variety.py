@@ -154,7 +154,8 @@ def history() -> list:
 
 
 def recent_values(key: str, n: int = RECENT, slug: str = "") -> list:
-    return [e.get(key) for e in history()[-n:] if e.get(key) and e.get("slug") != slug]
+    others = [e for e in history() if e.get("slug") != slug]   # a redo is not its own predecessor
+    return [e.get(key) for e in others[-n:] if e.get(key)]
 
 
 def allowed(options: dict, key: str, slug: str = "") -> dict:
@@ -167,9 +168,8 @@ def allowed(options: dict, key: str, slug: str = "") -> dict:
 def allowed_media(slug: str = "") -> dict:
     """Media not used by the last episode (the one before is fair game: a medium is a chapter, not the episode)."""
     last = set()
-    for e in history()[-1:]:
-        if e.get("slug") != slug:
-            last |= set(e.get("media") or [])
+    for e in [e for e in history() if e.get("slug") != slug][-1:]:
+        last |= set(e.get("media") or [])
     return {k: v for k, v in MEDIA.items() if k not in last} or dict(MEDIA)
 
 
@@ -409,8 +409,6 @@ def enforce(shot: dict, script: dict, say: str, notes: list) -> dict:
             return shot   # only a timeline or chart keeps its data on the board: a flow, map or stack would become a bare title
         notes.append(f"format {script['format']}: {k} -> board")
         return board
-    if k in ("scene",) + MEDIA_KINDS + ("footage",):
-        return shot
     keep = ALWAYS_ITEMS | set(f["items"])
     items, changed = [], False
     for it in shot.get("items") or []:
@@ -487,7 +485,6 @@ ROOM_TONES = {   # a barely-there bed under the narration: colour of the noise, 
 
 
 def _pick(slug: str, salt: str, n: int) -> int:
-    import hashlib
     return int(hashlib.sha1(f"{slug}:{salt}".encode()).hexdigest(), 16) % n
 
 

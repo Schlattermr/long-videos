@@ -1282,7 +1282,9 @@ def _desktop_data(ep, bid, shot, b, clk, late, prev, files):
     b.update(os=str(shot.get("os") or "win98"), windows=[{"title": w["title"], "lines": w.get("lines") or [],
                                                            "button": w.get("button", "")} for w in wins])
     _timed(b["windows"], wins, clk, late, 1.6, first=.4)
-    _carry_media(b, prev, "windows", clk.start, lambda w: (w["title"], tuple(w["lines"])))
+    # a screen holds four windows; a beat that would go past that opens on a clean desktop (they piled up and shrank)
+    if prev and len(prev.get("windows") or []) + len(b["windows"]) <= 4:
+        _carry_media(b, prev, "windows", clk.start, lambda w: (w["title"], tuple(w["lines"])))
 
 
 def _comic_data(ep, bid, shot, b, clk, late, prev, files):

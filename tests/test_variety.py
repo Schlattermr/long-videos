@@ -244,3 +244,32 @@ def test_media_beats_keep_what_is_on_screen():
     nc = {"kind": "comic"}
     sg._comic_data(None, "x", {"panels": [{"caption": "2"}]}, nc, clk, late, pc, {})
     assert [p["caption"] for p in nc["panels"]] == ["1", "2"]
+
+
+def test_a_redo_still_avoids_the_last_two_other_episodes(monkeypatch):
+    hist = [{"slug": "a", "format": "ledger"}, {"slug": "b", "format": "trial", "media": ["comic"]},
+            {"slug": "c", "format": "countdown", "media": ["thread"]}]
+    monkeypatch.setattr(variety, "history", lambda: hist)
+    assert variety.recent_values("format", 2, "c") == ["ledger", "trial"]   # redoing c: a and b, not just b
+    assert "comic" not in variety.allowed_media("c") and "thread" in variety.allowed_media("c")   # b's, not its own
+
+
+def test_device_stop_for_a_missing_chapter_never_overlaps():
+    s = {"device": {"kind": "counter", "stops": [{"chapter": 1, "text": "1"}, {"chapter": 2, "text": "2"},
+                                                 {"chapter": 3, "text": "3"}]}}
+    tl = [{"chapter": 1, "start": 0, "seconds": 10}, {"chapter": 3, "start": 10, "seconds": 10}]   # chapter 2 has no beats
+    assert [(st["text"], a, b) for st, a, b in device.spans(s, tl)] == [("1", 0, 10), ("3", 10, 20)]
+
+
+def test_desktop_screen_holds_four_windows_then_starts_clean():
+    from types import SimpleNamespace
+    from longform import segments as sg
+    clk, late = SimpleNamespace(start=10.0), (lambda t, need: t)
+    win = lambda n: {"title": f"W{n}", "lines": ["x"]}
+    prev = {"kind": "desktop", "windows": [dict(win(k), button="", at=1) for k in range(3)]}
+    b = {}
+    sg._desktop_data(None, "x", {"windows": [win(3)]}, b, clk, late, prev, {})
+    assert len(b["windows"]) == 4 and b["cut"]
+    nb = {}
+    sg._desktop_data(None, "x", {"windows": [win(4)]}, nb, clk, late, b, {})
+    assert [w["title"] for w in nb["windows"]] == ["W4"] and not nb.get("cut")

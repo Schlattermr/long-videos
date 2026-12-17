@@ -170,7 +170,7 @@ def gather(ep: Episode) -> dict:
                     looked = 0
                     try:
                         for item in search(q):
-                            if any(v.get("landing", "").endswith(item["identifier"]) for v in index.values()):
+                            if any(v.get("landing") == f"https://archive.org/details/{item['identifier']}" for v in index.values()):
                                 continue   # no film twice in an episode
                             dest = ep.path("media", "footage", f"{bid}.mp4")
                             got = fetch(item, dest)

@@ -95,7 +95,9 @@ def spans(script: dict, timeline: list) -> list:
     dev = script.get("device")
     if not isinstance(dev, dict) or not dev.get("stops"):
         return []
-    stops = sorted(dev["stops"], key=lambda s: s["chapter"])
+    # only stops whose chapter has beats: a stop for a missing chapter left the one before it running to the end,
+    # under every later stop
+    stops = sorted((s for s in dev["stops"] if starts_of(timeline, s["chapter"])), key=lambda s: s["chapter"])
     ends = {}
     for t in timeline:
         c = t["chapter"]
