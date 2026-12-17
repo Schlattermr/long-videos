@@ -52,7 +52,7 @@ jobs:
         env:
           CINEMA_MODAL_GPU: ${{ vars.CINEMA_MODAL_GPU || 'L4' }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          sudo rm -f /var/lib/man-db/auto-update; I="sudo apt-get install -y -qq --no-install-recommends ffmpeg"; timeout 300 $I > /dev/null || { sudo dpkg --configure -a; sudo apt-get update -qq && $I > /dev/null; }   # skip the slow index refresh unless needed
           pip install -q -r requirements.txt "modal>=1.7,<2"
           npm install -g @anthropic-ai/claude-code > /dev/null
           modal deploy blender/modal_render.py
