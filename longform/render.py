@@ -284,13 +284,27 @@ def _join(ep: Episode, audio: Path) -> Path:
     final = ep.path("final", "episode.mp4")
     from . import device
     try:
-        if device.apply(ep, video, audio, final, segments.ENC):   # the episode's signature element over the picture
+        if device.apply(ep, video, audio, final, segments.ENC) and _sound_ok(final):   # the episode's signature element
             return final
     except Exception as e:   # a corner element is never worth losing the episode
         print(f"  device overlay skipped ({str(e)[:200]})", flush=True)
     ff("-i", video, "-i", audio, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
        "-movflags", "+faststart", "-shortest", final)
+    if not _sound_ok(final):
+        raise RuntimeError(f"{final} has no sound track as long as its picture: refusing to ship it")
     return final
+
+
+def _sound_ok(final: Path) -> bool:
+    """The finished file has a sound track that runs (within a second) as long as its picture."""
+    def dur(sel):
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", sel, "-show_entries", "stream=duration",
+                            "-of", "csv=p=0", str(final)], capture_output=True, text=True).stdout.split()
+        return float(r[0]) if r and r[0] not in ("", "N/A") else 0.0
+    v, a = dur("v:0"), dur("a:0")
+    if not (a > 0 and abs(a - v) < 1):
+        print(f"  {final.name}: sound {a:.1f}s against picture {v:.1f}s", flush=True)
+    return a > 0 and abs(a - v) < 1
 
 
 def rejoin(ep: Episode) -> Path:

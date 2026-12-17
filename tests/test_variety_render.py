@@ -66,3 +66,13 @@ def test_footage_segment_is_cut_to_its_beat_length():
     assert out.exists()
     assert 1.8 < float(probe(out)) < 2.3
     assert probe(out, "stream=width,height").replace("\n", ",") in ("1920,1080", "1920,1080,")
+
+
+def test_a_file_without_sound_is_never_passed_as_finished():
+    from longform import render
+    ep = Episode("sound-test")
+    silent = make(ep, "silent.mp4", ["-f", "lavfi", "-i", "color=c=gray:s=320x240:d=3:r=24"], ["-pix_fmt", "yuv420p"])
+    assert not render._sound_ok(silent)
+    voiced = make(ep, "voiced.mp4", ["-f", "lavfi", "-i", "color=c=gray:s=320x240:d=3:r=24", "-f", "lavfi", "-i",
+                                     "sine=d=3"], ["-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+    assert render._sound_ok(voiced)

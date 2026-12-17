@@ -325,6 +325,7 @@ jobs:
           # Claude here ranks the thumbnails.
           if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then npm install -g @anthropic-ai/claude-code > /dev/null; fi
       - name: Join, mix, package
+        timeout-minutes: 90   # the longest so far was 53: fail loudly (the voice takes are saved for a reuse) rather than hang
         run: python -u -m longform finish "${{ needs.prepare.outputs.slug }}"
       - name: Publish for review
         env:
