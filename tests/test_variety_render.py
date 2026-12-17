@@ -39,8 +39,11 @@ def test_device_overlay_renders_over_the_video():
     video = make(ep, "v.mp4", ["-f", "lavfi", "-i", "color=c=gray:s=1920x1080:d=14:r=24"], ["-pix_fmt", "yuv420p"])
     audio = make(ep, "a.wav", ["-f", "lavfi", "-i", "sine=f=220:d=14"])
     final = ep.path("final.mp4")
-    assert device.apply(ep, video, audio, final, ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
+    from longform import segments
+    assert device.apply(ep, video, audio, final, segments.ENC)   # the real encoder settings, -an included
     assert abs(float(probe(final)) - 14) < .3
+    assert subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type",
+                           "-of", "csv=p=0", str(final)], capture_output=True, text=True).stdout.strip() == "audio"
     # it is on screen in its corner mid-chapter (the plain grey corner is empty, so it may sit there)
     where = device.corner(ep.slug)
     x = 1920 - device.SIZE[0] - device.MARGIN if where.endswith("right") else device.MARGIN

@@ -225,6 +225,7 @@ def apply(ep: Episode, video: Path, audio: Path, final: Path, enc: list) -> bool
         return False
     inputs, graph, label = spec
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), *inputs, "-i", str(audio), "-filter_complex", graph,
-                    "-map", f"[{label}]", "-map", f"{len(inputs) // 8 + 1}:a", *enc, "-c:a", "aac", "-b:a", "192k",
-                    "-movflags", "+faststart", "-shortest", str(final)], check=True)
+                    "-map", f"[{label}]", "-map", f"{len(inputs) // 8 + 1}:a", *[a for a in enc if a != "-an"],   # -an drops the mapped audio
+                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(final)],
+                   check=True, timeout=1200)   # a stuck encode falls back to the plain join (the caller catches it)
     return True
