@@ -719,6 +719,19 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     return out
 
 
+def _badge_text(text, most: int) -> str:
+    """Text for the corner badge, never cut mid-word: "$12.5 billion" -> "$12.5B", and anything still too long ends at
+    its last whole word."""
+    t = " ".join(str(text or "").split())
+    if len(t) > most:
+        for long, short in ((r"\s*billions?\b", "B"), (r"\s*millions?\b", "M"), (r"\s*thousands?\b", "K"), (r"\s*percent\b", "%")):
+            t = re.sub(long, short, t, flags=re.I)
+    if len(t) > most:
+        cut = t[:most + 1].rsplit(" ", 1)[0] if " " in t[:most + 1] else ""
+        t = cut.rstrip(" ,;:-")
+    return t
+
+
 def choose_variety(out: dict, slug: str) -> None:
     """The outline's variety choices made valid: a format, delivery and device the writer didn't pick (or picked from the
     ones just used) are chosen here, the device's stops and each chapter's medium, pace and year tidied."""
@@ -735,16 +748,16 @@ def choose_variety(out: dict, slug: str) -> None:
         for st in dev.get("stops") or []:
             if isinstance(st, dict) and 0 < int(num(st.get("chapter"), -1)) < len(chs):
                 stops.append({"chapter": int(num(st["chapter"])), "level": min(1.0, max(0.0, num(st.get("level"), .5))),
-                              "text": str(st.get("text") or "")[:12]})
+                              "text": _badge_text(st.get("text"), 14)})
         if stops:
-            out["device"] = {"kind": dev["kind"], "label": str(dev.get("label") or "")[:22].upper(), "stops": sorted(stops, key=lambda x: x["chapter"])}
+            out["device"] = {"kind": dev["kind"], "label": _badge_text(dev.get("label"), 22).upper(), "stops": sorted(stops, key=lambda x: x["chapter"])}
         else:
             out.pop("device", None)
     else:
         out.pop("device", None)
-    media = 0
+    media, fresh = 0, variety.allowed_media(slug)   # not a medium the last episode used
     for ci, ch in enumerate(chs):
-        if ch.get("medium") not in variety.MEDIA or ci == 0 or media >= 2:
+        if ch.get("medium") not in fresh or ci == 0 or media >= 2:
             ch.pop("medium", None)
         else:
             media += 1

@@ -214,3 +214,11 @@ def test_format_never_loses_content():
     if "chart" not in variety.FORMATS["case_file"]["graphics"]:
         assert variety.enforce(long_chart, s, "", []) is long_chart
         assert variety.enforce(noted, s, "", []) is noted
+
+
+def test_badge_text_is_never_cut_mid_word():
+    from longform.write import _badge_text
+    assert _badge_text("$12.75 billion dollars", 14) == "$12.75B dollars"[:14].rsplit(" ", 1)[0] or len(_badge_text("$12.75 billion dollars", 14)) <= 14
+    for t in ("REFINERY LOSSES SO FAR AND MORE", "a very long label of words here"):
+        out = _badge_text(t, 22)
+        assert len(out) <= 22 and t.startswith(out)

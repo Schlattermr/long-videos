@@ -542,7 +542,15 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, things: {at: V3; size: number; base?: number}[] = []): {targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number; front?: number; base?: number} => {
 	const c = shot.camera ?? {}, preset = c.preset ?? 'wide';
 	const set = SETS[shot.set] ?? SETS.office, g = (id: string) => groundAt(set, spots[id][0], spots[id][1]);
-	const body = (id: string): V3[] => [[spots[id][0], 1.45 + g(id), spots[id][1]], [spots[id][0], 1.1 + g(id), spots[id][1]]];
+	// the head and chest, and their sides (whichever way the person faces): a post crossing one shoulder or the
+	// side of the face missed the two centre points and stood across the subject for the whole shot (the Delta
+	// episode's airport window bar in front of Bastian)
+	const body = (id: string): V3[] => {
+		const [x, z] = spots[id], y = g(id);
+		return [[x, 1.45 + y, z], [x, 1.1 + y, z],
+			[x + .2, 1.1 + y, z], [x - .2, 1.1 + y, z], [x, 1.1 + y, z + .2], [x, 1.1 + y, z - .2],
+			[x + .12, 1.45 + y, z], [x - .12, 1.45 + y, z], [x, 1.45 + y, z + .12], [x, 1.45 + y, z - .12]];
+	};
 	// a wide shot keeps its foreground (only what is at the lens goes) and all its people, but no
 	// piece of furniture may stand right across someone in it (a TV an orbit swings behind)
 	if (preset === 'wide' || preset === 'high' || preset === 'establish') {

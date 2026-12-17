@@ -869,7 +869,9 @@ function buildChart(b, i) {
       fadeOff(ring, true);
     }
   }
-  const EV = pts.map((p, k) => show[k] && !bars ? [at(k), px(k), py(p.value), 1.12] : null).filter(Boolean);
+  // no close-up past the whole sheet's width: zoomed in on a point, the axis numbers (or the last values) were
+  // cut off at the edge of the frame. The camera still drifts to each point as it lands and pushes in slowly.
+  const EV = pts.map((p, k) => show[k] && !bars ? [at(k), px(k), py(p.value), 0] : null).filter(Boolean);
   camera(b, view, EV, [SX, SY - 30, SX + SW, SY + SH], top);
 }
 

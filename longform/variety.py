@@ -317,8 +317,7 @@ def eras(script: dict) -> dict:
 ERA_FILTERS = {
     "silent": ["colorchannelmixer=.3:.59:.11:0:.3:.59:.11:0:.3:.59:.11:0:enable='{e}'",
                "eq=contrast=1.22:brightness=-0.03:enable='{e}'",
-               "noise=alls=24:allf=t:enable='{e}'",
-               "drawgrid=w=0:h=1080:t=2:c=white@0.05:enable='{e}'"],
+               "noise=alls=24:allf=t:enable='{e}'"],
     "film": ["colorchannelmixer=.55:.55:.15:0:.30:.62:.14:0:.2:.42:.2:0:enable='{e}'",
              "eq=contrast=1.08:saturation=0.85:enable='{e}'",
              "noise=alls=16:allf=t:enable='{e}'"],
