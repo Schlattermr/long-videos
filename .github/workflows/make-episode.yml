@@ -317,7 +317,7 @@ jobs:
       - name: Install
         run: |
           sudo rm -f /var/lib/man-db/auto-update; I="sudo apt-get install -y -qq --no-install-recommends ffmpeg"; timeout 300 $I > /dev/null || { sudo dpkg --configure -a; sudo apt-get update -qq && $I > /dev/null; }   # skip the slow index refresh unless needed
-          pip install -q -r requirements.txt
+          pip install -q -r requirements.txt librosa   # librosa: beat snapping in the mix, which only finish runs
           # Only for a segment a render machine didn't deliver (the repairs were rendered there).
           HYPERFRAMES_SKIP_SKILLS=1 npm ci --no-audit --no-fund
           (cd remotion && npm ci --no-audit --no-fund)
