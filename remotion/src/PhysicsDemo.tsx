@@ -2,9 +2,9 @@ import React from 'react';
 import {AbsoluteFill, useCurrentFrame} from 'remotion';
 import {ThreeCanvas} from '@remotion/three';
 import {useThree} from '@react-three/fiber';
-import {Pile} from './lowpoly/Physics';
+import {Pile} from './physics/Physics';
 
-// A pile of coins dropping on a floor: the check that lowpoly/Physics.tsx gives the same picture for the same frame.
+// A pile of coins dropping on a floor: the check that physics/Physics.tsx gives the same picture for the same frame.
 const Aim: React.FC = () => {
 	const {camera} = useThree();
 	camera.lookAt(0, .5, 0);
