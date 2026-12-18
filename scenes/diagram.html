@@ -588,7 +588,7 @@ function money(v, pre = "", suf = "", dec = null) {   // 1250000 -> 1.25M (when 
 }
 // The camera: up close on each new thing (events [t, x, y, zoom]), then back out to show all of it
 // (box: what has to fit) under the title (top), all the way back before the beat ends.
-function camera(b, view, EV, box, top) {
+function camera(b, view, EV, box, top, zmax = 99) {   // zmax: never closer than this (a sheet stays whole)
   const CY = (top + H) / 2, AH = H - top, PAD = 70;
   // the push through the beat, the kick as things land and the breathing add up to 7.5% more zoom, and
   // the sway moves it 14px: the framing leaves room for both, so the edge cards stay whole
@@ -597,7 +597,7 @@ function camera(b, view, EV, box, top) {
   const zo = Math.min(1, W / (bw + 2 * SWX), AH / (bh + 2 * SWY)) / ZX, MOVE = 1.0;
   const over = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2, zo];
   const fit = c => {   // never past the edge of what's there
-    const z = Math.max(zo, c[2]), hw = W / 2 / (z * ZX) - SWX, hh = AH / 2 / (z * ZX) - SWY;
+    const z = Math.max(zo, Math.min(zmax, c[2])), hw = W / 2 / (z * ZX) - SWX, hh = AH / 2 / (z * ZX) - SWY;
     const x = bw <= 2 * hw ? clamp(c[0], box[2] + PAD - hw, box[0] - PAD + hw) : clamp(c[0], box[0] - PAD + hw, box[2] + PAD - hw);
     const y = bh <= 2 * hh ? clamp(c[1], box[3] + PAD - hh, box[1] - PAD + hh) : clamp(c[1], box[1] - PAD + hh, box[3] + PAD - hh);
     return { x, y, z };
@@ -1260,8 +1260,9 @@ function buildSplit(b, i) {
       head.style.opacity = u; bill.style.opacity = u;
       for (const g of segs) { const v = ease(clamp((t - g.p.at) / .5)); g.s.style.transform = `scaleX(${v})`; g.row.style.opacity = clamp((t - g.p.at) / .3); g.row.style.transform = `translateX(${(1 - ease(clamp((t - g.p.at) / .4))) * 40}px)`; }
     });
-    EV.push([b.split.at, SX + SW / 2, BY + BH / 2, 1.0]);
-    segs.forEach(g => EV.push([g.p.at, SX + SW / 2, g.y + 20, 1.05]));
+    // (zoom 0 = the whole box: pushed in on the bar, the receipt slid off the left edge)
+    EV.push([b.split.at, SX + SW / 2, BY + BH / 2, 0]);
+    segs.forEach(g => EV.push([g.p.at, SX + SW / 2, g.y + 20, 0]));
     box = [RX, Math.min(RY, top + 20), SX + SW, Math.max(RY + RH, BY + BH + 50 + segs.length * 104)];
   }
   camera(b, view, EV, box, top);
@@ -1331,10 +1332,13 @@ function buildSheet(b, i) {
     } else { sel.style.opacity = 0; refs.forEach(f => f.style.opacity = 0); bar.textContent = ""; }
   });
   // the camera keeps column B (the numbers, and the ring round the answer) in frame however far it pushes in
+  // (pushed in past the sheet's width, the row numbers and the start of column A went off the left edge, and the
+  // answer's ring off the right: the Carnival episode). The ring and the highlight carry the answer instead.
+  const ZF = W / ((SW + 120) * 1.14);
   const aimX = z => Math.max(SX + SW / 2, SX + SW + 70 - (W / 2 / (z * 1.14) - 16));
   const EV = rows.map(r => { const c = cells.find(c => c.r0.label + "|" + c.r0.value === r.label + "|" + r.value), z = r.mark === "answer" ? 1.25 : 1.08;
     return [r.at - (r.formula ? .55 : 0), aimX(z), FY + (r.formula ? c.y / 2 : c.y), z]; });
-  camera(b, view, EV, [SX, FY, SX + SW, FY + 156 + all.length * RH], top);
+  camera(b, view, EV, [SX, FY, SX + SW, FY + 156 + all.length * RH], top, ZF);
 }
 
 // ---------------------------------------------------------------- headlines: clippings pinned up one over another
@@ -1466,7 +1470,7 @@ function buildVersus(b, i) {
     const sw = sp.offsetWidth, sh = sp.offsetHeight;
     sp.style.left = (W / 2 - sw / 2) + "px"; sp.style.top = (PY + PH - sh - 60) + "px";
     UPDATES.push(t => { const u = clamp((t - b.verdict.at) / .22); sp.style.opacity = u > 0 ? .95 : 0; sp.style.transform = `rotate(-8deg) scale(${1 + 1.3 * (1 - ease(u))})`; });
-    EV.push([b.verdict.at, W / 2, PY + PH - sh / 2 - 60, 1.15]);
+    EV.push([b.verdict.at, W / 2, PY + PH / 2, 0]);   // both cards whole (pushed in, the title hid their headings)
   }
   camera(b, view, EV, [(W - 2 * PW - GAP) / 2, PY, (W + 2 * PW + GAP) / 2, PY + PH], top);
 }
