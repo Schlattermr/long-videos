@@ -79,6 +79,7 @@ jobs:
           overwrite: true   # a later call replaces it with everything delivered so far
           path: |
             episodes/*/cinema/*/clip.mp4
+            episodes/*/cinema/*/sound.json
             episodes/*/cinema/results.json
           retention-days: 3
           if-no-files-found: ignore

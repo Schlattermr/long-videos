@@ -67,7 +67,8 @@ def beat_times(track: Path) -> tuple:
     try:
         import librosa
         sr = 22050
-        r = subprocess.run(["ffmpeg", "-v", "error", "-i", key, "-t", "300", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+        # the whole track (up to 15 min): its length is the loop period, so a cut-short decode put beats where there are none
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", key, "-t", "900", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
                            capture_output=True, timeout=120)
         y = np.frombuffer(r.stdout, dtype="<f4")
         if not r.returncode and len(y) > sr * 5:
