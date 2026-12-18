@@ -273,3 +273,28 @@ def test_desktop_screen_holds_four_windows_then_starts_clean():
     nb = {}
     sg._desktop_data(None, "x", {"windows": [win(4)]}, nb, clk, late, b, {})
     assert [w["title"] for w in nb["windows"]] == ["W4"] and not nb.get("cut")
+
+
+def test_a_medium_is_one_or_two_beats_never_a_chapter():
+    from longform import variety
+    bc = lambda h: {"kind": "broadcast", "headline": h, "lines": [{"text": h}]}
+    beats = [{"say": "a", "shot": {"kind": "board", "items": []}}, {"say": "b", "shot": bc("One")}, {"say": "c", "shot": bc("Two")},
+             {"say": "d", "shot": bc("Three")}, {"say": "e", "shot": {"kind": "board", "items": []}}, {"say": "f", "shot": bc("Four")}]
+    changed = variety.cap_media(beats)
+    assert [b["shot"]["kind"] for b in beats] == ["board", "broadcast", "broadcast", "board", "board", "board"]
+    assert [bi for bi, _ in changed] == [3, 5]
+    assert beats[3]["shot"]["items"][0]["text"] == "Three"   # the moment's words stay on screen as a note
+
+
+def test_the_receipt_is_not_printed_again_on_the_next_line():
+    from types import SimpleNamespace
+    from longform import segments
+    shot = {"kind": "split", "heading": "$100", "items": [{"text": "Fares", "amount": "$65", "_at": 0}, {"text": "Spent", "amount": "$35", "_at": 0}],
+            "total": {"label": "TOTAL", "amount": "$100", "_at": 0}, "split": {"title": "Where", "parts": [{"label": "Fare", "value": 65, "_at": 0}]}}
+    late = lambda at, need: at
+    first = {}
+    segments._split_data(None, "a", shot, first, SimpleNamespace(start=0.0), late, None, None)
+    second = {}
+    segments._split_data(None, "b", shot, second, SimpleNamespace(start=10.0), late, dict(first, kind="split"), None)
+    assert second.get("cut") and all(x["at"] < 10 for x in second["items"])
+    assert second["total"]["at"] < 10 and second["split"]["at"] < 10 and second["split"]["parts"][0]["at"] < 10

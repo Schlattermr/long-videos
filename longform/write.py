@@ -659,9 +659,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         if ci == 0 and out.get("intro_type") in variety.INTRO_EXTRAS:
             first += (f"The second line (the extra) is about: {variety.INTRO_EXTRAS[out['intro_type']]}. ")
         if ch.get("medium") in variety.MEDIA and ci:
-            first += (f"This chapter is told in the {ch['medium']} medium: {variety.MEDIA[ch['medium']]}. Apart from the chapter "
-                      f"card, every beat's shot is a {{\"kind\": \"{ch['medium']}\"}} shot as described in MEDIA above; the "
-                      "narration is unchanged in style. ")
+            first += (f"This chapter has one {ch['medium']} moment: {variety.MEDIA[ch['medium']]}. Give the one or two lines in a "
+                      f"row where it fits best (never more) a {{\"kind\": \"{ch['medium']}\"}} shot as described in MEDIA above; "
+                      "every other beat has the usual shots. The narration is unchanged in style. ")
         if ci and ch.get("pace") in ("slow", "brisk"):
             first += ("Read " + ("slowly: fewer, weightier sentences. " if ch["pace"] == "slow" else "briskly: short, quick sentences. "))
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")

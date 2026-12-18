@@ -527,6 +527,14 @@ function union(i, key, id) {
   for (const b of runOf(i)) for (const x of b[key] ?? []) if (!seen.has(id(x))) { seen.add(id(x)); out.push(x); }
   return out;
 }
+// the pieces of the run's earlier beats: one not in this beat but in an earlier one stays up; one only in a
+// later beat keeps its place, empty, until that beat (shown from the start, the sheet's answer row was there
+// before its sum was typed)
+function earlier(i, key, id) {
+  const s = new Set();
+  for (const b of runOf(i)) { if (b === DATA.beats[i]) break; for (const x of b[key] ?? []) s.add(id(x)); }
+  return s;
+}
 // a board surface big enough for any camera move over the box
 function surfaceFor(parent, x0, y0, x1, y1) {
   return el("div", `position:absolute;left:${x0 - 3200}px;top:${y0 - 2200}px;width:${x1 - x0 + 6400}px;height:${y1 - y0 + 4400}px;
@@ -1267,7 +1275,7 @@ function buildSheet(b, i) {
   const { layer, view } = graphicLayer(b, i);
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
-  const all = union(i, "rows", r => r.label + "|" + r.value);
+  const all = union(i, "rows", r => r.label + "|" + r.value), had = earlier(i, "rows", r => r.label + "|" + r.value);
   const RH = 86, NW = 80, AW = 980, BW = 440, SW = NW + AW + BW, SX = (W - SW) / 2, FY = top + 20, GY = FY + 96;
   const sheet = el("div", `position:absolute;left:${SX}px;top:${FY}px;width:${SW}px;height:${96 + 60 + all.length * RH}px;background:#fff;border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.45);overflow:hidden`, "", view);
   slapIn(sheet, b.cut ? b.start - 5 : b.start + .02, (rnd(seat(i) + 9) - .5) * 1.2, seat(i) * 1.7 + 100);
@@ -1295,7 +1303,7 @@ function buildSheet(b, i) {
     let barText = "", active = null;
     for (const c of cells) {
       const r = mine.get(c.r0.label + "|" + c.r0.value);
-      if (!r) { c.a.textContent = c.r0.label; c.bc.textContent = c.r0.value; continue; }   // from an earlier beat
+      if (!r) { const up = had.has(c.r0.label + "|" + c.r0.value); c.a.textContent = up ? c.r0.label : ""; c.bc.textContent = up ? c.r0.value : ""; continue; }
       const lead = r.formula ? .95 : .4, ta = r.at - lead;
       const na = Math.round(clamp((t - ta) / .35) * r.label.length);
       c.a.textContent = t >= ta ? r.label.slice(0, na) : "";
@@ -1337,12 +1345,13 @@ function buildHeadlines(b, i) {
   const { layer, view } = graphicLayer(b, i);
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
-  const all = union(i, "items", x => x.outlet + "|" + x.text), mine = new Map(its.map(x => [x.outlet + "|" + x.text, x]));
+  const all = union(i, "items", x => x.outlet + "|" + x.text), mine = new Map(its.map(x => [x.outlet + "|" + x.text, x])),
+    had = earlier(i, "items", x => x.outlet + "|" + x.text);
   const n = all.length, cols = n <= 2 ? n : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols);
   const CW = Math.min(820, (W - 160) / cols + 60), AH = H - top - 40, RH_ = AH / rows;
   const EV = [], placed = [];
   all.forEach((x0, k) => {
-    const x = mine.get(x0.outlet + "|" + x0.text), at = x ? x.at : b.start - 5;
+    const x = mine.get(x0.outlet + "|" + x0.text), at = x ? x.at : had.has(x0.outlet + "|" + x0.text) ? b.start - 5 : 1e9;
     const c = k % cols, r = Math.floor(k / cols);
     const cx = 80 + (W - 160) * (c + .5) / cols + (rnd(i * 31 + k) - .5) * 60, cy = top + RH_ * (r + .5) + (rnd(i * 17 + k) - .5) * 40;
     const e = paper(`width:${CW}px;padding:26px 34px 30px`, `<div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid ${INK};padding-bottom:8px;margin-bottom:14px">
@@ -1429,7 +1438,8 @@ function buildVersus(b, i) {
   const { layer, view } = graphicLayer(b, i);
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
-  const all = union(i, "points", x => x.side + "|" + x.text), mine = new Map(pts.map(x => [x.side + "|" + x.text, x]));
+  const all = union(i, "points", x => x.side + "|" + x.text), mine = new Map(pts.map(x => [x.side + "|" + x.text, x])),
+    had = earlier(i, "points", x => x.side + "|" + x.text);
   const PW = 800, GAP = 160, PY = top + 10, PH = H - PY - 60;
   const EV = [];
   ["left", "right"].forEach((side, s) => {
@@ -1443,7 +1453,7 @@ function buildVersus(b, i) {
     pane.querySelectorAll(".vt").forEach(e => fit(e, 42, 26, PW - 130, (PH - 200) / Math.max(1, items.length) - 30));
     slapIn(pane, b.cut ? b.start - 5 : b.start + s * .15, (s ? 1 : -1) * 1.2);
     pane.querySelectorAll(".vp").forEach((e, k) => {
-      const x = mine.get(side + "|" + items[k].text), at = x ? x.at : b.start - 5;
+      const x = mine.get(side + "|" + items[k].text), at = x ? x.at : had.has(side + "|" + items[k].text) ? b.start - 5 : 1e9;
       UPDATES.push(t => { const u = clamp((t - at) / .35); e.style.opacity = u; e.style.transform = `translateX(${(1 - pop(u)) * (s ? 40 : -40)}px)`; });
       if (x) EV.push([at, W / 2 + (s ? 30 : -30), PY + e.offsetTop + 60, 1.0]);   // lean toward the side speaking, both titles still whole
     });
@@ -1537,7 +1547,7 @@ function buildBlueprint(b, i) {
   const { layer, view } = graphicLayer(b, i);
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
-  const all = union(i, "zones", z => z.id), mine = new Map(zs.map(z => [z.id, z]));
+  const all = union(i, "zones", z => z.id), mine = new Map(zs.map(z => [z.id, z])), had = earlier(i, "zones", z => z.id);
   const K = Math.min(16.4, (H - top - 120) / 60), BWD = 100 * K + 120, BHT = 60 * K + 120, BX = (W - BWD) / 2, BY = top + 10;
   const sheet = el("div", `position:absolute;left:${BX}px;top:${BY}px;width:${BWD}px;height:${BHT}px;background:#1d4f91;box-shadow:0 18px 40px rgba(0,0,0,.5);
     background-image:linear-gradient(rgba(255,255,255,.09) 2px, transparent 2px),linear-gradient(90deg, rgba(255,255,255,.09) 2px, transparent 2px),linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
@@ -1548,7 +1558,7 @@ function buildBlueprint(b, i) {
   const P = (x, y) => [60 + x * K, 60 + y * K];
   const box = {}, EV = [];
   for (const z0 of all) {
-    const z = mine.get(z0.id), at = z ? z.at : b.start - 5;
+    const z = mine.get(z0.id), at = z ? z.at : had.has(z0.id) ? b.start - 5 : 1e9;
     const [x, y] = P(z0.x, z0.y), w = z0.w * K, h = z0.h * K;
     box[z0.id] = { x, y, w, h };
     const fill = svgEl("rect", { x, y, width: w, height: h, fill: "rgba(255,255,255,.06)", opacity: 0 }, svg);
@@ -1668,6 +1678,8 @@ function buildBroadcast(b, i) {
   const chy = el("div", "position:absolute;left:0;right:0;bottom:92px;height:120px", "", layer);
   el("div", `position:absolute;left:50px;bottom:0;width:230px;height:120px;background:#d11a2a;color:#fff;font:400 54px/120px Anton;text-align:center;letter-spacing:.04em`, esc(b.channel || "NEWS"), chy);
   const bar = el("div", `position:absolute;left:280px;right:50px;bottom:0;height:120px;background:#f4f6fb;color:#0a1733;font:400 62px/120px Anton;padding-left:40px;white-space:nowrap;overflow:hidden;text-transform:uppercase`, "", chy);
+  const roll = () => el("div", "position:absolute;left:40px;top:0;right:0;height:120px;white-space:nowrap", "", bar);
+  const rollOld = roll(), rollNew = roll();
   const tick = el("div", "position:absolute;left:0;right:0;bottom:0;height:78px;background:#05080f;overflow:hidden;border-top:3px solid #d11a2a", "", layer);
   const txt = (b.ticker && b.ticker.length ? b.ticker : [head]).map(x => esc(x)).join("   ◆   ");
   const crawl = el("div", "position:absolute;top:0;white-space:nowrap;color:#fff;font:600 40px/78px Inter", txt + "   ◆   " + txt + "   ◆   " + txt, tick);
@@ -1679,10 +1691,17 @@ function buildBroadcast(b, i) {
   UPDATES.push(t => {
     live.style.opacity = Math.floor(t * 1.6) % 2 ? .35 : 1;
     crawl.style.transform = `translateX(${-((t * 150) % Math.max(1, cw))}px)`;
-    let cur = null; lines.forEach(l => { if (t >= l.at) cur = l; });
-    bar.textContent = cur ? cur.text : ""; if (cur) bar.style.fontSize = sizeOf.get(cur) + "px";
-    const u = cur ? clamp((t - cur.at) / .3) : 0;
-    chy.style.opacity = cur ? 1 : 0; chy.style.transform = `translateX(${(1 - ease(u)) * -160}px)`;
+    // the bar slides in once; each later line rolls up into it, pushing the one before up and out (a line
+    // swapped in place, the whole bar jumping in again, read as a pop)
+    let k = -1; lines.forEach((l, j) => { if (t >= l.at) k = j; });
+    const cur = lines[k], prev = lines[k - 1];
+    const u = cur ? ease(clamp((t - cur.at) / .45)) : 0;
+    rollNew.textContent = cur ? cur.text : ""; if (cur) rollNew.style.fontSize = sizeOf.get(cur) + "px";
+    rollOld.textContent = prev && u < 1 ? prev.text : ""; if (prev) rollOld.style.fontSize = sizeOf.get(prev) + "px";
+    rollNew.style.transform = `translateY(${prev ? (1 - u) * 120 : 0}px)`;
+    rollOld.style.transform = `translateY(${-u * 120}px)`;
+    const v = lines[0] ? ease(clamp((t - lines[0].at) / .35)) : 0;
+    chy.style.opacity = cur ? 1 : 0; chy.style.transform = `translateX(${(1 - v) * -160}px)`;
   });
 }
 function buildDesktop(b, i) {

@@ -1146,6 +1146,18 @@ def _split_data(ep, bid, shot, b, clk, late, prev, files):
             parts.append({"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": round(start, 3)})
             start += .45
         b["split"] = {"title": sp.get("title", ""), "at": round(max(last + .5, parts[0]["at"] - .5), 3), "parts": parts}
+    if prev and prev.get("heading") == b["heading"]:   # the same receipt, a line further on: what's printed stays printed
+        _carry(b, prev, "items", lambda x: (x["text"], x["amount"]), clk.start)
+        up = clk.start - 5
+        if b.get("total") and prev.get("total") and (prev["total"]["label"], prev["total"]["amount"]) == (b["total"]["label"], b["total"]["amount"]):
+            b["total"]["at"] = up
+        if b.get("split") and prev.get("split"):
+            old = {(x["label"], x["value"]) for x in prev["split"]["parts"]}
+            for x in b["split"]["parts"]:
+                if (x["label"], x["value"]) in old:
+                    x["at"] = up
+            if prev["split"]["title"] == b["split"]["title"]:
+                b["split"]["at"] = up
 
 
 def _sheet_data(ep, bid, shot, b, clk, late, prev, files):

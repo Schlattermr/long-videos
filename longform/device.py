@@ -195,27 +195,57 @@ def overlay_args(ep: Episode, video: Path) -> tuple | None:
     px = vw - SIZE[0] - MARGIN if where.endswith("right") else MARGIN
     py = MARGIN if where.startswith("top") else vh - SIZE[1] - MARGIN
     quiet = quiet_spans(video, px, py, SIZE[0], SIZE[1])
-    inputs, chain, label, n = [], "", "0:v", 0
     folder = ep.path("build", "device")
     folder.mkdir(parents=True, exist_ok=True)
+    shows = []   # (png, start, end): every appearance fades in and out in full, never a cut on or off
     for k, (st, a, b) in enumerate(sp):
         png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), str(st.get("text", "")), accent, folder / f"stop{k}.png")
-        for pa, pb in _shown(a, b, hide, quiet):
-            # every appearance fades in and out in full: never a cut on or off
-            # (each appearance is a still that lasts only as long as it is shown, moved to its time: one looping for the
-            # whole episode per appearance made the final encode several times slower)
-            dur = pb - pa
-            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(png)]
-            n += 1
-            chain += (f"[{n}:v]format=rgba,fade=t=in:st=0:d={FADE}:alpha=1,fade=t=out:st={dur - FADE:.3f}:d={FADE}:alpha=1,"
-                      f"setpts=PTS-STARTPTS+{pa:.3f}/TB[d{n}];"
-                      f"[{label}][d{n}]overlay=x={px}:y={py}:enable='between(t,{pa:.3f},{pb:.3f})':eof_action=pass[v{n}];")
-            label = f"v{n}"
-    if not n:
+        shows += [(png, pa, pb) for pa, pb in _shown(a, b, hide, quiet)]
+    if not shows:
         print("  device: its corner is never clear long enough: not shown", flush=True)
         return None
-    print(f"  device: shown {n} times in the {where.replace('_', ' ')} corner, only where it covers nothing", flush=True)
-    return inputs, chain.rstrip(";"), label
+    track = badge_track(shows, _duration(video), folder / "track.mov")
+    print(f"  device: shown {len(shows)} times in the {where.replace('_', ' ')} corner, only where it covers nothing", flush=True)
+    # one corner-sized track on the picture's own clock: an input per appearance, each moved to its time, froze
+    # ffmpeg for good on a GitHub runner (at the same frame every time; never here)
+    return ["-i", str(track)], f"[1:v]format=rgba[d];[0:v][d]overlay=x={px}:y={py}:eof_action=pass[v]", "v"
+
+
+def _duration(video: Path) -> float:
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1",
+                                 str(video)], capture_output=True, text=True, check=True).stdout.split()[0])
+
+
+def badge_track(shows: list, seconds: float, out: Path) -> Path:
+    """[(png, start, end)] -> a transparent SIZE video `seconds` long at FPS: each still faded in and out over its
+    stretch, nothing elsewhere. Frames are written straight to ffmpeg (no filter graph to stall)."""
+    import numpy as np
+    w, h = SIZE
+    n = int(round(seconds * FPS))
+    blank = bytes(w * h * 4)
+    imgs = {png: np.asarray(Image.open(png).convert("RGBA").resize((w, h)), np.float32) for png, _, _ in shows}
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-r", str(FPS),
+                             "-i", "-", "-c:v", "qtrle", str(out)], stdin=subprocess.PIPE)
+    try:
+        cur = sorted(shows, key=lambda s: s[1])
+        for k in range(n):
+            t = k / FPS
+            hit = next(((png, a, b) for png, a, b in cur if a <= t < b), None)
+            if not hit:
+                proc.stdin.write(blank)
+                continue
+            png, a, b = hit
+            f = min(1.0, (t - a) / FADE, (b - t) / FADE)
+            px = imgs[png].copy()
+            px[..., 3] *= max(0.0, f)
+            proc.stdin.write(px.astype(np.uint8).tobytes())
+        proc.stdin.close()
+        if proc.wait(timeout=300):
+            raise RuntimeError("ffmpeg could not write the device track")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    return out
 
 
 def apply(ep: Episode, video: Path, audio: Path, final: Path, enc: list) -> bool:
@@ -226,7 +256,7 @@ def apply(ep: Episode, video: Path, audio: Path, final: Path, enc: list) -> bool
     inputs, graph, label = spec
     # progress every 30 s so a slow encode shows in the log; a stuck one is killed and the caller joins without the device
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-stats_period", "30", "-stats", "-y", "-i", str(video), *inputs, "-i", str(audio), "-filter_complex", graph,
-                    "-map", f"[{label}]", "-map", f"{len(inputs) // 8 + 1}:a", *[a for a in enc if a != "-an"],   # -an drops the mapped audio
+                    "-map", f"[{label}]", "-map", f"{inputs.count('-i') + 1}:a", *[a for a in enc if a != "-an"],   # -an drops the mapped audio
                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(final)],
                    check=True, timeout=900)
     return True

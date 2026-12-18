@@ -208,8 +208,8 @@ def outline_brief(slug: str = "") -> str:
         + "; ".join(f"{k}: {v}" for k, v in hk.items()) + ".\n"
         + "- The intro's extra line (the second line) is about: " + "; ".join(f"{k}: {v}" for k, v in ex.items()) + ".\n"
         + "- The ending's type: " + "; ".join(f"{k}: {v}" for k, v in en.items()) + ".\n"
-        + "- Media: at most two chapters, never the intro, may be told in another medium when the story has a moment "
-          "that fits it, each chapter's beats then all in that one kind: "
+        + "- Media: at most two chapters, never the intro, may have one moment (one or two lines in a row, never the "
+          "whole chapter) shown in another medium when the story has a moment that fits it: "
         + "; ".join(f"{k}: {v}" for k, v in md.items())
         + ". Mark such a chapter with \"medium\": the kind. Most episodes have one or none.\n"
         + "- Time: give each chapter that is set in a particular year \"year\": 1987 (its main year; leave it out for "
@@ -242,7 +242,7 @@ def chapter_brief(script: dict) -> str:
     if isinstance(dev, dict) and dev.get("kind") in DEVICES:
         out += (f"DEVICE: the episode's {dev['kind']} reads \"{dev.get('label', '')}\" and changes at each chapter; "
                 "the narration can point at it when it moves a lot, never read it out.\n")
-    out += ("MEDIA kinds a chapter marked with \"medium\" is drawn in (every beat of it one of these): "
+    out += ("MEDIA kinds a chapter marked with \"medium\" has one moment in (one or two beats in a row, never more): "
             + "; ".join(f"{k}: " + v for k, v in MEDIA.items()) + ".\n"
             "  thread: {\"kind\":\"thread\",\"title\":\"optional\",\"contact\":\"who the phone belongs to\",\"messages\":[{\"from\":\"name\",\"me\":false,\"text\":\"up to 14 words\",\"on\":\"word\"}]} (2-6 messages)\n"
             "  broadcast: {\"kind\":\"broadcast\",\"channel\":\"NEWS 24\",\"headline\":\"up to 10 words\",\"ticker\":[\"short crawl line\"],\"anchor\":\"optional name\",\"lines\":[{\"text\":\"chyron line\",\"on\":\"word\"}]}\n"
@@ -370,6 +370,39 @@ def graphic_to_board(shot: dict, say: str) -> dict:
     if title:
         return {"kind": "board", "items": [{"type": "note", "text": title}]}
     return shots.fallback({"kind": "board"}, say, {})
+
+
+MEDIA_BEATS = 2   # a medium is a moment (one or two lines), not a chapter: a whole chapter of it was too long
+
+
+def _media_words(shot: dict) -> str:
+    """A media shot's main words, for the board note that replaces it."""
+    k = shot.get("kind")
+    first = lambda xs, f: next((str(x.get(f) or "") for x in xs or [] if isinstance(x, dict) and x.get(f)), "")
+    return {"broadcast": str(shot.get("headline") or "") or first(shot.get("lines"), "text"),
+            "thread": first(shot.get("messages"), "text"), "desktop": first(shot.get("windows"), "title"),
+            "comic": first(shot.get("panels"), "caption")}.get(k, "")
+
+
+def cap_media(beats: list) -> list:
+    """Keeps a chapter's media shots to one run of at most MEDIA_BEATS beats in a row (the first); any other media
+    beat becomes a board note of its main words. [(beat index, note)] for what was changed; beats changed in place."""
+    from . import shots
+    out, run, done = [], 0, False
+    for bi, b in enumerate(beats):
+        sh = b.get("shot") or {}
+        if sh.get("kind") not in MEDIA_KINDS:
+            done = done or run > 0
+            continue
+        if not done and run < MEDIA_BEATS:
+            run += 1
+            continue
+        done = True
+        words = shots._short(_media_words(sh), 60)
+        b["shot"] = {"kind": "board", "items": [{"type": "note", "text": words}]} if words \
+            else shots.fallback({"kind": "board"}, str(b.get("say") or ""), {})
+        out.append((bi, f"{sh['kind']} past its {MEDIA_BEATS} beats -> board"))
+    return out
 
 
 def _as_note(it: dict) -> str:
