@@ -63,3 +63,33 @@ def test_cinema_sound_events_land_in_the_episode_timeline(tmp_path, monkeypatch)
     got = cinema.sound_events(ep)
     assert [k for _, k in got] == ["click", "cash"]       # frame 1 (the shot's opening) and a frame past its end make no sound
     assert got[0][0] == pytest.approx(100 + 29 / 30 - .04, abs=1e-3)
+
+
+def test_a_text_unreadable_only_in_the_preview_stops_the_render_until_it_is_left_out(tmp_path):
+    import hashlib, json
+    from longform import cinema
+    d = tmp_path
+    (d / "tests").mkdir()
+    script = "import kit\nkit.start()\nkit.done()\n"
+    (d / "build.py").write_text(script)
+    fault = '"EXTENDED" (stamptxt): too close in tone to what is behind it to read (contrast 1.2:1, at least 3:1)'
+    (d / "tests" / "preview_text.json").write_text(json.dumps(
+        {"hash": hashlib.sha1(script.encode()).hexdigest()[:16], "text": [fault]}))
+
+    def verdict():   # the stills all read clean, for whatever build.py is now
+        (d / "tests" / "text_verdict.json").write_text(json.dumps({"hash": cinema._script_hash(d), "unreadable": []}))
+    verdict()
+    assert cinema.text_gate(d, 90) == [fault]   # caught before the full render, not after it
+    (d / "build.py").write_text(script.replace("kit.done()", "kit.drop_texts(['stamptxt'])\nkit.done()"))
+    verdict()
+    assert cinema.text_gate(d, 90) == []        # left out: the shot renders without it
+    (d / "build.py").write_text(script.replace("kit.start()", "kit.start(samples=8)"))
+    verdict()
+    assert cinema.text_gate(d, 90) == []        # a preview of another script says nothing about this one
+
+
+def test_a_text_box_off_the_frame_is_not_measured_as_readable():
+    import numpy as np
+    from longform import cinema
+    rgb = np.zeros((540, 960, 3), np.uint8)
+    assert cinema.text_contrast(rgb, ["t", 1200, 700, 1100, 600]) is None   # wholly past the bottom-right corner

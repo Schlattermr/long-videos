@@ -988,7 +988,7 @@ def text_contrast(rgb, box: list, scale: float = 1.0) -> float | None:
     x0, y0, x1, y1 = [int(round(v * scale)) for v in box[1:5]]
     h, w = rgb.shape[:2]
     x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
-    if (x1 - x0) * (y1 - y0) < 60:
+    if x1 <= x0 or y1 <= y0 or (x1 - x0) * (y1 - y0) < 60 * min(1.0, scale / 0.5) ** 2:   # (the preview's quarter size measures smaller boxes)
         return None
     c = rgb[y0:y1, x0:x1].reshape(-1, 3).astype(float) / 255
     lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
@@ -1084,9 +1084,28 @@ def text_gate(shot_dir: Path, frames: int) -> list:
     if got.get("hash") != _script_hash(shot_dir):
         t = test(shot_dir, frames, 95)
         if not t["ok"]:
-            return ["the shot no longer renders its test frames"]
+            return [f"the shot no longer renders its test frames ({str(t.get('error') or '')[-300:].strip()})"]
         got = json.loads(v.read_text()) if v.exists() else {}
-    return got.get("unreadable", ["the text check did not run"])
+    return got.get("unreadable", ["the text check did not run"]) + _preview_text(shot_dir)
+
+
+_ADDED = re.compile(r"^[ \t]*kit\.(?:drop_texts|cover_pops)\(.*\)\n", re.M)   # lines the gates add before kit.done
+
+
+def _preview_text(shot_dir: Path) -> list:
+    """The text faults the last whole-shot preview found between the test stills, while build.py is that script
+    (give or take the lines the gates add), less the texts kit.drop_texts takes out. Without this, a text unreadable
+    only between the stills passed every gate and the shot was thrown away after its full render."""
+    try:
+        got = json.loads((shot_dir / "tests" / "preview_text.json").read_text())
+        script = (shot_dir / "build.py").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return []
+    import hashlib
+    if got.get("hash") != hashlib.sha1(_ADDED.sub("", script).encode()).hexdigest()[:16]:
+        return []
+    gone = set(re.findall(r"['\"]([^'\"]+)['\"]", " ".join(re.findall(r"kit\.drop_texts\((.*)\)", script))))
+    return [t for t in got.get("text") or [] if not ((m := FAULT_OBJECT.match(t)) and m.group(1) in gone)]
 
 
 def pop_gate(shot_dir: Path, frames: int) -> list:
@@ -1096,8 +1115,8 @@ def pop_gate(shot_dir: Path, frames: int) -> list:
     got = json.loads(v.read_text()) if v.exists() else {}
     if got.get("hash") != _script_hash(shot_dir):
         t = test(shot_dir, frames, 96)
-        if not t["ok"]:
-            return [{"object": "", "why": "the shot no longer renders its test frames"}]
+        if not t["ok"]:   # (Blender's error kept, so a fix that breaks the build can be traced)
+            return [{"object": "", "why": f"the shot no longer renders its test frames ({str(t.get('error') or '')[-300:].strip()})"}]
         got = json.loads(v.read_text()) if v.exists() else {}
     return got.get("pops", [{"object": "", "why": "the pop check did not run"}])
 
@@ -1258,6 +1277,13 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
         text = text_unreadable(report, dict(zip(at, _rgb(mp4, at, 480))) if at else {}, scale=0.25)
     except Exception as e:
         text = [f"the text check could not run on the preview ({type(e).__name__}: {str(e)[:160]})"]
+    import hashlib
+    try:   # kept for text_gate: the shot is not rendered in full while any of it stands
+        (shot_dir / "tests" / "preview_text.json").write_text(json.dumps({
+            "hash": hashlib.sha1(_ADDED.sub("", (shot_dir / "build.py").read_text(encoding="utf-8")).encode()).hexdigest()[:16],
+            "text": [t for t in text if FAULT_OBJECT.match(t)]}))
+    except OSError:
+        pass
     why = []
     for start, secs in f["blank"]:
         a = int(start * FPS) + 1
