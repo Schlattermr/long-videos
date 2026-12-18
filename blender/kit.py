@@ -13,7 +13,9 @@ Run by `python -m longform.cinema still|render <shot folder>`, which sets:
   CINEMA_FRAME   the frame for a still, or several ("6,1,12", with #### in CINEMA_OUT)
   CINEMA_OUT     the still's PNG, or the frame pattern for a render (…/frame_####)
   CINEMA_RANGE   with render: only frames first-last (the shot is rendered in chunks)
-  CINEMA_SAMPLES EEVEE samples (32 by default)
+  CINEMA_SAMPLES EEVEE samples (32 by default); with CINEMA_ENGINE=CYCLES, Cycles samples (48)
+  CINEMA_ENGINE  CYCLES to render with Cycles on the GPU (the hero shots' final render, set by longform/cinema.py);
+                 anything else: EEVEE, which every test and preview uses
   CINEMA_SCALE   resolution percentage (100; lower only for quick tests)
 Units: 1 Blender unit = 1 metre. Frames count from 1.
 """
@@ -43,9 +45,42 @@ FRAMES = int(os.getenv("CINEMA_FRAMES", "240"))
 SHOT_DIR = Path(os.getenv("CINEMA_SHOT", "."))
 _labels = []   # objects check_frame() looks at
 _texts = []    # (body, font file) of every kit.text, for the spelling and glyph check outside Blender
+_cues = []     # [frame, effect] of everything that pops in, for the shot's sound effects (sound.json, see done())
 
 
 # ------------------------------------------------------------------ scene
+
+def _cycles(s) -> None:
+    """Cycles on the GPU for a hero shot's final render: OptiX, else CUDA (or HIP, Metal, oneAPI). With no GPU this
+    raises, so the render fails in seconds and is done in EEVEE instead (Cycles on two CPU cores would take hours)."""
+    s.render.engine = "CYCLES"
+    c = s.cycles
+    c.samples = int(os.getenv("CINEMA_SAMPLES", "48"))
+    c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02
+    c.use_denoising = True
+    try:
+        c.denoiser = "OPENIMAGEDENOISE"
+        c.denoising_use_gpu = True
+    except (AttributeError, TypeError):
+        pass   # (older or newer Blender: the default denoiser does)
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces = 6, 3, 3
+    c.transmission_bounces, c.transparent_max_bounces = 6, 8
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
+        try:
+            prefs.compute_device_type = kind
+            getattr(prefs, "refresh_devices", prefs.get_devices)()
+        except Exception:
+            continue
+        gpus = [d for d in prefs.devices if d.type == kind]
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == kind
+            c.device = "GPU"
+            print(f"CYCLES on {kind}: {', '.join(d.name for d in gpus)}", flush=True)
+            return
+    raise RuntimeError("CYCLES needs a GPU and none was found")
+
 
 def start(samples: int | None = None) -> bpy.types.Scene:
     """An empty scene set up for the shot: 1920x1080, 30 fps, EEVEE, frames 1..CINEMA_FRAMES, AgX
@@ -63,6 +98,8 @@ def start(samples: int | None = None) -> bpy.types.Scene:
     s.eevee.use_shadows = True
     s.view_settings.view_transform = "AgX"
     s.view_settings.look = "AgX - Medium High Contrast"
+    if os.getenv("CINEMA_ENGINE", "").upper() == "CYCLES":
+        _cycles(s)
     s.render.film_transparent = False
     s.render.image_settings.file_format = "PNG"
     world()
@@ -419,6 +456,9 @@ def pop(obj, frame: int, overshoot: float = 1.12, out: int | None = None):
     """Pop in at `frame` (scale 0, past full size, settle over half a second); with `out`,
     shrink away over the last quarter second before that frame."""
     full = tuple(obj.scale)
+    if frame > 2:   # (a piece already there when the shot opens makes no sound)
+        body = str(getattr(obj.data, "body", "")) if obj.type == "FONT" else ""
+        _cues.append([int(frame), ("cash" if "$" in body else "click") if obj.type == "FONT" else "slap"])
     keys = {frame: (0, 0, 0), frame + 9: tuple(v * overshoot for v in full), frame + 15: full}
     if frame > 1:
         keys[frame - 1] = (0, 0, 0)
@@ -1025,6 +1065,9 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
     in-frame check, saves the .blend and renders what CINEMA_MODE asks for."""
     (SHOT_DIR / "finish.json").write_text(json.dumps(
         {"bloom": bloom, "grain": min(grain, 0.06), "vignette": vignette, "warmth": warmth}))
+    # The shot is silent; what pops in is written down so the episode's sound design can put an effect on it
+    # (longform/cinema.py sound_events, snapped to the music's beat there). Several at once play as one.
+    (SHOT_DIR / "sound.json").write_text(json.dumps(sorted({(f, k) for f, k in _cues})))
     check_frame()
     try:   # when each text first shows (a tenth of its final size), every third frame
         sc = bpy.context.scene

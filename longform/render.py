@@ -168,6 +168,8 @@ def mix(ep: Episode, voice: Path, total: float) -> tuple:
     bed, credits = music_bed(ep, total)
     gone = cinema.covered(ep)   # a 3D shot replaced the picture there: its stamps and slaps go too
     events = [e for e in segments.sound_events(ep) if not any(a <= e[0] < b for a, b in gone)]
+    # the 3D shots are silent: what pops in during them gets its effects, landed on the music's beat where one is near
+    events += sound.snap_to_beats(cinema.sound_events(ep), music_plan(ep))
     sfx = sound.sfx_track(events, total, ep.path("build", "sfx.wav"), variety.sfx_palette(ep.slug))
     # The script's music cues: "drop" cuts the music out under a beat, "swell" lifts it (0.3 s ramps).
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
