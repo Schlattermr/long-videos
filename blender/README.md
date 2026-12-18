@@ -58,6 +58,8 @@ about 18 hours in all. The finish waits for them. Shots still not built keep the
 | `CINEMA_MODEL` | sonnet | the model that builds shots |
 | `CINEMA_FIX_ROUNDS` | 3 | fix rounds after the first test |
 | `CINEMA_MIN_S` / `CINEMA_MAX_S` | 6 / 12 | a shot's length in seconds |
+| `CINEMA_HERO_ENGINE` | cycles | the final render of the hero shots (the intro's three and the outro) in `cycles` or `eevee`. See "Hero shots in Cycles" |
+| `CINEMA_HERO_SAMPLES` | 48 | Cycles samples for them (with denoising) |
 | `CINEMA_IMAGES` | one per shot, up to 45 | Cloudflare reference frames per episode at most (each ~100 of the free 10,000 daily neurons) |
 
 ## What it costs
@@ -91,3 +93,37 @@ is shown: wholly inside the frame, facing the camera (35 degrees at most), lette
 nothing in front of it (`kit.text_report`, written to `text_report.json`). Its contrast against what is right
 behind it is measured in the rendered pixels (at least 3:1). Claude is shown every fault in its tests; a shot
 with any fault left is not rendered, and a render with one is not used (its beats get their normal graphic).
+
+## Hero shots in Cycles
+
+The intro's shots and the outro are what a viewer sees first and last, so their final render uses Cycles (real
+light, haze and depth of field) on the Modal GPU instead of EEVEE. Everything before the final render (Claude's
+build, the test frames, the preview) stays in EEVEE, so the look is agreed there and Cycles only finishes it.
+`kit.start()` switches on `CINEMA_ENGINE=CYCLES`, set by `longform/cinema.py` for those renders alone: OptiX, else
+CUDA, 48 samples, adaptive, denoised, in 30-frame chunks (a chunk per GPU, so one stays inside Modal's hour).
+
+If Cycles does not deliver (no usable GPU kind at Modal, a timeout, a damaged frame, a blank or unreadable result)
+the same shot is rendered again in EEVEE, and the log says so ("the Cycles render did not deliver"), so the worst
+case is the old result plus the minutes the failed attempt took. `CINEMA_HERO_ENGINE=eevee` turns it off. Check the
+first run's log for `CYCLES on OPTIX` and the seconds per frame.
+
+## The channel's look
+
+Each shot's brief carries the episode's look (`longform/looks.py`: wall and floor colours, accent, board) as a rule
+above the cinema skill's own colour advice, and the finished clip is tinted toward the look's colour (`look.json`,
+`cinema.tint_filter`, about half the look's `tintK`) so the 3D shots sit with the Remotion scenes.
+
+## Which beats get a shot
+
+The planner is shown a tag on lines that suggest a kind of picture (`[figure]` a number that moves, `[document]`, `[collapse]`,
+`[reach]`; `cinema._TAGS`) and the recipe menu names each recipe's file, so figures go to the chart and money recipes,
+papers to the archive and case-file recipes, collapses to the domino and chain recipes, and spread to the map and
+network recipes. It is a hint: a line that shows its narration literally still wins.
+
+## Sound
+
+The shots are silent, but what pops in during one is not: `kit.pop` writes each pop to `sound.json`
+(a click for a label, a till for a dollar figure, a paper slap for a card or object), `cinema.sound_events` places
+them on the episode's timeline, and `render.mix` lays them over the shot's stretch, which loses the sound effects
+the replaced beats would have made. [librosa](https://librosa.org) finds each music track's beats (`sound.beat_times`) and
+`sound.snap_to_beats` moves an effect onto a beat when one is within 0.12 s. Without librosa the effects keep their times.

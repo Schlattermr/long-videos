@@ -6,6 +6,7 @@ Setup notes, settings and history are kept privately.
 
 ## Credits
 
+- **Libraries:** [librosa](https://librosa.org) (ISC) finds the beats the 3D shots' sound effects land on; [React Three Rapier](https://github.com/pmndrs/react-three-rapier) (MIT) runs the physics piles in `remotion/src/lowpoly/Physics.tsx`.
 - **Music:** Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0, credited in each video's description. 38 tracks in five moods (documentary, tense, somber, wonder, epic), one folder each under `assets/music/`; a track's `.txt` is its credit line.
 - **Fonts:** Anton, Archivo Black, Bebas Neue, Caveat and Inter, all SIL Open Font License.
 - **Photos:** free-licensed images from Wikimedia Commons and Openverse, credited in each video's description.

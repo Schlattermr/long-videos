@@ -53,6 +53,54 @@ def _recorded() -> dict:
     return out
 
 
+_BEATS: dict = {}
+
+
+def beat_times(track: Path) -> tuple:
+    """(beat times in seconds into the track, track length) from librosa's beat tracker. The track is decoded with
+    ffmpeg (no other decoder needed). ((), 0.0) when librosa is missing or the track can't be read."""
+    import subprocess
+    key = str(track)
+    if key in _BEATS:
+        return _BEATS[key]
+    out: tuple = ((), 0.0)
+    try:
+        import librosa
+        sr = 22050
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", key, "-t", "300", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                           capture_output=True, timeout=120)
+        y = np.frombuffer(r.stdout, dtype="<f4")
+        if not r.returncode and len(y) > sr * 5:
+            _, frames = librosa.beat.beat_track(y=y, sr=sr)
+            out = (tuple(float(t) for t in librosa.frames_to_time(frames, sr=sr)), len(y) / sr)
+    except Exception as e:   # no librosa, no ffmpeg, a bad file: the effects keep their own times
+        print(f"  beats of {Path(track).name} not found ({type(e).__name__}: {str(e)[:100]})", flush=True)
+    _BEATS[key] = out
+    return out
+
+
+def snap_to_beats(events: list, plan: list, window: float = .12) -> list:
+    """Each (seconds, effect) moved onto the nearest beat of the music playing then, when one is within `window`
+    seconds (a slap or click that lands on the beat sounds intended; a miss by a tenth of a second sounds sloppy).
+    `plan` is render.music_plan: [(start, end, track)] per act. The music loops, so its beats repeat every track
+    length. Events with no beat near, or no librosa, keep their times."""
+    out = []
+    for t, kind in events:
+        act = next((p for p in plan if p[0] <= t < p[1]), plan[-1] if plan else None)
+        if act is None or not act[2]:
+            out.append((t, kind))
+            continue
+        beats, length = beat_times(act[2])
+        if not beats or length <= 0:
+            out.append((t, kind))
+            continue
+        local = t - act[0]
+        base = (local // length) * length
+        near = min((base + b + k * length for b in beats for k in (-1, 0, 1)), key=lambda x: abs(x - local))
+        out.append((act[0] + near if abs(near - local) <= window and near >= 0 else t, kind))
+    return sorted(out)
+
+
 def sfx_track(events: list, seconds: float, out: Path, palette: dict = None) -> Path:
     """A stereo WAV of every effect at its time. Whooshes pan across, the rest sit near the centre."""
     rec = _recorded()

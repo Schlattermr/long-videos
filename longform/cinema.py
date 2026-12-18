@@ -27,6 +27,9 @@ Settings (environment / repository variables):
                      45; each is about 100 of the free plan's 10,000 neurons a day)
   CINEMA_MODEL       the model that builds the shots (default sonnet)
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 3)
+  CINEMA_HERO_ENGINE the final render of the hero shots (the intro's and the outro) in: cycles (default; on the Modal GPU,
+                     and a shot whose Cycles render fails is rendered again in EEVEE) or eevee. Tests and previews are EEVEE
+  CINEMA_HERO_SAMPLES Cycles samples for them (48, with denoising)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
   CINEMA_BUILDERS    shots Claude builds at once (default 3)
   CINEMA_GPUS        Blender runs at once, each on its own GPU at Modal (default 10, the Starter plan's limit). Every Blender run goes
@@ -63,6 +66,9 @@ INTRO_MAX_S = float(os.getenv("CINEMA_INTRO_MAX_S", "24"))
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
 RENDER_CHUNK = 90   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
                     # and each one's PNGs come back from Modal in one piece; fewer, longer runs pay fewer start-ups
+HERO_ENGINE = (os.getenv("CINEMA_HERO_ENGINE") or "cycles").strip().lower()
+HERO_SAMPLES = os.getenv("CINEMA_HERO_SAMPLES") or "48"
+HERO_CHUNK = 30   # Cycles frames are slow: smaller chunks, spread over more GPUs, stay inside Modal's hour
 BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
 STARTED = time.time()
@@ -400,6 +406,28 @@ Reply with JSON only: {{"title": "a few words naming the shot", "brief": "80-150
             "move": str(r.get("move") or "slow pull-back").strip().lower()[:40]}
 
 
+# What a line of narration is about, so the planner is shown which recipes fit it (and doesn't reach for a
+# generic room-and-object shot where the story has a figure that moves, a document, a collapse or a spread).
+_TAGS = [
+    ("figure", re.compile(r"\$|\d|\b(?:million|billion|trillion|percent|per cent|double[sd]?|tripl\w+|halved|soared|plunged|"
+                          r"jumped|dropped|grew|shrank)\b", re.I), "recipes-maps-and-data"),
+    ("document", re.compile(r"\b(?:letter|memo|headline|newspaper|front page|filing|filed|contract|report|lawsuit|indict\w+|"
+                            r"statement|receipt|ledger|invoice|cheque|check|subpoena|email|wrote|signed|press release)\b", re.I),
+     "recipes-archive-and-history, recipes-case-file-series"),
+    ("collapse", re.compile(r"\b(?:collaps\w+|crash\w*|wiped out|bankrupt\w*|default\w*|domino|chain reaction|fell apart|"
+                            r"unravel\w*|cascad\w+|spread|contagion|run on the bank|panic)\b", re.I), "recipes-worlds-and-metaphors"),
+    ("reach", re.compile(r"\b(?:stores|branches|locations|offices|countries|cities|states|markets|customers|route|shipped|"
+                         r"spread across|network|across the (?:country|world))\b", re.I),
+     "recipes-maps-and-data, recipes-worlds-and-metaphors"),
+]
+
+
+def _tags(say: str) -> str:
+    """'[figure; document]' for the kinds of picture a line suggests, '' for none."""
+    hit = [name for name, rx, _ in _TAGS if rx.search(say or "")]
+    return f"[{'; '.join(hit)}] " if hit else ""
+
+
 def _plan_story(ep: Episode, n: int, intro: bool = False) -> dict:
     """The shots for the story's own stretches of narration (one Claude call, one repair round)."""
     from . import llm
@@ -409,9 +437,9 @@ def _plan_story(ep: Episode, n: int, intro: bool = False) -> dict:
     script = ep.load("script.json")
     recipes = _recipes()
     lines = [f"{b['id']} | ch{b['chapter']} | {b['seconds']:.1f}s | {'' if b['ok'] else '(not eligible) '}"
-             f"{'' if b['ends_ok'] or not b['ok'] else '(can start or continue a stretch, not end one) '}{b['say']}"
+             f"{'' if b['ends_ok'] or not b['ok'] else '(can start or continue a stretch, not end one) '}{_tags(b['say'])}{b['say']}"
              for b in beats]
-    menu = "\n".join(f"- {r[0]}: {r[2]}" for r in recipes) or "(none available)"
+    menu = "\n".join(f"- {r[0]} ({r[1].removesuffix('.md')}): {r[2]}" for r in recipes) or "(none available)"
     past = "\n".join(f"- {h['episode']}: " + "; ".join(h["shots"]) for h in history()) or "(none yet)"
     system = ("You design the 3D cinematic shots for one episode of a documentary YouTube channel. Each shot "
               "is built new in Blender for this episode only, so the channel never repeats itself.")
@@ -433,6 +461,20 @@ The shot shows what the line says, literally: a viewer hearing the line must see
 without being told. Show the thing, the place, the document or the number the line names, not a metaphor or a
 mood for it. An empty white hallway under "the rival in the chair" and a sheet-draped shape under a line about a
 sale meant nothing to viewers. If a line has no concrete picture, don't pick it. This comes before variety.
+
+Some beats carry a tag in square brackets for the kind of picture the line suggests, and each recipe in the menu
+below names its file. Where a tag fits, prefer that kind of recipe over a generic room-and-object shot, because those
+recipes have been rendered and fixed until they work:
+- [figure] a number that grows, falls or is compared: the chart, bar, line, counter or stack-of-money recipes
+  (recipes-maps-and-data, the money stacks in recipes-worlds-and-metaphors)
+- [document] a paper that mattered: the newspaper headline, page reveal, evidence-board and case-file recipes
+  (recipes-archive-and-history, recipes-case-file-series)
+- [collapse] something falling apart or spreading through a system: the domino chain and other consequence-chain
+  recipes (recipes-worlds-and-metaphors)
+- [reach] how far something spread: the route-on-a-map, globe-highlight and network-of-nodes recipes
+  (recipes-maps-and-data, recipes-worlds-and-metaphors)
+A tag is a hint, not an order: the "shows what the line says" rule below still comes first, and a line with no tag
+may still be the best one. Don't give every shot of the episode the same kind of recipe.
 
 Beats (id | chapter | length | narration):
 {chr(10).join(lines)}
@@ -623,6 +665,8 @@ def _palette(ep: Episode) -> str:
     except Exception:
         return ""
     bits = [f"the boards are {lk['board']}", f"walls {', '.join(lk['walls'][:3])}"]
+    if lk.get("floors"):
+        bits.append(f"floors {', '.join(lk['floors'][:2])}")
     if lk.get("tint"):
         bits.append(f"light tint {lk['tint']}")
     if lk.get("accent"):
@@ -646,8 +690,14 @@ WHEN EACH WORD IS SAID (word, then the frame of this shot):
 Bring each piece of text on as its words are said (up to half a second before, never seconds early), so the
 viewer reads what they hear; anything the narration doesn't say comes on in the first second.""" if words else ""}
 {f"""
-THE EPISODE'S LOOK {palette}. A suggestion, not a rule: lean the shot's palette and light toward it where it
-suits the brief, so the 3D shots sit with the rest of the episode.""" if palette else ""}
+THE CHANNEL'S LOOK for this episode: {palette}. This sits above the skill's own colour advice, so the 3D shots cut
+with the rest of the episode (low-poly scenes, paper cards, the investigation board):
+- Colour the set's walls, floors and big surfaces from the walls/floors listed; the accent colour goes on the one thing
+  the viewer must notice (the key figure, a stamp, a highlight, the hero's edge light). No other saturated hue.
+- Faceted, flat-shaded forms and paper-like cards and labels suit this channel better than glossy photoreal
+  surfaces: keep detail modest and the shapes simple.
+- The look's colour tint is added to the finished clip for you (do not grade the shot toward it twice): keep
+  kit.done's warmth near 0 unless the brief asks for more.""" if palette else ""}
 
 {f"REFERENCE: {ref} is the agreed look (made by an image model, so it has no text). Read it, then match its composition, light and palette, and add the brief's text yourself." if ref.exists() else "No reference image: build to the brief."}
 {f"PHOTOS: the episode's photos are in {ep.dir / 'media'}, if the brief needs a real photo on a print or screen (kit.image_plane / kit.sheet(image=...))." if (ep.dir / 'media').exists() else ""}
@@ -1278,6 +1328,30 @@ def _limited(res: dict) -> bool:
     return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|hit your limit|resets? at", text, re.I))
 
 
+def tint_filter(tint: str = "", k: float = 0.0) -> str:
+    """ffmpeg colorbalance that leans the picture toward `tint` ('#rrggbb') by about k/2 (the look's own tintK,
+    halved: the 3D shots are already lit in the look's colours). '' for no tint. Needs RGB (gbrp) input."""
+    if not tint or not re.fullmatch(r"#[0-9a-fA-F]{6}", tint) or k <= 0:
+        return ""
+    r, g, b = (int(tint[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    m = (r + g + b) / 3
+    d = [max(-1.0, min(1.0, (c - m) * k * .5)) for c in (r, g, b)]   # how far each channel sits from grey
+    mid = ":".join(f"{ch}m={v:.3f}" for ch, v in zip("rgb", d))
+    sh = ":".join(f"{ch}s={v * .5:.3f}" for ch, v in zip("rgb", d))   # shadows take half of it, highlights stay clean
+    return f",colorbalance={sh}:{mid}"
+
+
+def write_look(ep: Episode, shot_dir: Path):
+    """look.json beside the shot: the episode's tint for finish_filter (nothing when the look has none)."""
+    try:
+        from .looks import look_for
+        lk = look_for(ep.slug, ep.load("script.json"))
+        data = {"tint": lk.get("tint") or "", "k": float(lk.get("tintK") or 0)}
+    except Exception:
+        data = {}
+    (shot_dir / "look.json").write_text(json.dumps(data))
+
+
 def finish_filter(shot_dir: Path) -> str:
     """The shot's finish as ffmpeg filters: warmth, soft bloom on bright parts, vignette, grain."""
     f = json.loads((shot_dir / "finish.json").read_text()) if (shot_dir / "finish.json").exists() else {}
@@ -1285,6 +1359,10 @@ def finish_filter(shot_dir: Path) -> str:
     vig, warm = max(0.0, min(float(f.get("vignette", .3)), 1.0)), max(-1.0, min(float(f.get("warmth", 0)), 1.0))
     # in RGB: blending YUV planes would shift the colours (a pink cast)
     chain = "format=gbrp" + (f",colortemperature=temperature={6500 - warm * 1500:.0f}" if warm else "")
+    try:   # the episode's colour tint (look.json, written by render_shot), so the shots sit with its other scenes
+        chain += tint_filter(**json.loads((shot_dir / "look.json").read_text()))
+    except (OSError, ValueError, TypeError):
+        pass
     if bloom:
         chain += (f",split[a][b];[b]curves=all='0/0 0.72/0 1/1',gblur=sigma=24[g];"
                   f"[a][g]blend=all_mode=screen:all_opacity={bloom * .6:.2f}")
@@ -1378,19 +1456,38 @@ def _bad_frames(frames_dir: Path, rng: tuple) -> list:
     return bad
 
 
+def is_hero(s: dict) -> bool:
+    """The shots that carry the episode's first and last seconds: the cold open's shots and the outro."""
+    return s["id"] == "outro" or s["id"].startswith("intro")
+
+
 def render_shot(ep: Episode, s: dict) -> Path | None:
-    """The whole animation rendered on this machine, finished and encoded to exactly the shot's frames."""
+    """The shot's final render. The hero shots go through Cycles first (better light, true haze and depth of field);
+    if that doesn't deliver (no GPU kind Cycles can use at Modal, a timeout, a bad frame), the same shot is rendered
+    again in EEVEE, so the episode never loses a shot to the nicer renderer."""
+    if is_hero(s) and HERO_ENGINE == "cycles":
+        print(f"  {s['id']}: final render in Cycles ({HERO_SAMPLES} samples)", flush=True)
+        clip = _render_shot(ep, s, {"CINEMA_ENGINE": "CYCLES", "CINEMA_SAMPLES": HERO_SAMPLES}, HERO_CHUNK)
+        if clip:
+            return clip
+        print(f"  {s['id']}: the Cycles render did not deliver; rendering it again in EEVEE", flush=True)
+    return _render_shot(ep, s, None, RENDER_CHUNK)
+
+
+def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path | None:
+    """The whole animation rendered at Modal (with `extra` Blender settings), finished and encoded to exactly the
+    shot's frames."""
     from .segments import ENC
     shot_dir = ep.dir / "cinema" / s["id"]
     frames_dir = shot_dir / "frames"
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir()
     t0 = time.time()
-    ranges = [(a, min(a + RENDER_CHUNK - 1, s["frames"])) for a in range(1, s["frames"] + 1, RENDER_CHUNK)]
+    ranges = [(a, min(a + chunk - 1, s["frames"])) for a in range(1, s["frames"] + 1, chunk)]
 
     def one(rng):
         return run_blender(shot_dir, "render", str(frames_dir / "frame_####"),
-                           timeout=max(1800, (rng[1] - rng[0] + 1) * 60), frames=rng)
+                           timeout=max(1800, (rng[1] - rng[0] + 1) * 60), frames=rng, extra=extra)
 
     with ThreadPoolExecutor(len(ranges)) as ex:   # each chunk on its own GPU, side by side
         runs = list(ex.map(one, ranges))
@@ -1411,6 +1508,7 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
         print(f"  {s['id']}: render failed ({n}/{s['frames']} frames): {(r.stderr or r.stdout)[-400:]}", flush=True)
         return None
     clip = shot_dir / "clip.mp4"
+    write_look(ep, shot_dir)
     encode = lambda extra: subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", str(frames_dir / "frame_%04d.png"),
          "-filter_complex", f"[0:v]{extra}{finish_filter(shot_dir)},scale=1920:1080,setsar=1,format=yuv420p",
@@ -1866,6 +1964,24 @@ def _probe(mp4: Path) -> str:
 def covered(ep: Episode) -> list:
     """[(start, end)] seconds of the episode that cinema shots replace (their sound effects go too)."""
     return [(s["start"], s["start"] + s["frames"] / FPS) for s in shots_over(ep)]
+
+
+def sound_events(ep: Episode) -> list:
+    """[(seconds from the episode start, effect)] for what pops in during the 3D shots (the shots themselves are
+    silent): a click for a label, a till for a dollar figure, a paper slap for a card or object. Read from each
+    shot's sound.json (kit.done), kept to a few accents the way segments.sound_events does."""
+    from .segments import _thin
+    ev = []
+    for s in shots_over(ep):
+        f = ep.dir / "cinema" / s["id"] / "sound.json"
+        try:
+            cues = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        for frame, kind in cues:
+            if 1 < frame <= s["frames"]:
+                ev.append((s["start"] + (frame - 1) / FPS - .04, kind))   # a hair early: the sound leads the picture
+    return _thin(ev)
 
 
 def _shot_frames(seg_start: float, seg_frames: int, shot_start: float, shot_frames: int) -> tuple:
