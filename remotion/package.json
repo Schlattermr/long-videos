@@ -5,6 +5,7 @@
   "scripts": {},
   "dependencies": {
     "@react-three/fiber": "9.8.2",
+    "@react-three/rapier": "2.2.0",
     "@remotion/cli": "4.0.549",
     "@remotion/fonts": "4.0.549",
     "@remotion/three": "4.0.549",
