@@ -458,7 +458,7 @@ def pop(obj, frame: int, overshoot: float = 1.12, out: int | None = None):
     full = tuple(obj.scale)
     if frame > 2:   # (a piece already there when the shot opens makes no sound)
         body = str(getattr(obj.data, "body", "")) if obj.type == "FONT" else ""
-        _cues.append([int(frame), ("cash" if "$" in body else "click") if obj.type == "FONT" else "slap"])
+        _cues.append([int(frame), ("cash" if "$" in body else "click") if obj.type == "FONT" else "slap", obj.name])
     keys = {frame: (0, 0, 0), frame + 9: tuple(v * overshoot for v in full), frame + 15: full}
     if frame > 1:
         keys[frame - 1] = (0, 0, 0)
@@ -1067,7 +1067,7 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
         {"bloom": bloom, "grain": min(grain, 0.06), "vignette": vignette, "warmth": warmth}))
     # The shot is silent; what pops in is written down so the episode's sound design can put an effect on it
     # (longform/cinema.py sound_events, snapped to the music's beat there). Several at once play as one.
-    (SHOT_DIR / "sound.json").write_text(json.dumps(sorted({(f, k) for f, k in _cues})))
+    (SHOT_DIR / "sound.json").write_text(json.dumps(sorted({(f, k) for f, k, n in _cues if n in bpy.data.objects})))   # not a text or thing dropped since (drop_texts, cover_pops)
     check_frame()
     try:   # when each text first shows (a tenth of its final size), every third frame
         sc = bpy.context.scene
