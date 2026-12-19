@@ -93,3 +93,20 @@ def test_the_picture_is_made_before_the_mix(monkeypatch):
     monkeypatch.setattr(render, "captions", lambda *a: None)
     render.assemble(Ep())
     assert order == ["picture", "mix", ("join", ["p.mp4"])]
+
+
+def test_a_reuse_keeps_the_saved_thumbnails_and_a_new_title_makes_new_ones(tmp_path, monkeypatch):
+    from longform import episode, package
+    monkeypatch.setattr(episode, "EPISODES", tmp_path)
+    ep = episode.Episode("t")
+    ep.save("script.json", {"title": "One", "thumbnail": {"text": "X"}})
+    monkeypatch.setattr(package, "_background", lambda *a: None)
+    monkeypatch.setattr(package, "compose", lambda *a: __import__("PIL.Image").Image.new("RGB", (8, 8)))
+    monkeypatch.setattr(package, "_rank", lambda ep, sc, files: files)
+    first = package.thumbnail(ep, {})
+    assert first and ep.has("final/thumbs.json")
+    monkeypatch.setattr(package, "_rank", lambda *a: (_ for _ in ()).throw(AssertionError("made again")))
+    assert package.thumbnail(ep, {}) == first   # same script: the saved ones, nothing made or ranked
+    ep.save("script.json", {"title": "Two", "thumbnail": {"text": "X"}})
+    with pytest.raises(AssertionError):
+        package.thumbnail(ep, {})               # a new title: made again

@@ -1,8 +1,10 @@
 """Everything that goes up with the video: thumbnail, description (with chapters, sources and
 credits), titles and tags, in final/."""
 import hashlib
+import json
 import os
 import re
+from pathlib import Path
 import textwrap
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
@@ -230,6 +232,14 @@ def thumbnail(ep: Episode, theme: dict) -> list:
     sc = ep.load("script.json")
     chosen = sc.get("thumbnail", {})
     ideas = [chosen] + [t for t in (sc.get("packaging") or {}).get("thumbnails", [])[1:] if isinstance(t, dict)]
+    # a reuse run brings the earlier run's thumbnails (takes/<slug>/final): the same title and ideas keep them, so
+    # Claude isn't paid to pick photos and rank them again, and the episode doesn't come back with a new face
+    sig = hashlib.sha1(json.dumps([sc.get("title"), ideas[:MAX_RENDERED]], sort_keys=True).encode()).hexdigest()[:16]
+    saved = ep.load("final/thumbs.json") if ep.has("final/thumbs.json") else {}
+    kept = [str(ep.dir / f) for f in saved.get("files", [])]
+    if saved.get("sig") == sig and kept and all(Path(f).exists() for f in kept):
+        print(f"  thumbnails: the {len(kept)} saved with this script (no new ones made)", flush=True)
+        return kept
     accent = theme.get("vars", {}).get("accent", "#e8b04a")
     start = int(hashlib.sha1(ep.slug.encode()).hexdigest(), 16) % len(ROTATION)   # each episode starts elsewhere
     files = []
@@ -249,6 +259,7 @@ def thumbnail(ep: Episode, theme: dict) -> list:
         dest = ep.path("final", "thumbnail.png" if n == 1 else f"thumbnail-{n}.png")
         Image.open(f).save(dest)
         out.append(str(dest))
+    ep.save("final/thumbs.json", {"sig": sig, "files": [str(Path(f).relative_to(ep.dir)) for f in out]})
     return out
 
 
