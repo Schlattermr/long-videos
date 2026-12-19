@@ -307,3 +307,20 @@ def test_choose_variety_takes_a_list_or_object_where_a_word_belongs():
     write.choose_variety(out, "x")   # raised TypeError: unhashable type
     assert out["format"] in variety.FORMATS and out["delivery"] in variety.DELIVERY
     assert "device" not in out and "medium" not in out["chapters"][1] and "pace" not in out["chapters"][1]
+
+
+def test_a_redo_replaces_its_episode_in_the_history(tmp_path, monkeypatch):
+    import json as js
+    from longform import __main__ as m, episode
+    monkeypatch.setattr(m, "STATE", tmp_path)
+    monkeypatch.setattr(episode, "EPISODES", tmp_path / "eps")
+    monkeypatch.setattr(m.looks, "look_for", lambda slug, sc: {"name": "paper"})
+    monkeypatch.setattr(m.fingerprint, "of", lambda sc: {"choices": {}})
+    monkeypatch.setattr(m.cinema, "remember", lambda ep: None)
+    old = [{"slug": "a", "title": "Delta"}, {"slug": "b", "title": "Delta"}, {"slug": "c", "title": "Carnival"}]
+    (tmp_path / "episodes.json").write_text(js.dumps(old))
+    ep = episode.Episode("d")
+    ep.save("script.json", {"chapters": []})
+    ep.save("timeline.json", [])
+    m.record(ep, {"title": "Carnival", "seconds": 1})
+    assert [e["slug"] for e in js.loads((tmp_path / "episodes.json").read_text())] == ["b", "d"]

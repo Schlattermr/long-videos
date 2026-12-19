@@ -31,7 +31,12 @@ def record(ep: Episode, meta: dict):
     fp = fingerprint.of(script)   # measured on the finished script, with the look it really got
     fp["choices"]["look"] = look_name
     dev = script.get("device") if isinstance(script.get("device"), dict) else {}
-    done = [d for d in done if d["slug"] != ep.slug] + [
+    # a redo of an episode (a reuse run: a new slug, the same story) replaces it, as do copies left by earlier redos:
+    # each copy took a slot of the last few episodes, so the looks and formats rotated past one episode, not two
+    done = [d for d in done if d["slug"] != ep.slug and d.get("title") != meta["title"]]
+    seen = set()
+    done = [d for d in reversed(done) if not (d.get("title") in seen or seen.add(d.get("title")))][::-1]
+    done = done + [
         {"slug": ep.slug, "topic": topic, "title": meta["title"], "date": date.today().isoformat(),
          "seconds": meta["seconds"], "look": look_name, "structure": script.get("structure", ""),
          "format": script.get("format", ""), "delivery": script.get("delivery", ""), "hook_type": script.get("hook_type", ""),
