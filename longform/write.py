@@ -732,18 +732,23 @@ def _badge_text(text, most: int) -> str:
     return t
 
 
+def _word(v):
+    """A choice as a dict key: a list or object the writer put there is no choice (and `in` on it raised TypeError)."""
+    return v if isinstance(v, str) else None
+
+
 def choose_variety(out: dict, slug: str) -> None:
     """The outline's variety choices made valid: a format, delivery and device the writer didn't pick (or picked from the
     ones just used) are chosen here, the device's stops and each chapter's medium, pace and year tidied."""
     for key, options in (("format", variety.FORMATS), ("delivery", variety.DELIVERY), ("hook_type", variety.HOOKS),
                          ("intro_type", variety.INTRO_EXTRAS), ("ending_type", variety.ENDINGS)):
         free = variety.allowed(options, key, slug)
-        if out.get(key) not in free:   # invalid, or one of the last episodes' picks: choose a fresh one
+        if _word(out.get(key)) not in free:   # invalid, or one of the last episodes' picks: choose a fresh one
             names = sorted(free)
             out[key] = names[variety._h(slug, key) % len(names)]
     chs = out.get("chapters") or []
     dev = out.get("device")
-    if isinstance(dev, dict) and dev.get("kind") in variety.DEVICES:
+    if isinstance(dev, dict) and _word(dev.get("kind")) in variety.DEVICES:
         stops = []
         for st in dev.get("stops") or []:
             if isinstance(st, dict) and 0 < int(num(st.get("chapter"), -1)) < len(chs):
@@ -757,11 +762,11 @@ def choose_variety(out: dict, slug: str) -> None:
         out.pop("device", None)
     media, fresh = 0, variety.allowed_media(slug)   # not a medium the last episode used
     for ci, ch in enumerate(chs):
-        if ch.get("medium") not in fresh or ci == 0 or media >= 2:
+        if _word(ch.get("medium")) not in fresh or ci == 0 or media >= 2:
             ch.pop("medium", None)
         else:
             media += 1
-        if ch.get("pace") not in variety.PACE_STEP:
+        if _word(ch.get("pace")) not in variety.PACE_STEP:
             ch.pop("pace", None)
         if ch.get("year") is not None and not variety.era_for_year(ch["year"]) and not re.match(r"^\d{4}", str(ch["year"])):
             ch.pop("year", None)

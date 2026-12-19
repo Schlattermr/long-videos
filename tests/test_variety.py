@@ -298,3 +298,12 @@ def test_the_receipt_is_not_printed_again_on_the_next_line():
     segments._split_data(None, "b", shot, second, SimpleNamespace(start=10.0), late, dict(first, kind="split"), None)
     assert second.get("cut") and all(x["at"] < 10 for x in second["items"])
     assert second["total"]["at"] < 10 and second["split"]["at"] < 10 and second["split"]["parts"][0]["at"] < 10
+
+
+def test_choose_variety_takes_a_list_or_object_where_a_word_belongs():
+    from longform import write
+    out = {"format": ["ledger"], "delivery": {"x": 1}, "device": {"kind": ["meter"], "stops": []},
+           "chapters": [{}, {"medium": ["broadcast"], "pace": ["slow"]}, {"medium": "thread"}]}
+    write.choose_variety(out, "x")   # raised TypeError: unhashable type
+    assert out["format"] in variety.FORMATS and out["delivery"] in variety.DELIVERY
+    assert "device" not in out and "medium" not in out["chapters"][1] and "pace" not in out["chapters"][1]

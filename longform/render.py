@@ -276,9 +276,14 @@ def captions(ep: Episode, timeline: list) -> Path:
 
 # ---------------------------------------------------------------- the episode
 
-def _join(ep: Episode, audio: Path) -> Path:
-    """The segments (only the changed ones are rendered again) joined and put with the mix."""
-    parts = cinema.splice(ep, segments.render_all(ep))   # the 3D shots over their beats
+def _picture(ep: Episode) -> list:
+    """The segment files (only the changed ones are rendered again) with the 3D shots over their beats. Before the mix:
+    a shot that won't splice is dropped here (cinema.DROPPED), and the mix must then keep its beats' own effects."""
+    return cinema.splice(ep, segments.render_all(ep))
+
+
+def _join(ep: Episode, audio: Path, parts: list) -> Path:
+    """The segments joined and put with the mix."""
     lst = ep.path("build", "segments.txt")
     lst.write_text("".join(f"file '{p}'\n" for p in parts))
     video = ep.path("build", "video.mp4")
@@ -317,8 +322,9 @@ def rejoin(ep: Episode) -> Path:
     sound effects mixed again to match it. The narration and the timing don't change, so nothing is voiced."""
     timeline = ep.load("timeline.json")
     total = sum(t["seconds"] for t in timeline)
+    parts = _picture(ep)
     audio, _ = mix(ep, ep.path("build", "narration.wav"), total)
-    return _join(ep, audio)
+    return _join(ep, audio, parts)
 
 
 def check_narration(ep: Episode, timeline: list, voice: Path) -> None:
@@ -359,7 +365,8 @@ def assemble(ep: Episode) -> dict:
     total = sum(t["seconds"] for t in timeline)
     voice = narration(ep, timeline)
     check_narration(ep, timeline, voice)
+    parts = _picture(ep)
     audio, music_credit = mix(ep, voice, total)
-    final = _join(ep, audio)
+    final = _join(ep, audio, parts)
     captions(ep, timeline)
     return {"file": str(final), "seconds": round(total, 2), "music_credit": music_credit}

@@ -76,3 +76,20 @@ def test_a_file_without_sound_is_never_passed_as_finished():
     voiced = make(ep, "voiced.mp4", ["-f", "lavfi", "-i", "color=c=gray:s=320x240:d=3:r=24", "-f", "lavfi", "-i",
                                      "sine=d=3"], ["-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
     assert render._sound_ok(voiced)
+
+
+def test_the_picture_is_made_before_the_mix(monkeypatch):
+    """A 3D shot that won't splice is dropped while the picture is made; the mix after it then keeps that beat's
+    own sound effects (the mix used to run first and played the dropped shot's cues over the board)."""
+    from longform import render
+    order = []
+    class Ep:
+        def load(self, name): return [{"seconds": 1.0}]
+    monkeypatch.setattr(render, "narration", lambda ep, tl: "v.wav")
+    monkeypatch.setattr(render, "check_narration", lambda *a: None)
+    monkeypatch.setattr(render, "_picture", lambda ep: order.append("picture") or ["p.mp4"])
+    monkeypatch.setattr(render, "mix", lambda ep, v, t: order.append("mix") or ("a.wav", ""))
+    monkeypatch.setattr(render, "_join", lambda ep, a, parts: order.append(("join", parts)) or "f.mp4")
+    monkeypatch.setattr(render, "captions", lambda *a: None)
+    render.assemble(Ep())
+    assert order == ["picture", "mix", ("join", ["p.mp4"])]
