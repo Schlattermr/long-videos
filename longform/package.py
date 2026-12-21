@@ -357,7 +357,8 @@ def screen_texts(shot: dict) -> list:
         return out
     k = shot.get("kind")
     head = [f"title: {shot['title']}"] if shot.get("title") and k in ("timeline", "chart", "web", "stack", "document", "split", "sheet",
-                                                                     "headlines", "fineprint", "versus", "scale", "blueprint") else []
+                                                                     "headlines", "fineprint", "versus", "scale", "blueprint",
+                                                                     "thread", "broadcast", "desktop", "comic") else []
     if k == "timeline":
         return head + [f"card: {e.get('date', '')}: {e.get('text', '')}" + (f" / {e['value']}" if e.get("value") else "") for e in shot.get("events") or []]
     if k == "chart":
@@ -398,6 +399,18 @@ def screen_texts(shot: dict) -> list:
     if k == "blueprint":
         return head + [f"zone: {z.get('label', '')}" for z in shot.get("zones") or []] + [f"arrow: {a['label']}" for a in shot.get("arrows") or [] if a.get("label")] \
             + [f"note: {n.get('text', '')}" for n in shot.get("notes") or []]
+    if k == "thread":
+        return head + ([f"contact: {shot['contact']}"] if shot.get("contact") else []) \
+            + [f"message ({'me' if m.get('me') else m.get('from', '')}): {m.get('text', '')}" for m in shot.get("messages") or []]
+    if k == "broadcast":
+        return head + [f"{x}: {shot[x]}" for x in ("channel", "anchor", "headline") if shot.get(x)] \
+            + [f"chyron: {x.get('text', '')}" for x in shot.get("lines") or []] + [f"ticker: {x}" for x in shot.get("ticker") or []]
+    if k == "desktop":
+        return head + [f"window: {' / '.join([str(w.get('title', '')), *map(str, w.get('lines') or [])])}" for w in shot.get("windows") or []]
+    if k == "comic":
+        return head + [f"panel: {' / '.join(str(p[x]) for x in ('caption', 'balloon') if p.get(x))}" for p in shot.get("panels") or []]
+    if k == "footage":
+        return [f"caption: {shot['caption']}"] if shot.get("caption") else []
     return _texts(shot.get("paper")) + _texts(shot.get("items") if shot.get("kind") != "scene" else [])
 
 
@@ -424,7 +437,9 @@ def _visual(shot: dict) -> str:
         return f"Typed {shot.get('style', 'memo')}: {len(shot.get('lines') or [])} lines" + (f", stamped {shot['stamp']}" if shot.get("stamp") else "")
     names = {"split": "Your receipt, then where each dollar goes", "sheet": "Spreadsheet working out a number",
              "headlines": "Wall of real headlines", "fineprint": "Magnifying glass on a clause of fine print",
-             "versus": "Two sides: claim against the record", "scale": "Cash scale ladder", "blueprint": "Blueprint plan"}
+             "versus": "Two sides: claim against the record", "scale": "Cash scale ladder", "blueprint": "Blueprint plan",
+             "thread": "Phone text thread", "broadcast": "TV news broadcast", "desktop": "Retro computer screen", "comic": "Comic strip",
+             "footage": f"Archive film: {shot.get('query', '')}"}
     if k in names:
         return names[k]
     if shot.get("kind") == "scene":

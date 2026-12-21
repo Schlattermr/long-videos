@@ -1134,7 +1134,7 @@ def cover_pops(shot_dir: Path, frames: int, pops: list) -> list:
         return pops
     indent = script[line:cut]
     keep = [{k: p[k] for k in ("object", "at", "way", "size", "on") if k in p} for p in pops]
-    (shot_dir / "build.py").write_text(script[:line] + f"{indent}kit.cover_pops({json.dumps(keep)})\n" + script[line:],
+    (shot_dir / "build.py").write_text(script[:line] + f"{indent}kit.cover_pops({keep!r})\n" + script[line:],
                                        encoding="utf-8")
     left = pop_gate(shot_dir, frames)
     if left or text_gate(shot_dir, frames):

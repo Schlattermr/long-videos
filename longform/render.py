@@ -12,7 +12,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import cinema, segments, sound, variety
+from . import cinema, segments, shots, sound, variety
 from .config import CHAPTER_GAP, CHAPTER_HOLD, FPS, MUSIC, MUSIC_ACT_SECONDS, MUSIC_CARVE_DB, MUSIC_VOLUME, TARGET_LUFS
 from .episode import Episode, beat_id, num
 
@@ -36,7 +36,7 @@ def plan(ep: Episode) -> list:
         bid = beat_id(ci, bi, beat)
         kind = segments.seg_kind(beat.get("shot"))
         spoken = timing.get(bid, {}).get("seconds", 0.0)
-        dur = spoken if spoken else max(num(beat.get("hold")), 2.0)
+        dur = spoken if spoken else max(num(beat.get("hold")) or 2.0, shots.INTRO_SECONDS)
         dur += min(2.0, max(0.0, num((beat.get("edit") or {}).get("pause"))))   # a pause to let a line land
         if is_chapter_card(beat):
             dur = max(dur, CHAPTER_HOLD) + CHAPTER_GAP

@@ -35,7 +35,7 @@ import time
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import llm, segments, shots
+from . import footage, llm, segments, shots
 from .config import SCENES, STATE
 from .episode import Episode, beat_id
 
@@ -149,6 +149,21 @@ def _check_time(start: float, sec: float, avoid: list):
     return None
 
 
+def _as_drawn(shot: dict, bid: str, media: dict) -> dict:
+    """The shot as segments.board_data draws it: a photo that was never found is a note, or nothing beside something
+    else to look at. Expecting the photo had every such board flagged as broken and rendered again."""
+    if shot.get("kind") == "footage" and not shot.get("clip"):
+        shot = footage.as_photo(shot)
+    if segments.seg_kind(shot) != "board":
+        return shot
+    items = [{"type": "note", "text": it.get("caption") or it.get("fallback") or it.get("query", ""), "_no_photo": True}
+             if it.get("type") == "photo" and not media.get(f"{bid}:{i}") else it
+             for i, it in enumerate(shot.get("items") or []) if isinstance(it, dict)]
+    if any(it.get("type") not in segments.NOTE_LIKE for it in items):
+        items = segments._drop_missing_photos(items)
+    return {**shot, "items": items}
+
+
 def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | None = None) -> list:
     """[{id, time, file, say, meant}] one per beat, about 0.6 s before its end and clear of punch lines
     and recaps (only: just these beats)."""
@@ -159,11 +174,12 @@ def frames(ep: Episode, only: set | None = None, tag: str = "", group: list | No
     folder.mkdir(parents=True, exist_ok=True)
     out = []
     avoid = _deliberate(ep)
+    media = ep.load("media/index.json") if ep.has("media/index.json") else {}
     for k, t in enumerate(ep.load("timeline.json")):
         if only is not None and t["id"] not in only:
             continue
         beat = beats.get(t["id"]) or {}
-        shot = beat.get("shot") or {}
+        shot = _as_drawn(beat.get("shot") or {}, t["id"], media)
         at = _check_time(t["start"], t["seconds"], avoid)
         if at is None:
             continue

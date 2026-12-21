@@ -1078,7 +1078,7 @@ def factcheck(ep: Episode) -> dict:
             "than US dollars must also be given in US dollars, in the narration and on screen (on screen the dollar "
             "figure leads): add the conversion where it is missing. Reply with JSON: "
             '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{only the keys you '
-            'correct (items, paper, title, nodes, links, places, routes, countries), each in full} or null}],'
+            'correct (' + ", ".join(SCREEN_KEYS) + '), each in full} or null}],'
             '"verdict":"pass|fixed"}')
     report = llm.ask_json(system, user, max_tokens=32000, web=True)
     fixes = {str(i["id"]): i for i in report.get("issues", []) if isinstance(i, dict) and i.get("id")}
@@ -1100,7 +1100,9 @@ def factcheck(ep: Episode) -> dict:
 # The parts of a shot that put words and numbers on screen (board items, 3D overlays, a flow's boxes
 # and arrows, a map's pins, routes and countries): what the fact-check and the dollar check read.
 SCREEN_KEYS = ("items", "paper", "title", "nodes", "links", "places", "routes", "countries",
-               "events", "points", "notes", "stacks", "lines", "meta", "heading", "stamp", "total", "prefix", "suffix")
+               "events", "points", "notes", "stacks", "lines", "meta", "heading", "stamp", "total", "prefix", "suffix",
+               "rows", "split", "left", "right", "verdict", "amounts", "zones", "arrows", "source", "contact", "messages",
+               "headline", "ticker", "windows", "panels", "caption")
 
 
 def screen_part(shot) -> dict:

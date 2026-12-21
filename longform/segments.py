@@ -1043,7 +1043,7 @@ def _chart_data(ep, bid, shot, b, clk, late, prev, files):
     pts, last = [], None
     for p in shot.get("points") or []:
         at = late(p["_at"], 1.0)
-        if last is not None:
+        if last is not None and shot.get("style") != "bars":   # bars land on their own words, in any order
             at = max(at, round(last + .12, 3))   # the line runs left to right
         pts.append({"label": p["label"], "value": p["value"], "at": at})
         last = at

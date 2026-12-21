@@ -88,7 +88,7 @@ def _api_web(system: str, user, max_tokens: int) -> str:
             raise RuntimeError(f"Claude declined: {getattr(msg.stop_details, 'explanation', '') or 'no reason given'}")
         if msg.stop_reason != "pause_turn":
             break
-        messages = [{"role": "user", "content": user}, {"role": "assistant", "content": msg.content}]
+        messages = messages + [{"role": "assistant", "content": msg.content}]   # a second pause keeps the first one's work
     blocks = list(msg.content)
     last_tool = max((i for i, b in enumerate(blocks) if getattr(b, "type", "").endswith("_tool_result")), default=-1)
     return "".join(b.text for b in blocks[last_tool + 1:] if getattr(b, "type", "") == "text")

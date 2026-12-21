@@ -581,7 +581,8 @@ function money(v, pre = "", suf = "", dec = null) {   // 1250000 -> 1.25M (when 
     const [k, u] = Math.abs(v) >= 1e12 ? [1e12, "T"] : Math.abs(v) >= 1e9 ? [1e9, "B"] : [1e6, "M"];
     s = +(v / k).toFixed(v / k >= 100 ? 0 : v / k >= 10 ? 1 : 2) + u;
   } else {
-    const d = dec ?? (Math.abs(v) < 10 && v % 1 ? Math.min(2, String(v).split(".")[1]?.length ?? 0) : 0);
+    let d = dec ?? (Math.abs(v) < 1000 ? String(+Number(v).toFixed(2)).split(".")[1]?.length ?? 0 : 0);   // $34.5B stays $34.5B
+    if (dec == null && d === 1 && pre === "$" && !suf) d = 2;   // $12.50, not $12.5
     s = Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
   }
   return (String(s).startsWith("-") ? "-" + pre + String(s).slice(1) : pre + s) + suf;   // -$63M, not $-63M
