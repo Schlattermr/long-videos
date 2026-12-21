@@ -123,7 +123,7 @@ HOOKS = {
     "contrast": "what everyone believes, then the record: 'Everyone says X. The filings say Y.'",
     "direct_question": "ask the title's question in plain words, then give the short answer and promise the proof",
     "verdict": "the blunt verdict in under ten words, then 'Here's the proof.'",
-    "quote_lead": "open on one short real quote from the fact sheet, then the claim it leads to",
+    "quote_lead": "the title's claim made with one short real quote from the fact sheet inside it, in the same line",
 }
 INTRO_EXTRAS = {
     "bigger_stake": "the bigger thing at stake than they clicked for",
@@ -232,7 +232,7 @@ def chapter_brief(script: dict) -> str:
         out += (f"FORMAT: {script['format']}: {fm['pitch']}. Visual rules for this episode: graphics only from "
                 f"{', '.join(fm['graphics'])}; board items beside photos and notes only from {', '.join(fm['items'])}; "
                 f"about {round(fm['scene_share'] * 100)}% of the narration in 3D scenes (the format's share replaces the "
-                f"15-20% above"
+                f"15% above"
                 + (f"; sets that fit: {', '.join(fm['sets'])}" if fm["sets"] else "")
                 + f"). Show: {fm['show']}.\n")
     dv = DELIVERY.get(script.get("delivery") or "")

@@ -65,6 +65,22 @@ jobs:
           CINEMA_MODEL: ${{ vars.CINEMA_MODEL || 'claude-sonnet-5-6' }}
           CINEMA_FIX_ROUNDS: ${{ vars.CINEMA_FIX_ROUNDS || '3' }}
         run: python -u -m longform.cinema build "${{ inputs.slug }}"
+      - name: Keep the shots' Blender scripts privately
+        # Every build.py, the shots that failed too, with the plan that names them: shots/<slug>/ in the private repository.
+        if: always()
+        run: |
+          D="$PWD/episodes/${{ inputs.slug }}/cinema"
+          cd private && mkdir -p "shots/${{ inputs.slug }}"
+          for f in "$D"/*/build.py; do
+            [ -f "$f" ] || continue
+            cp "$f" "shots/${{ inputs.slug }}/$(basename "$(dirname "$f")").py"
+          done
+          if [ -f "$D/plan.json" ]; then cp "$D/plan.json" "shots/${{ inputs.slug }}/"; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git add --sparse shots
+          git commit -q -m "Blender scripts saved: ${{ inputs.slug }}" || true
+          git pull --rebase -q && git push -q || echo "::warning::Could not save the Blender scripts to the private repository"
       - name: Shots still to build
         id: left
         if: always()

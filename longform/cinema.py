@@ -83,7 +83,7 @@ RULES = """THE SHOT
 - 1920x1080, 30 fps. One idea, read in the first second; one clear place for the eye to land. Reveal elements one after
   another, never all at once, and at most four things moving at a time.
 - It must read as a filmed scene, not a 3D demo on black: a lit backdrop, something behind and around the subject,
-  something near the lens for depth. Everything stands on something, with a contact shadow.
+  something near the lens at the picture's edge for depth (never across the subject or a text). Everything stands on something, with a contact shadow.
 - Never model a person, animal or hand: it looks childish. Show a silhouette, a shadow, a faceted statue, or what they
   leave behind (a desk, a coat, a signature). But where the narration has someone there (speaking at a podium, sitting
   in the chair) a dark silhouette stands in that place: an empty podium reads as nobody turning up.
@@ -101,7 +101,7 @@ DETAIL AND SURFACES
   it slides away, never flips.
 
 LIGHT AND AIR
-- One key with a clear direction, a cool rim that separates the subject from the background, just enough fill that
+- One key with a clear direction, a thin rim light that separates the subject from the background, just enough fill that
   shadows hold detail. Lamps, screens or windows in the picture explain the light. Dark is fine; a subject lost in black is not.
 - Light raking low from the side shows texture; light from the front flattens it. Metal and gloss show what is around
   them: give them large soft lights to reflect.
@@ -109,7 +109,7 @@ LIGHT AND AIR
   thin bright edge plus haze. Soft bloom on bright parts only, very little grain, a gentle vignette.
 
 CAMERA
-- It always moves, slowly and eased, one move with a reason: a push-in (this matters), an orbit of 10-40 degrees (form),
+- It always moves (unless the brief has it come to rest), slowly and eased, one move with a reason: a push-in (this matters), an orbit of 10-40 degrees (form),
   sideways (a journey), up (scale). A small slow move beats a big one.
 - Lens: 24-35 mm for places and scale, 50 for rooms and desks, 85-135 for objects, documents and charts. Huge things: wide
   lens, deep focus (fstop 8+), haze. Tabletop: long lens, shallow focus.
@@ -118,27 +118,28 @@ CAMERA
   frames are checked; a shot that shows nothing somewhere is sent back.
 
 MOTION
-- Pop-ins take 8-12 frames, items in a group follow 3-6 frames apart, a line draws on in 15-30. Ease in and out. Everything
+- Pop-ins are kit.pop (half a second), items in a group follow 4-6 frames apart, a line draws on in 15-30. Ease in and out. Everything
   but the camera has settled by the last half second.
 - Many small things changing (tiles going dark, boxes appearing): each over at least half a second, in waves, never
   dozens snapping at once.
 - Things that travel come in from outside the frame or from behind something (a wall, a hatch, a tunnel mouth) and leave the
   same way, never appearing or vanishing in view. Any conveyor belt is kit.conveyor, never built by hand.
 - No flashing: no two surfaces in the same plane (lift one a few centimetres, a tank's base off the floor too), lights
-  that hold steady (no flicker, strobe or sweeping beam), no hot spot that comes and goes. Every frame is checked.
+  that hold steady (no flicker, strobe or sweeping beam), no hot spot that comes and goes. Every frame is checked. One slow
+  change the brief asks for (a fade up from black, a lamp warming) is fine over a second or more.
 
 TEXT AND FIGURES
 - Say only what the narration and brief support: no invented facts, figures or dates. A figure appears as its final
   value, never counting up.
 - All words are real 3D text (kit.text), never painted into an image. They sit on something solid with its own backing
-  colour (a card, panel, sign, page), evenly lit: never floating in open air, in a beam or haze, or on a glossy face.
-- Every third frame is measured while a text is shown, and a shot that fails is not used: wholly inside the frame (3%
+  colour (a card, panel, sign, page), evenly lit: never floating in open air, in a light beam or haze thick enough to pale it, or on a glossy face.
+- Every third frame is measured while a text is shown, and a shot that fails is not used: wholly inside the frame (4%
   margin), nothing in front of it, letters at least 40 px high, at least 3:1 contrast with what is behind it, turned
   at most 35 degrees. Aim well past that: within 20 degrees for the whole move, a line at least a twentieth of the
   frame's height, a key figure a tenth.
-- Bring text on and off only by scaling it (kit.pop), never by fading its material, light or the scene's light.
+- Bring text on and off only by scaling it (kit.pop), never by fading its material or the light on it.
 - Fonts by role: interface "ui"; titles "title" with "heavy" beneath; figures "heavy"; documents "type"; handwriting "hand".
-- Callouts are kit.callout: a thin white leader line to a bold line over a lighter one. Floating displays are real
+- Callouts are kit.callout: a thin white leader line to a small card with a bold line over a lighter one. Floating displays are real
   panels at different depths, square to the camera.
 - Charts: heights and lengths computed in code from the numbers, from a zero baseline, seen nearly square-on, labels on the
   data. The part the narration is about is in a strong accent colour; never white on white or pale on pale."""
@@ -162,17 +163,36 @@ def image_budget(shots: int) -> int:
 
 # ---------------------------------------------------------------- plan (cloud)
 
+# Recipes the planner is never offered, because the house rules or the build rule them out: a person, animal or hand model
+# is needed, a real map (the episode's own map graphic does those), a real logo, or it is a mood or a title card and shows no line.
+NOT_OFFERED = ("astronaut", "puppet master", "detective hud", "maze searchers", "statue price band", "shark x-ray", "globe",
+               "map route trace", "map scan", "war room table", "logo reveal", "lower third", "rendering a set",
+               "abstract loop", "shattered glass")
+
+
 def _recipes() -> list:
-    """[(name, file, use-it-for line, section text)] from the skill copy's recipe files."""
+    """[(name, file, use-it-for line, section text)] from the skill copy's recipe files, without NOT_OFFERED."""
     out = []
     for f in sorted((SKILL / "references").glob("recipes-*.md")):
         for sec in re.split(r"\n(?=## )", f.read_text(encoding="utf-8")):
             m = re.match(r"## (.+)\n", sec)
-            if not m or m.group(1).strip().lower() == "contents":
+            if not m or m.group(1).strip().lower() == "contents" or m.group(1).lower().startswith(NOT_OFFERED):
                 continue
             use = re.search(r"\*\*Use it for:\*\*\s*(.+)", sec)
             out.append((m.group(1).strip(), f.name, (use.group(1).strip() if use else "")[:200], sec.strip()))
     return out
+
+
+def _design(ep: Episode) -> str:
+    """What every shot's designer is told, so a brief never asks for what the builder's RULES forbid."""
+    look = _palette(ep)
+    return ((f"""- The episode's look: {look}. Take the colours of every set, light and frame_prompt from it: its walls and
+  floors for the big surfaces, its accent for the one thing to notice, no other strong hue.
+""" if look else "")
+            + """- Never ask for these, the builder may not make them: flickering, strobing or sweeping light (one slow change over a
+  second or more is fine); numbers that count up (a figure appears as its final value); text that fades in, floats
+  without a solid card, sign or page behind it, or sits behind glass; real maps, coastlines or logos; a camera that
+  passes through or behind something.""")
 
 
 def _eligible(ep: Episode, intro: bool = False) -> list:
@@ -213,7 +233,7 @@ def history(n: int = 6) -> list:
 
 
 MOVES = ["slow push-in", "pull-back reveal", "orbit", "crane up", "crane down", "lateral track",
-         "top-down drift", "rack focus", "locked-off with motion in frame", "tilt up", "dolly through"]
+         "top-down drift", "slow push with a rack focus", "tilt up", "dolly forward"]
 STOP = {"a", "an", "the", "of", "on", "in", "and", "with", "at", "by", "to", "from", "old", "small", "large"}
 
 
@@ -342,6 +362,7 @@ Design the episode's {len(groups)} OPENING shot(s), at 30 fps, one after another
 - Subjects with an outline that reads at a glance (buildings, tanks, pipes, planes, ships, documents, screens), built
   with real detail: name the parts, materials and wear that make each one look filmed.
 - No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
+{_design(ep)}
 Shots already used on this channel (make these clearly different in set and look):
 {past}
 
@@ -398,6 +419,7 @@ It is the story's last image, so it must feel like an ending, not a menu:
 - Light that resolves: dusk, a lamp going warm, haze settling. Dark is fine; a subject lost in black is not.
 - Do not fade to black yourself (the edit does that after your last frame).
 - No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
+{_design(ep)}
 Shots already used on this channel (make this one clearly different in set and look):
 {past}
 
@@ -432,7 +454,7 @@ _TAGS = [
                             r"unravel\w*|cascad\w+|spread|contagion|run on the bank|panic)\b", re.I), "recipes-worlds-and-metaphors"),
     ("reach", re.compile(r"\b(?:stores|branches|locations|offices|countries|cities|states|markets|customers|route|shipped|"
                          r"spread across|network|across the (?:country|world))\b", re.I),
-     "recipes-maps-and-data, recipes-worlds-and-metaphors"),
+     "recipes-worlds-and-metaphors"),
 ]
 
 
@@ -479,15 +501,15 @@ sale meant nothing to viewers. If a line has no concrete picture, don't pick it.
 Some beats carry a tag in square brackets for the kind of picture the line suggests, and each recipe in the menu
 below names its file. Where a tag fits, prefer that kind of recipe over a generic room-and-object shot, because those
 recipes have been rendered and fixed until they work:
-- [figure] a number that grows, falls or is compared: the chart, bar, line, counter or stack-of-money recipes
+- [figure] a number that grows, falls or is compared: the chart, bar, line or stack-of-money recipes
   (recipes-maps-and-data, the money stacks in recipes-worlds-and-metaphors)
 - [document] a paper that mattered: the newspaper headline, page reveal, evidence-board and case-file recipes
   (recipes-archive-and-history, recipes-case-file-series)
 - [collapse] something falling apart or spreading through a system: the domino chain and other consequence-chain
   recipes (recipes-worlds-and-metaphors)
-- [reach] how far something spread: the route-on-a-map, globe-highlight and network-of-nodes recipes
-  (recipes-maps-and-data, recipes-worlds-and-metaphors)
-A tag is a hint, not an order: the "shows what the line says" rule below still comes first, and a line with no tag
+- [reach] how far something spread: the network-of-nodes recipe, or its places as signs, buildings or pins on a plain
+  board (recipes-worlds-and-metaphors)
+A tag is a hint, not an order: the "shows what the line says" rule above still comes first, and a line with no tag
 may still be the best one. Don't give every shot of the episode the same kind of recipe.
 
 Beats (id | chapter | length | narration):
@@ -499,8 +521,11 @@ and look (never the same set, object or composition):
 
 Variety inside this episode matters as much: no two of your shots may share a set or hero object, and
 they must not feel like one template filled in again. Vary the scale (macro detail, tabletop, room,
-landscape, abstract space), the light (time of day, colour, hard or soft), the palette and the camera
-move from shot to shot. Use any one camera move at most {max_move} times.
+landscape), the light (time of day, bright or dark, hard or soft) and the camera move from shot to shot;
+the colours stay the episode's. Use any one camera move at most {max_move} times.
+
+For every brief and frame_prompt:
+{_design(ep)}
 
 Recipe menu (proven structures; pick the closest for each shot, or "none"):
 {menu}
@@ -649,6 +674,9 @@ Move things with kit.move or keyframe_insert (Blender 5 actions have no .fcurves
 names ("Emission Color", "Transmission Weight"), and leave the render settings and compositor alone. kit.done runs every check.
 kit.FRAMES is the shot's length; every move is on keyframes. Never render in the script: kit.done does it.
 
+Where two instructions disagree, the one earlier in this list wins: the house rules, the frames the words are said at, the
+episode's look (its colours), the shot's brief, the reference image, the recipe.
+
 HOUSE RULES
 {RULES}
 
@@ -708,17 +736,17 @@ WHEN EACH WORD IS SAID (word, then the frame of this shot):
 Bring each piece of text on as its words are said (up to half a second before, never seconds early), so the
 viewer reads what they hear; anything the narration doesn't say comes on in the first second.""" if words else ""}
 {f"""
-THE CHANNEL'S LOOK for this episode: {palette}. This sits above the skill's own colour advice, so the 3D shots cut
+THE CHANNEL'S LOOK for this episode: {palette}. These colours win over the brief's, the reference's and the recipe's, so the 3D shots cut
 with the rest of the episode (paper cards, the investigation board, stylised scenes):
 - Colour the set's walls, floors and big surfaces from the walls/floors listed; the accent colour goes on the one thing
-  the viewer must notice (the key figure, a stamp, a highlight, the hero's edge light). No other saturated hue.
+  the viewer must notice (the key figure, a stamp, a highlight, or the hero's edge light). No other saturated hue.
 - These shots are the episode's detailed, filmed-looking moments: they share its colours, not its low-poly shapes.
 - The look's colour tint is added to the finished clip for you (do not grade the shot toward it twice): keep
-  kit.done's warmth near 0 unless the brief asks for more.""" if palette else ""}
+  kit.done's warmth near 0.""" if palette else ""}
 
-{f"REFERENCE: {ref} is the agreed look (made by an image model, so it has no text). Read it, then match its composition, light and palette, and add the brief's text yourself." if ref.exists() else "No reference image: build to the brief."}
+{f"REFERENCE: {ref} is the agreed look (made by an image model, so it has no text). Read it, then match its composition and light, add the brief's text yourself, and leave out anything in it the house rules forbid." if ref.exists() else "No reference image: build to the brief."}
 {f"PHOTOS: the episode's photos are in {ep.dir / 'media'}, if the brief needs a real photo on a print or screen (kit.image_plane / kit.sheet(image=...))." if (ep.dir / 'media').exists() else ""}
-{"RECIPE IT BORROWS FROM (written for Cycles and 4K: take its structure and its warnings, not its render settings; where it asks for flicker, counting numbers or anything else the house rules forbid, the rules win)" + chr(10) + recipe if recipe else ""}"""
+{"RECIPE IT BORROWS FROM (written for Cycles and 4K: take its structure and its warnings only. Skip its render settings, files, supplied models, saving and approval steps, and anything the house rules forbid, such as flicker or counting numbers)" + chr(10) + recipe if recipe else ""}"""
 
 
 WRITE = """Write build.py for this shot. Reply with the whole script in one ```python block and nothing else."""
@@ -730,7 +758,7 @@ fix): {check}
 
 This is look {look} of {looks}. The aim is a shot good enough to air, not a perfect one. Only a fault a viewer would
 notice and mind is worth an edit: a word misspelled or unreadable, the subject missing, cut off or tiny, a black or
-empty frame, something clipping through something else, something popping in or out between frames that should move
+empty frame (unless the brief fades up from black there), something clipping through something else, something popping in or out between frames that should move
 smoothly, a light or surface flashing, the camera showing nothing of the story, light so dark that
 the picture is lost, a word or a shape too close in colour to what is behind it to read at a glance (a white chart on
 a white table, pale text on a pale wall), a place where someone acts (a podium, a desk, a chair) standing empty when
@@ -1747,7 +1775,7 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                     return True, "the last fixes broke the render; the last good version is used", n
                 return False, ("the camera still sees nothing in part of the shot" if t.get("blank")
                                else "still fails in Blender: " + t["error"][-200:]), n
-            fix = (FIX.replace("build.py failed in Blender:\n", "") if t.get("blank") else FIX).format(error=t["error"], script=script)
+            fix = (FIX.replace("build.py failed in Blender:\n", "") if t["error"].startswith("build.py runs") else FIX).format(error=t["error"], script=script)
             if t.get("blank"):   # it ran: what is wrong is what the camera sees
                 print(f"  {s['id']} test {n}: the camera sees nothing in part of the shot ({t['error'].split(chr(10))[1][:160]}); fixing", flush=True)
             reply = _call(f"{brief}\n\n" + fix, shot_dir, False, usage, wait)

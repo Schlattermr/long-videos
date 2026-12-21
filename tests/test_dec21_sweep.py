@@ -156,3 +156,14 @@ def test_the_builder_is_not_told_two_things_at_once():
     for fn in re.findall(r"kit\.(\w+)\(", cinema.RULES):
         assert f"kit.{fn}(" in cinema._kit_api()
     assert len(system) < 16000   # the part sent with every call stays small
+
+
+def test_the_planner_never_asks_for_what_the_rules_forbid(tmp_path, monkeypatch):
+    refs = tmp_path / "references"
+    refs.mkdir()
+    (refs / "recipes-x.md").write_text("# X\n## Globe: highlighted region\nmap\n## Bar Chart Rise\n**Use it for:** bars\n")
+    monkeypatch.setattr(cinema, "SKILL", tmp_path)
+    assert [r[0] for r in cinema._recipes()] == ["Bar Chart Rise"]   # a globe needs a real map
+    assert not any("locked" in m or "through" in m for m in cinema.MOVES)
+    monkeypatch.setattr(cinema, "_palette", lambda ep: "'noir': walls #111")
+    assert "#111" in cinema._design(None) and "count up" in cinema._design(None)

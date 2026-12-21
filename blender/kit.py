@@ -206,7 +206,7 @@ GLASS = dict(colour=(0.95, 0.97, 1.0), rough=0.05, transmission=1.0)
 
 
 def image_material(path, name: str = "image", rough: float = 0.6, emit: float = 0.0):
-    """A material showing an image (a photo, a printed page, a screen when emit > 0)."""
+    """A material showing an image (a photo, never words: those are kit.text; a screen when emit > 0)."""
     m = bpy.data.materials.new(name)
     nt = m.node_tree
     b = nt.nodes["Principled BSDF"]
@@ -320,21 +320,33 @@ def line(points, width: float = 0.003, colour=(1, 1, 1), emit: float = 3.0, name
 
 def callout(point, label_at, title: str, sub: str = "", frame: int = 1, size: float = 0.06, colour=(1, 1, 1)):
     """A documentary callout: a small marker on the subject at `point`, a thin white leader line
-    drawing out to `label_at`, and a label there (a bold first line, a lighter sub-line beneath),
-    kept square to the camera. Appears from `frame`. Returns the objects."""
+    drawing out to `label_at`, and a label card there (a bold first line, a lighter sub-line beneath, on its own
+    solid backing), kept square to the camera. Appears from `frame`. Returns the objects."""
     bpy.ops.mesh.primitive_uv_sphere_add(radius=size * 0.12, location=point)
     dot = bpy.context.object
     paint(dot, material("dot", colour, emit=4))
     ln = line([point, label_at], width=size * 0.02, colour=colour, emit=2.5)
-    draw_on(ln, frame, frame + 12)
-    t1 = text(title, size, Vector(label_at) + Vector((0.02, 0, size * 0.25)), font="heavy", colour=colour, emit=1.2)
-    t2 = text(sub, size * 0.6, Vector(label_at) + Vector((0.02, 0, -size * 0.6)), font="ui", colour=(.8, .8, .8), emit=.8) if sub else None
-    for o in (dot, t1, t2):
+    draw_on(ln, frame, frame + 15)
+    # one holder turns to the camera (x right, y up), so the lines and their card stay together from any angle
+    hold = empty("callout", label_at)
+    face_camera(hold)
+    dark = sum(colour[:3]) / 3 < .4   # dark words get a pale card
+    t1 = text(title, size, (size * .4, size * .15, 0), (0, 0, 0), font="heavy", colour=colour, emit=0 if dark else 1.2)
+    t2 = text(sub, size * 0.6, (size * .4, -size * .7, 0), (0, 0, 0), font="ui", colour=colour if dark else (.8, .8, .8),
+              emit=0 if dark else .8) if sub else None
+    bpy.context.view_layer.update()   # the texts' widths
+    w = max(t.dimensions.x for t in (t1, t2) if t) + size * .8
+    top, low = size * 1.2, -size * (1.1 if sub else .2)
+    card = box((w, top - low, size * .04), mat=material("callout_card", (.8, .8, .78) if dark else (.02, .022, .028), rough=.8),
+               name="callout_card")
+    card.location = (w / 2, (top + low) / 2, -size * .06)
+    for o in (card, t1, t2):
         if o:
-            pop(o, frame + (0 if o is dot else 8))
-            if o is not dot:
-                face_camera(o)
-    return [o for o in (dot, ln, t1, t2) if o]
+            o.parent = hold
+    for o in (dot, card, t1, t2):
+        if o:
+            pop(o, frame + (0 if o is dot else 10))
+    return [o for o in (dot, ln, card, t1, t2) if o]
 
 
 # ------------------------------------------------------------------ light
@@ -444,7 +456,7 @@ def orbit(cam, degrees: float = 20, centre=None, start: int = 1, end: int | None
 
 
 def drift(obj, amount=(0.02, 0.02, 0.01), period: int = 90, offset: int = 0):
-    """A small slow wander (hands, floating panels, a hanging lamp): never perfectly still."""
+    """A small slow wander (floating panels, a hanging lamp): never perfectly still."""
     base = Vector(obj.location)
     keys = {}
     for i, f in enumerate(range(1 + offset, FRAMES + period, period // 2)):

@@ -555,7 +555,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "read the file the way an investigator would', 'let's open the case') before or between those three: "
                 "a fourth line makes the story feel already started before the title.\n"
                 "- The structure: choose the one of these that tells this story best, and shape the chapters to it "
-                "(the recent episodes used the others, so every episode feels different):\n"
+                "(the recent episodes used the others, so every episode feels different; it starts after the cold open, which "
+                "always keeps the shape above):\n"
                 + "".join(f"  {k}: {v}\n" for k, v in allowed.items())
                 + "- Then 5-8 chapters of engaging storytelling in that structure: real people, stakes and turns, building to "
                 "the decisive moment. Each chapter ends on an open question or a turn that pulls into the next.\n"
