@@ -76,59 +76,72 @@ MODEL = os.getenv("CINEMA_MODEL", "claude-sonnet-5-6")
 FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS") or 3)
 HISTORY = STATE / "cinema_history.json"
 
-# The house rules, short: the cinema skill's lessons as they apply to a shot built here.
-RULES = """- 1920x1080, 30 fps, EEVEE. One idea per shot; reveal elements one after another, never all at once.
-- The camera always moves, slowly: a push-in, a drift, or an orbit of 10-40 degrees. Parallax sells it.
-- It must read as a filmed scene, not a 3D demo on black: a lit backdrop, a clear key light direction, a
-  little haze or mist to sit in, a cool rim separating the subject from the background. Dark is fine;
-  a subject lost in black is not.
-- Texture and light over clean geometry: paper fibres, wood grain, worn metal (kit materials add surface
-  noise). Very little grain; soft bloom on bright parts only; a gentle vignette.
-- No flat glow halos: a thin bright edge plus haze. Light beams need haze to show.
-- Callouts: a thin white leader line from a point on the subject to a label, a bold line over a lighter
-  sub-line. Cards and labels stay square to the camera, readable and fully inside the frame for the whole
-  move, and nothing stands in front of them (kit.check_frame() checks seven frames through the shot).
-- Fonts by role: interface text "ui"; titles "title" with "heavy" beneath; documents "type"; anything
-  handwritten "hand", never a typed font.
-- Floating displays are real panels at different depths, not a flat overlay. Anything that turns shows
-  a designed back. A page with things on it slides away, never flips.
-- Never model a person, animal or hand from scratch: it looks childish. Show people as silhouettes,
-  shadows, faceted statues, or by what they leave behind (a desk, a coat, a signature). But when the narration
-  has someone there (speaking at a podium, sitting in the chair), a dark silhouette figure stands in that place: an
-  empty podium reads as nobody turning up.
-- Contrast: every word and every shape that carries the point stands out from what is behind it at a glance:
-  dark on light or light on dark, never white on white or pale on pale. In a chart or diagram the part the
-  narration is about is in a strong accent colour (a white pie with a white slice taken out could barely be seen).
-  Text is big: a line of it at least a twentieth of the frame's height, a key figure at least a tenth.
-- Text sits on something solid: a card, panel, sign, label or page with its own backing colour, square to the camera
-  (within about 20 degrees for the whole move) and lit evenly. Never text floating in open air, inside a light beam or
-  haze, or on a glossy face that catches a hot spot; never a thin serif for a figure. Plan the move so nothing (the
-  hero object, a pipe, a lens, a shelf) ever crosses between the camera and the text: in the Delta episode a projector
-  lens covered "$11 billion" and a pale serif line dissolved into its own beam.
-- Text is measured in every third frame while it is fully shown, and a shot with any text that fails is not used:
-  wholly inside the frame (3% margin), turned at most 35 degrees from the camera, letters at least 40 px high (an em
-  of 0.035 of the frame height), nothing in front of it, and at least 3:1 contrast with what is right behind it.
-  Bring text on and off only by scaling it (kit.pop), never by fading its material, light or the scene's light while
-  it stands at full size; all on-screen words are real 3D text (kit.text), never painted into an image or texture.
-- Every logo, name, cover and document is an original design; no real logos or brands.
-- On-screen text must say only what the narration and brief support: no invented facts, figures or
-  dates.
-- Many small things changing (tiles going dark, lights going out, boxes appearing): each fades over at least
-  half a second and they go one after another in waves, never dozens snapping at once: snapping reads as flicker.
-- Things that travel (boxes on a belt, cars on a road, barrels in a line) come in from outside the frame or from behind
-  something (a wall, a hatch, a tunnel mouth; a belt runs out of one machine housing and into another) and leave the
-  same way: never appearing or vanishing in view, faded or not (boxes popping on and off the ends of a conveyor looked
-  broken; every moving thing is tracked through the shot and one that pops in or out in view is sent back).
-  Any conveyor belt is built with kit.conveyor, never by hand: its boxes ride out of one tunnel housing and into
-  another. Whatever still pops in or out in view after the last fix gets a housing built around the spot
-  automatically, or is taken out of the shot.
-- No flashing: no two surfaces in the same plane (a ground and a horizon band, a card on a wall, the base of a tank
-  or a box standing on the floor: lift one a few centimetres; a tank's bottom fought the floor in the Delta episode), lights that hold steady (no flicker, strobe or a beam sweeping across a shiny face), and
-  no bright hot spot that comes and goes as the camera moves. Every frame is checked for flicker.
-- The camera never passes into or behind anything: the whole move stays in open air with the subject in view,
-  and the focus point is on what fills the frame (focus far from it, at a low fstop, melts everything into one
-  colour: a coin shot focused past the desk showed 9 seconds of flat, blurred tan). What the camera sees is checked
-  about 24 times through the shot; a shot that shows nothing somewhere is sent back to be fixed."""
+# The house rules: the cinema skill (SKILL.md, the playbook, the craft and rescue guides) as it applies to a shot built
+# here, plus what aired episodes taught. Left out on purpose: 4K, Higgsfield, render budgets and approvals (the
+# pipeline's job), flicker-on lights (the flicker check) and numbers that count up (the invented-figure check).
+RULES = """THE SHOT
+- 1920x1080, 30 fps. One idea, read in the first second; one clear place for the eye to land. Reveal elements one after
+  another, never all at once, and at most four things moving at a time.
+- It must read as a filmed scene, not a 3D demo on black: a lit backdrop, something behind and around the subject,
+  something near the lens for depth. Everything stands on something, with a contact shadow.
+- Never model a person, animal or hand: it looks childish. Show a silhouette, a shadow, a faceted statue, or what they
+  leave behind (a desk, a coat, a signature). But where the narration has someone there (speaking at a podium, sitting
+  in the chair) a dark silhouette stands in that place: an empty podium reads as nobody turning up.
+- Every logo, name, cover and document is an original design; no real logos or brands. Never draw a real coastline or
+  border from memory.
+
+DETAIL AND SURFACES
+- Build the hero in three levels: the big form, then its working parts (frames, panels, seams, railings, windows, handles,
+  bolts, cables), then wear (kit.material's bump and roughness, scuffs, dust, a slightly crooked sheet). The outline
+  still reads at a glance. Spend the detail on the hero and what is near it; the background stays simpler and softer.
+- Round every hard edge a little (kit.box(bevel=...)) so it catches light; round things get 48+ sides and smooth shading.
+- Vary copies in turn, size and tone so they don't look cloned. Repeat parts in loops, sharing one mesh (o.copy()
+  keeps the same data), never thousands of separate meshes.
+- Keep text and anything important out from behind glass. Anything that turns shows a designed back. A page with things on
+  it slides away, never flips.
+
+LIGHT AND AIR
+- One key with a clear direction, a cool rim that separates the subject from the background, just enough fill that
+  shadows hold detail. Lamps, screens or windows in the picture explain the light. Dark is fine; a subject lost in black is not.
+- Light raking low from the side shows texture; light from the front flattens it. Metal and gloss show what is around
+  them: give them large soft lights to reflect.
+- A little haze: it shows beams, and makes big things look big. Too much greys the picture out. No flat glow halos: a
+  thin bright edge plus haze. Soft bloom on bright parts only, very little grain, a gentle vignette.
+
+CAMERA
+- It always moves, slowly and eased, one move with a reason: a push-in (this matters), an orbit of 10-40 degrees (form),
+  sideways (a journey), up (scale). A small slow move beats a big one.
+- Lens: 24-35 mm for places and scale, 50 for rooms and desks, 85-135 for objects, documents and charts. Huge things: wide
+  lens, deep focus (fstop 8+), haze. Tabletop: long lens, shallow focus.
+- It never passes into or behind anything: the whole move stays in open air with the subject in view, and the focus point is
+  on what fills the frame (focus far from it, at a low fstop, melts everything into one colour). About 24
+  frames are checked; a shot that shows nothing somewhere is sent back.
+
+MOTION
+- Pop-ins take 8-12 frames, items in a group follow 3-6 frames apart, a line draws on in 15-30. Ease in and out. Everything
+  but the camera has settled by the last half second.
+- Many small things changing (tiles going dark, boxes appearing): each over at least half a second, in waves, never
+  dozens snapping at once.
+- Things that travel come in from outside the frame or from behind something (a wall, a hatch, a tunnel mouth) and leave the
+  same way, never appearing or vanishing in view. Any conveyor belt is kit.conveyor, never built by hand.
+- No flashing: no two surfaces in the same plane (lift one a few centimetres, a tank's base off the floor too), lights
+  that hold steady (no flicker, strobe or sweeping beam), no hot spot that comes and goes. Every frame is checked.
+
+TEXT AND FIGURES
+- Say only what the narration and brief support: no invented facts, figures or dates. A figure appears as its final
+  value, never counting up.
+- All words are real 3D text (kit.text), never painted into an image. They sit on something solid with its own backing
+  colour (a card, panel, sign, page), evenly lit: never floating in open air, in a beam or haze, or on a glossy face.
+- Every third frame is measured while a text is shown, and a shot that fails is not used: wholly inside the frame (3%
+  margin), nothing in front of it, letters at least 40 px high, at least 3:1 contrast with what is behind it, turned
+  at most 35 degrees. Aim well past that: within 20 degrees for the whole move, a line at least a twentieth of the
+  frame's height, a key figure a tenth.
+- Bring text on and off only by scaling it (kit.pop), never by fading its material, light or the scene's light.
+- Fonts by role: interface "ui"; titles "title" with "heavy" beneath; figures "heavy"; documents "type"; handwriting "hand".
+- Callouts are kit.callout: a thin white leader line to a bold line over a lighter one. Floating displays are real
+  panels at different depths, square to the camera.
+- Charts: heights and lengths computed in code from the numbers, from a zero baseline, seen nearly square-on, labels on the
+  data. The part the narration is about is in a strong accent colour; never white on white or pale on pale."""
 
 
 def enabled() -> bool:
@@ -326,7 +339,8 @@ Design the episode's {len(groups)} OPENING shot(s), at 30 fps, one after another
   Each has one slow, continuous camera move.
 - On-screen text: only the key figures and names its line says (at most two pieces a shot, each short), each coming
   on as its words are said, on a solid card or panel with its own backing, large and readable. No invented facts.
-- Built from simple shapes that read at a glance (buildings, tanks, pipes, planes, ships, documents, screens).
+- Subjects with an outline that reads at a glance (buildings, tanks, pipes, planes, ships, documents, screens), built
+  with real detail: name the parts, materials and wear that make each one look filmed.
 - No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead.
 Shots already used on this channel (make these clearly different in set and look):
 {past}
@@ -398,7 +412,7 @@ Reply with JSON only: {{"title": "a few words naming the shot", "brief": "80-150
     if not brief:
         brief = (f"A quiet closing shot for \"{title}\": the story's main object on a dark wooden table in warm lamplight, "
                  f"haze drifting through the beam. The camera pulls back slowly for {secs - 2:.0f} seconds and comes to rest. "
-                 f"From {early:.1f} s the title \"{title}\" fades up large and centred in clean type, fully readable by "
+                 f"From {early:.1f} s the title \"{title}\" pops up large and centred in clean type, on a solid card, fully readable by "
                  f"{readable:.1f} s, with the small line \"Thanks for watching\" beneath it, held to the last frame.")
     return {"id": "outro", "beats": ["outro"], "start": t["start"], "frames": t["frames"], "say": "(music only: the end of the episode)",
             "title": str(r.get("title") or "Outro")[:80], "brief": brief,
@@ -452,7 +466,7 @@ episode. Choose lines with a concrete picture in them (a place, an object, a doc
 number that can become a physical thing), not abstract linking lines. A beat marked "not end one" is a diagram the
 next beat keeps building: a stretch must not end on it.
 
-The picture is built from simple shapes in Blender, so pick things that read at a glance that way: buildings, tanks,
+The picture is modelled by script in Blender, with real detail, so pick hard-edged things that read at a glance: buildings, tanks,
 pipes, barrels, ships, planes, trucks, signs, documents, screens, coins, stacks of cash, a lit window at night. Not
 things that need fine or organic detail to be recognised (hard hats, food, clothes, faces, animals, plants close up):
 in the Delta episode "402 hard hats" came out as rows of white eggs on shelves.
@@ -496,7 +510,8 @@ For each shot write:
 - "title": a few words naming the shot
 - "brief": the shot brief, 80-150 words: what is in frame and where; every piece of on-screen text in
   quotes (short, and only what the narration supports); each move with its timing in seconds; the
-  lighting (key, rim, fill, practicals, haze); the finish (palette, bloom, grain, vignette). One idea.
+  lighting (key, rim, fill, practicals, haze); the finish (palette, bloom, grain, vignette). One idea. Name the parts,
+  materials and wear that make the hero object look real.
   No people, animals or hands modelled: silhouettes, shadows or what they leave behind instead (where the line
   has someone speaking or acting, a silhouette stands there: never the empty podium). Text and the shapes that
   carry the point in colours that stand out from what is behind them.
@@ -599,7 +614,8 @@ def _images_used(ep: Episode) -> int:
 
 # ---------------------------------------------------------------- build (the PC)
 
-PIPELINE_ONLY = {"drop_texts", "cover_pops", "drop_objects"}   # kit functions the pipeline adds itself, not for Claude
+# kit functions Claude isn't shown: the ones the pipeline adds, the checks kit.done runs, and flicker (the rules forbid it)
+PIPELINE_ONLY = {"drop_texts", "cover_pops", "drop_objects", "check_frame", "text_report", "check_camera", "check_pops", "flicker"}
 
 
 def _kit_api() -> str:
@@ -622,13 +638,15 @@ def _system() -> str:
     """The part of every call that never changes (rules and toolkit), first and identical each time, so
     every call after the first reads it from the prompt cache."""
     return f"""You write and repair Blender 5 Python scripts (build.py) that build one cinematic 3D shot each,
-rendered with EEVEE. Answer only in the format asked, with no explanation around it.
+rendered with EEVEE (a few with Cycles). Answer only in the format asked, with no explanation around it.
 
 A build.py starts:
     import os, sys; sys.path.insert(0, os.environ["CINEMA_KIT"]); import kit
     s = kit.start()
 and ends with kit.done(bloom=..., grain=..., vignette=..., warmth=...). In between it builds the set, lights,
-camera move and text, with the toolkit where it fits and plain bpy where it doesn't. Under ~250 lines.
+camera move and text, with the toolkit where it fits and plain bpy where it doesn't. Under ~350 lines.
+Move things with kit.move or keyframe_insert (Blender 5 actions have no .fcurves), read shader inputs by their Blender 5
+names ("Emission Color", "Transmission Weight"), and leave the render settings and compositor alone. kit.done runs every check.
 kit.FRAMES is the shot's length; every move is on keyframes. Never render in the script: kit.done does it.
 
 HOUSE RULES
@@ -691,17 +709,16 @@ Bring each piece of text on as its words are said (up to half a second before, n
 viewer reads what they hear; anything the narration doesn't say comes on in the first second.""" if words else ""}
 {f"""
 THE CHANNEL'S LOOK for this episode: {palette}. This sits above the skill's own colour advice, so the 3D shots cut
-with the rest of the episode (low-poly scenes, paper cards, the investigation board):
+with the rest of the episode (paper cards, the investigation board, stylised scenes):
 - Colour the set's walls, floors and big surfaces from the walls/floors listed; the accent colour goes on the one thing
   the viewer must notice (the key figure, a stamp, a highlight, the hero's edge light). No other saturated hue.
-- Faceted, flat-shaded forms and paper-like cards and labels suit this channel better than glossy photoreal
-  surfaces: keep detail modest and the shapes simple.
+- These shots are the episode's detailed, filmed-looking moments: they share its colours, not its low-poly shapes.
 - The look's colour tint is added to the finished clip for you (do not grade the shot toward it twice): keep
   kit.done's warmth near 0 unless the brief asks for more.""" if palette else ""}
 
 {f"REFERENCE: {ref} is the agreed look (made by an image model, so it has no text). Read it, then match its composition, light and palette, and add the brief's text yourself." if ref.exists() else "No reference image: build to the brief."}
 {f"PHOTOS: the episode's photos are in {ep.dir / 'media'}, if the brief needs a real photo on a print or screen (kit.image_plane / kit.sheet(image=...))." if (ep.dir / 'media').exists() else ""}
-{"RECIPE IT BORROWS FROM (written for Cycles and 4K: take its structure and its warnings, not its render settings)" + chr(10) + recipe if recipe else ""}"""
+{"RECIPE IT BORROWS FROM (written for Cycles and 4K: take its structure and its warnings, not its render settings; where it asks for flicker, counting numbers or anything else the house rules forbid, the rules win)" + chr(10) + recipe if recipe else ""}"""
 
 
 WRITE = """Write build.py for this shot. Reply with the whole script in one ```python block and nothing else."""
@@ -1789,18 +1806,21 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 seen.append(re.sub(r"\s+", " ", reply.strip())[:200])
             if last_round:   # the last look: its edits are used if the shot still renders, else the last good one
                 fixed = _apply_edits(script, reply)
+                why = "they didn't match build.py"
                 if fixed:
                     (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
                     t2 = test(shot_dir, s["frames"], n + 1)
+                    why = "they broke the render" if not t2["ok"] else "they made text unreadable"
                     if t2["ok"] and not (t2.get("unreadable") and not t.get("unreadable")):   # never trade readable text away
                         m = preview(shot_dir, s["frames"], n + 1)
                         if m is None or not (m["blank"] or m.get("text")):
                             return True, "last fixes applied without another look", n + 1
+                        why = "their preview went blank" if m["blank"] else "text was unreadable in their preview"
                 (shot_dir / "build.py").write_text(script, encoding="utf-8")
                 m = preview(shot_dir, s["frames"], n)
                 if m is not None and m["blank"]:
                     return False, "the shot goes blank in its preview", n
-                return True, "last look's fixes didn't apply; the shot as it was is used", n
+                return True, f"last look's fixes not used ({why}); the shot as it was is used", n
         if reply is None:
             if good:
                 (shot_dir / "build.py").write_text(good, encoding="utf-8")

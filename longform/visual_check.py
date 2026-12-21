@@ -249,7 +249,7 @@ def scan(ep: Episode, only: set | None = None, group: list | None = None) -> lis
 def _judge(batch: list) -> list:
     blocks = [{"type": "text", "text": (
         "Frames from a faceless documentary: low-poly 3D scenes (the people are deliberately simple, faceless "
-        "figures), an investigation board (photos, notes, numbers and stamps pinned up, handwriting that writes "
+        "figures), a few more detailed, filmed-looking 3D shots, an investigation board (photos, notes, numbers and stamps pinned up, handwriting that writes "
         "itself in), and full-screen graphics on the same board: money-flow diagrams (paper cards joined by marker arrows "
         "with coins moving along them), maps (a paper map with pushpins and dashed routes; a whole-world view is deliberate), "
         "timelines (index cards along a strip of tape), charts on graph paper, webs of people joined by red string, "

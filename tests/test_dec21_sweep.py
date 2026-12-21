@@ -148,3 +148,11 @@ def test_insights_with_nulls_do_not_stop_the_script():
     ep = type("Ep", (), {"has": lambda s, f: True, "load": lambda s, f: json.loads(json.dumps(c))})()
     assert "- the date" in competition.brief(ep, for_research=True)
     assert "Viewers loved: 3" in competition.brief(ep)
+
+
+def test_the_builder_is_not_told_two_things_at_once():
+    system = cinema._system()
+    assert "kit.flicker(" not in system and "kit.check_" not in system   # forbidden, or run by kit.done
+    for fn in re.findall(r"kit\.(\w+)\(", cinema.RULES):
+        assert f"kit.{fn}(" in cinema._kit_api()
+    assert len(system) < 16000   # the part sent with every call stays small
