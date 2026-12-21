@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from longform import cinema, package, segments, shots, visual_check, write
+from longform import cinema, competition, geo, package, photos, segments, shots, visual_check, write
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -72,3 +72,79 @@ def test_the_intro_is_as_short_as_it_says(tmp_path, monkeypatch):
     beats = [(0, 0, {"id": "intro", "hold": shots.INTRO_SECONDS}), (0, 1, {"id": "b"})]
     ep = type("Ep", (), {"load": lambda s, f: {}, "beats": lambda s: beats, "save": lambda s, f, d: saved.update({f: d})})()
     assert [round(t["seconds"], 1) for t in render.plan(ep)] == [1.2, 2.0]
+
+
+@pytest.mark.parametrize("text, amount, split", [
+    ("-$125M", -125e6, ("$", -125, "M")), ("−$63M", -63e6, ("$", -63, "M")), ("$-5", -5, ("$", -5, "")),
+    ("$5 - $10", 5, ("$", 5, "- $10")), ("$5-$10", 5, ("$", 5, "-$10")), ("$225,000", 225000, ("$", 225000, ""))])
+def test_a_minus_before_the_currency_is_kept(text, amount, split):
+    q = {"value": text}
+    assert shots._amount(text) == amount
+    assert shots._number(q) and (q["prefix"], q["value"], q["suffix"]) == split
+
+
+def test_chart_points_are_in_the_unit_the_chart_shows():
+    fix = lambda v, suf: shots._fix_chart({"suffix": suf, "points": [{"label": "a", "value": v}]}, [])["points"][0]["value"]   # noqa: E731
+    assert (fix("$34.5B", "B"), fix("$34.5", "B"), fix("500M", "B"), fix("12%", "%"), fix("2.5B", "")) == (34.5, 34.5, 0.5, 12, 2.5e9)
+
+
+@pytest.mark.parametrize("unit, want", [("USD billions", 20.8e9), ("$B", 20.8e9), ("US$ mn", 20.8e6), ("% of sales", 20.8), ("ships", 20.8)])
+def test_a_research_series_keeps_its_units(unit, want):
+    se = {"name": "Carnival annual revenue", "unit": unit, "points": [["2019", 20.8], ["2020", 5.6], ["2021", 1.9]]}
+    g = shots.as_graphic({"say": "Carnival annual revenue fell to 5.6"}, {"series": [se]}, set())
+    assert g["points"][0]["value"] == pytest.approx(want)
+
+
+def test_cash_stacks_count_the_tags_suffix():
+    paper = [{"type": "tag", "text": t, "value": v, "prefix": "$", "suffix": s} for t, v, s in (("Debt", 30, "B"), ("Cash", "500", "M"))]
+    g = shots.as_graphic({"say": "x", "shot": {"paper": paper}}, {}, set())
+    assert [x["value"] for x in g["stacks"]] == [30e9, 500e6]
+
+
+def test_a_photo_whose_thumbnails_all_fail_is_fetched_whole(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    from PIL import Image
+    png, asked = BytesIO(), []
+    Image.new("RGB", (20, 10)).save(png, "PNG")
+
+    def get(u, *a, **k):
+        asked.append(u)
+        r = photos.requests.Response()
+        r.status_code, r._content, r.url = (404 if "/thumb/" in u else 200), png.getvalue(), u
+        return r
+    monkeypatch.setattr(photos, "_get", get)
+    url = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Ship.jpg"
+    assert photos.download({"url": url}, tmp_path) and asked[-1] == url and len(asked) == 4
+
+
+def test_a_cycles_timeout_falls_back_to_eevee(monkeypatch):
+    def render(ep, s, extra, chunk):
+        if extra:
+            raise subprocess.TimeoutExpired("modal", 1)
+        return Path("clip.mp4")
+    monkeypatch.setattr(cinema, "_render_shot", render)
+    monkeypatch.setattr(cinema, "HERO_ENGINE", "cycles")
+    assert cinema.render_shot(None, {"id": "outro"}) == Path("clip.mp4")
+
+
+def test_an_item_shown_as_a_note_keeps_its_word():
+    for it in ({"type": "number", "value": "none", "label": "x"}, {"type": "list", "title": "x"}, {"type": "photo", "caption": "x"}):
+        assert shots._board_item(dict(it, on="ship", at=2), {"chapters": [], "episode": ""}, 0, []) == {"type": "note", "text": "x", "on": "ship", "at": 2}
+
+
+def test_the_named_clause_is_the_one_under_the_glass():
+    out = shots._fix_fineprint({"lines": ["one", "two", "three"], "clause": "two"}, [])
+    assert [ln["text"] for ln in out["lines"] if ln.get("clause")] == ["two"]
+
+
+def test_a_place_with_its_state_and_country():
+    assert geo.place("Orlando, Florida, USA") == geo.place("Orlando, Florida") != None   # noqa: E711
+    assert geo.place("Orlando, Florida, France") is None
+
+
+def test_insights_with_nulls_do_not_stop_the_script():
+    c = {"insights": {"missing": None, "wrong": "the date", "loved": [None, 3]}}
+    ep = type("Ep", (), {"has": lambda s, f: True, "load": lambda s, f: json.loads(json.dumps(c))})()
+    assert "- the date" in competition.brief(ep, for_research=True)
+    assert "Viewers loved: 3" in competition.brief(ep)

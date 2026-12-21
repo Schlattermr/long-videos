@@ -435,6 +435,7 @@ def orbit(cam, degrees: float = 20, centre=None, start: int = 1, end: int | None
     10-40 degrees reads as cinema, more as a turntable. Labels stay square with face_camera()."""
     centre = Vector(centre or bpy.data.objects["aim"].location)
     pivot = empty("orbit", centre)
+    bpy.context.view_layer.update()   # both matrices are stale until then: the camera jumped onto the aim point
     world = cam.matrix_world.copy()
     cam.parent = pivot
     cam.matrix_world = world

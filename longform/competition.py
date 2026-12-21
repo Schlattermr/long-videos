@@ -124,6 +124,9 @@ def brief(ep: Episode, for_research: bool = False) -> str:
     if not c:
         return ""
     ins = c.get("insights") or {}
+    for k in ("missing", "wrong", "loved"):   # as Claude wrote them: a null, or one string, is possible
+        v = ins.get(k) or []
+        ins[k] = [str(x) for x in (v if isinstance(v, list) else [v]) if x]
     if for_research:
         asks = ins.get("missing", []) + ins.get("wrong", [])
         return ("Viewers of the existing videos on this story said these were missing or wrong; find sourced facts "

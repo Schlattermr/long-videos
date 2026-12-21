@@ -105,7 +105,8 @@ def _license_label(lic: str, version: str = "") -> str:
 
 
 # Wikimedia's standard thumbnail widths (mediawiki.org "Common thumbnail sizes"): it rate-limits
-# scripts that ask for full-size originals or other widths, so only these are ever requested.
+# scripts that ask for full-size originals or other widths, so only these are requested
+# (the original once, last, when every one of them fails: see _smaller).
 THUMB_WIDTHS = (1920, 1280, 960, 500)
 _WM = re.compile(r"https?://upload\.wikimedia\.org/wikipedia/commons/(?:thumb/)?([0-9a-f])/([0-9a-f]{2})/([^/?#]+)")
 
@@ -379,11 +380,12 @@ def forget_empty():
 
 def _smaller(url: str) -> list:
     """A Wikimedia thumbnail URL, then the same picture at the smaller standard widths (a width
-    larger than the original fails)."""
+    larger than the original fails), and the original itself last, for a file whose thumbnails all fail."""
     m = re.match(r"(.*/)(lossy-page1-)?(\d+)px-([^/]+)$", url)
     if not m or "upload.wikimedia.org" not in url:
         return [url]
-    return [url] + [f"{m.group(1)}{m.group(2) or ''}{w}px-{m.group(4)}" for w in THUMB_WIDTHS if w < int(m.group(3))]
+    return [url] + [f"{m.group(1)}{m.group(2) or ''}{w}px-{m.group(4)}" for w in THUMB_WIDTHS if w < int(m.group(3))] \
+        + [m.group(1).replace("/thumb/", "/").rstrip("/")]
 
 
 def download(c: dict, folder: Path) -> Path | None:
@@ -414,7 +416,7 @@ def download(c: dict, folder: Path) -> Path | None:
             err = str(e)[:120]
             if "429" in err or "503" in err:
                 break   # still told to slow down after every wait: leave this picture
-    print(f"Couldn't download {url[:90]}: {err}", flush=True)
+    print(f"Couldn't download {url}: {err}", flush=True)
     return None
 
 

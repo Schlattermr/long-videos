@@ -323,13 +323,17 @@ const R = {
   },
   compare(it, b) {
     ["left", "right"].forEach((side, i) => {
-      const s = it[side], w = b.w / 2 - 40;
+      const s = it[side], gap = 150, w = (b.w - gap) / 2;
       const el = paperBox(`<div class="hand" style="text-align:center;font-size:52px;padding-top:30px;color:${i ? RED : "#5a4a2a"}">${esc(s.label)}</div>
         <div class="num" style="text-align:center;font-family:Anton;font-size:${String(s.value).length > 7 ? 110 : 150}px;color:${i ? RED : INK}">${esc(s.value)}</div>
-        ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + 80), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
-      if (typeof s.value === "number") { const n = el.querySelector(".num"), o = { v: 0 }; const show = () => n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value)), s.suffix); show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
+        ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + gap), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
+      const n = el.querySelector(".num"), o = { v: s.value }, count = typeof s.value === "number";
+      const show = () => { if (count) n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value)), s.suffix); };
+      show();   // the final figure fits its card on one line, as number's does
+      n.style.fontSize = Math.min(parseFloat(n.style.fontSize), Math.floor(parseFloat(n.style.fontSize) * (w - 70) / textWidth(n.textContent, parseFloat(n.style.fontSize), "Anton"))) + "px";
+      if (count) { o.v = 0; show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
     });
-    note("vs", b.x + b.w / 2 - 40, b.y + b.h / 2 - 60, 90, 0, it.at + .5, SURF_INK);
+    note("vs", b.x + (b.w - textWidth("vs", 80)) / 2, b.y + b.h / 2 - 50, 80, 0, it.at + .5, SURF_INK);
   },
   chapter(it, b) {
     paperBox(`<div style="font-family:Anton;font-size:200px;color:${RED};padding:20px 0 0 70px;line-height:1">${String(it.number).padStart(2, "0")}</div>
@@ -561,7 +565,7 @@ function applyCam(t) {
   const whip = DATA.exit_whip ? Math.pow(Math.max(0, 1 - (D - t) / .22), 2) : 0;
   // only the fast travel between clusters blurs, and lightly: a slow drift or a push in stays sharp
   const blur = Math.min(5, Math.max(0, speed - 10) * .12) + whip * 22;
-  stage.style.filter = blur > .4 ? `blur(${blur.toFixed(1)}px)` : "none";
+  stage.style.filter = [DATA.grade, blur > .4 ? `blur(${blur.toFixed(1)}px)` : ""].filter(Boolean).join(" ") || "none";
   // a warm light leak washes over the fastest moves (a whip between clusters, the whip out)
   leak.style.opacity = Math.min(.55, (inWhip(t) ? Math.max(0, (speed - 12) * .015) : 0) + whip * .5).toFixed(3);
   stage.style.transform = whip ? `translateX(${-260 * whip}px) scale(${1 + whip * .06})` : "none";

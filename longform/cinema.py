@@ -25,7 +25,7 @@ Settings (environment / repository variables):
   CINEMA_MIN_S/MAX_S a shot's length in seconds (6 / 12)
   CINEMA_IMAGES      Cloudflare reference frames per episode at most (default: one per shot, up to
                      45; each is about 100 of the free plan's 10,000 neurons a day)
-  CINEMA_MODEL       the model that builds the shots (default sonnet)
+  CINEMA_MODEL       the model that builds the shots (default claude-sonnet-5-6)
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 3)
   CINEMA_HERO_ENGINE the final render of the hero shots (the intro's and the outro) in: cycles (default; on the Modal GPU,
                      and a shot whose Cycles render fails is rendered again in EEVEE) or eevee. Tests and previews are EEVEE
@@ -72,7 +72,7 @@ HERO_CHUNK = 30   # Cycles frames are slow: smaller chunks, spread over more GPU
 BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
 STARTED = time.time()
-MODEL = os.getenv("CINEMA_MODEL", "sonnet")
+MODEL = os.getenv("CINEMA_MODEL", "claude-sonnet-5-6")
 FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS") or 3)
 HISTORY = STATE / "cinema_history.json"
 
@@ -1217,8 +1217,8 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     # A shot too dark (or washed out, or all one tone) to make out is never passed on either: the Carnival episode's
     # padlock-and-desk shot aired as a black screen with a lamp in it
     # (not in a fade at either end: a short first shot's second test frame can fall in its fade up from black)
-    mid = [f for f in fs[1:-1] if f >= TEXT_FADE_S * FPS and frames - f >= TEXT_FADE_S * FPS]
-    murky = [f"test frame {f}: {w}" for f in mid for w in [exposure(png[f])] if w]
+    steady = [f for f in fs[1:-1] if f >= TEXT_FADE_S * FPS and frames - f >= TEXT_FADE_S * FPS]
+    murky = [f"test frame {f}: {w}" for f in steady for w in [exposure(png[f])] if w]
     if murky:
         return {"ok": False, "error": MURKY.format(why="; ".join(murky))}
     report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
@@ -1524,7 +1524,10 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
     again in EEVEE, so the episode never loses a shot to the nicer renderer."""
     if is_hero(s) and HERO_ENGINE == "cycles":
         print(f"  {s['id']}: final render in Cycles ({HERO_SAMPLES} samples)", flush=True)
-        clip = _render_shot(ep, s, {"CINEMA_ENGINE": "CYCLES", "CINEMA_SAMPLES": HERO_SAMPLES}, HERO_CHUNK)
+        try:
+            clip = _render_shot(ep, s, {"CINEMA_ENGINE": "CYCLES", "CINEMA_SAMPLES": HERO_SAMPLES}, HERO_CHUNK)
+        except subprocess.TimeoutExpired:
+            clip = None
         if clip:
             return clip
         print(f"  {s['id']}: the Cycles render did not deliver; rendering it again in EEVEE", flush=True)

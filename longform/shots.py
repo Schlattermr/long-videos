@@ -120,13 +120,18 @@ def _closest(word, choices, default):
     return hit[0] if hit else default
 
 
+def _signed(v) -> str:
+    """A number's text with its minus a plain "-" right before the digits ("-$125M", "−$125M" -> "$-125M")."""
+    return re.sub(r"^(\D*?)(?<!\w)[-−–]([$£€]?)(?=[\d.])", r"\1\2-", str(v or ""))
+
+
 def _number(q: dict, key: str = "value") -> bool:
     """A number given as text ("$225,000", "6.1B", "about 40%") split into prefix, value and suffix.
     False if there is no number in it."""
     v = q.get(key)
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return True
-    m = re.match(r"\s*([^\d\-.]*)\s*(-?[\d,]*\.?\d+)\s*(.*)", str(v or ""))
+    m = re.match(r"\s*([^\d\-.]*)\s*(-?[\d,]*\.?\d+)\s*(.*)", _signed(v))
     if not m:
         return False
     digits = m.group(2).replace(",", "")
@@ -164,7 +169,7 @@ def _ticks(rows: list) -> list:
 
 
 def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | None:
-    cat = catalogue()
+    cat, src = catalogue(), it
     t = it.get("type")
     if t not in cat["board"]:
         new = _closest(t, cat["board"], "note")
@@ -173,7 +178,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
             if not text:
                 notes.append(f"dropped an empty {t!r} item")
                 return None
-            it = {"type": "note", "text": text, **({"at": it["at"]} if "at" in it else {}), **({"on": it["on"]} if "on" in it else {})}
+            it = {"type": "note", "text": text}
         else:
             it = {**it, "type": new}
         notes.append(f"item type {t!r} -> {it['type']!r}")
@@ -244,8 +249,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
             it.pop("highlight", None)
         if not it.get("source"):   # not a quotation either: plain handwriting, no quote marks
             notes.append("article without a source: shown as a note")
-            it = {"type": "note", "text": it.get("headline") or text, **({"at": it["at"]} if "at" in it else {}),
-                  **({"on": it["on"]} if "on" in it else {})}
+            it = {"type": "note", "text": it.get("headline") or text}
     elif t == "chapter":
         if not it.get("title") and 0 <= chapter < len(titles["chapters"]):
             it["title"] = titles["chapters"][chapter]
@@ -254,7 +258,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         it["title"] = titles["episode"]
     if it.get("type") == "note" and not str(it.get("text") or "").strip():
         return None
-    return it
+    return _timing(src, it)   # what became a note still lands on its word
 
 
 def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
@@ -876,11 +880,13 @@ def as_graphic(b: dict, research: dict, used: set) -> dict | None:
         k, se, pts = best
         used.add(("series", k))
         unit = str(se.get("unit") or "")
+        size = re.search(r"thousand|million|billion|trillion|(?<=\$)[kmbt]\b|\b[mb](?=n\b)", unit.lower())
+        size = f" {size.group(0)}" if size else ""   # "USD billions": the points are plain numbers of them
         money = "$" in unit or "usd" in unit.lower() or "dollar" in unit.lower()
         hit = next((str(p[0]) for p in pts if str(p[0]) in text), None)
         out = {"kind": "chart", "title": _short(re.sub(r"\s*\(.*?\)", "", str(se.get("name") or "")), 60),
                "style": "line" if len(pts) >= 5 else "bars", "prefix": "$" if money else "",
-               "suffix": "%" if "%" in unit else "", "points": [{"label": str(p[0]), "value": _amount(p[1])} for p in pts[:16]]}
+               "suffix": "%" if "%" in unit else "", "points": [{"label": str(p[0]), "value": _amount(f"{p[1]}{size}")} for p in pts[:16]]}
         if hit:
             out["highlight"] = hit
         return out
@@ -900,7 +906,7 @@ def as_graphic(b: dict, research: dict, used: set) -> dict | None:
     # stacks: two or more dollar amounts on its paper tags
     stacks = []
     for p in _dicts(sh.get("paper")):
-        v = _amount(p.get("value")) if p.get("type") in ("tag", "counter") else None
+        v = _amount(f"{p.get('value')} {p.get('suffix') or ''}") if p.get("type") in ("tag", "counter") else None
         if v and v > 0 and ("$" in str(p.get("prefix", "")) + str(p.get("value"))) and _short(p.get("text"), 40):
             stacks.append({"label": _short(p.get("text"), 40), "value": v, **{k: p[k] for k in ("on", "at") if k in p}})
     if len(stacks) >= 2:
@@ -953,11 +959,12 @@ def _amount(v):
     """A number from 27, "27", "$27", "1.5B", "$225K", "4.2 million"; None if there's none."""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return v
-    m = re.search(r"-?\d[\d,]*\.?\d*", str(v or ""))
+    v = _signed(v)
+    m = re.search(r"-?\d[\d,]*\.?\d*", v)
     if not m:
         return None
     x = float(m.group(0).replace(",", ""))
-    rest = str(v)[m.end():].strip().lower()
+    rest = v[m.end():].strip().lower()
     for word, k in (("thousand", 1e3), ("million", 1e6), ("billion", 1e9), ("trillion", 1e12), ("k", 1e3), ("m", 1e6), ("b", 1e9), ("t", 1e12)):
         if rest.startswith(word) and (len(word) > 1 or not rest[1:2].isalpha()):
             return x * k
@@ -1023,8 +1030,9 @@ def _fix_chart(shot: dict, notes: list) -> dict:
             continue
         label, v = _short(p.get("label") or p.get("x") or p.get("date"), 16), p.get("value", p.get("y"))
         if isinstance(v, str):
-            n = _amount(v)
-            v = n if n is not None else v
+            n, unit = _amount(v), _amount(f"1{out.get('suffix', '')}")
+            # "$34.5B" on a chart whose suffix is already "B" is 34.5
+            v = v if n is None else round(n / unit, 6) if n != _amount(re.sub(r"[A-Za-z]", "", v)) else n
         if not label or not isinstance(v, (int, float)) or isinstance(v, bool):
             notes.append(f"chart: point {p!r} needs a label and a number")
             continue
@@ -1280,7 +1288,7 @@ def _fix_fineprint(shot: dict, notes: list) -> dict:
         if len(lines) >= MAX_FINE:
             break
         ln = {"text": text}
-        if x.get("clause") or x.get("mark") in ("clause", "highlight") or x is shot.get("clause"):
+        if x.get("clause") or x.get("mark") in ("clause", "highlight") or text == _short(shot.get("clause"), 220):
             ln["clause"] = True
         lines.append(_timing(x, ln))
     marked = [ln for ln in lines if ln.get("clause")]

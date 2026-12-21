@@ -64,7 +64,7 @@ env:
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}      # posting, and the channel's own results (analytics)
   YOUTUBE_ACCOUNT: ${{ vars.YOUTUBE_ACCOUNT }}
-  CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+  CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-6' }}
   TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
   VOICE: ${{ vars.VOICE || 'en-US-ChristopherNeural' }}
   TARGET_MINUTES: ${{ inputs.minutes || vars.TARGET_MINUTES || '14' }}

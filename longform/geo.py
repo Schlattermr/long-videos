@@ -81,10 +81,17 @@ def place(name: str, within: str = "") -> dict | None:
         k = country(name)
         return {"lat": countries()[k]["lat"], "lon": countries()[k]["lon"], "country": k}
     hits = [h for h in _places().get(n, []) if h[0] != "Antarctica" or "antarctic" in norm(within)]
+    def inside(hits, area):
+        w = {norm(area), norm(country(area) or "")} - {""}
+        w |= {norm(x) for x in PLACE_COUNTRY.get(country(area) or "", [])}
+        return [h for h in hits if norm(h[0]) in w or norm(h[1]) in w]
     if within:
-        w = {norm(within), norm(country(within) or "")} - {""}
-        w |= {norm(x) for x in PLACE_COUNTRY.get(country(within) or "", [])}
-        hits = [h for h in hits if norm(h[0]) in w or norm(h[1]) in w]
+        found = inside(hits, within)
+        if not found and "," in str(within):   # "Florida, USA": in every one of them
+            found = hits
+            for area in str(within).split(","):
+                found = inside(found, area.strip())
+        hits = found
     if not hits:
         return None
     c, _, lat, lon, _ = max(hits, key=lambda h: h[4])
