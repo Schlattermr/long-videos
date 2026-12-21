@@ -1216,7 +1216,9 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
         return {"ok": False, "blank": True, "error": BLANK.format(why=why)}
     # A shot too dark (or washed out, or all one tone) to make out is never passed on either: the Carnival episode's
     # padlock-and-desk shot aired as a black screen with a lamp in it
-    murky = [f"test frame {f}: {w}" for f in fs[1:-1] for w in [exposure(png[f])] if w]
+    # (not in a fade at either end: a short first shot's second test frame can fall in its fade up from black)
+    mid = [f for f in fs[1:-1] if f >= TEXT_FADE_S * FPS and frames - f >= TEXT_FADE_S * FPS]
+    murky = [f"test frame {f}: {w}" for f in mid for w in [exposure(png[f])] if w]
     if murky:
         return {"ok": False, "error": MURKY.format(why="; ".join(murky))}
     report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
