@@ -342,3 +342,5 @@ def test_a_badge_waits_for_its_figure_to_be_said():
     assert abs(device.reveal("$27.0B '20", 10, 21, tl, beats, timing) - (15 + .2 * 10)) < 1e-9
     assert device._spoken("thirty four and a half billion".split())[0][0] == 34.5e9
     assert device.reveal("$27.0B", 21, 30, tl, beats, timing) == 21   # said a chapter before: up from the start
+    beats["a"]["say"] = "Sales hit twenty seven billion."   # the same figure, but not the debt
+    assert device.reveal("$27.0B", 10, 21, tl, beats, timing, "DEBT") == 15 + .2 * 10

@@ -1016,8 +1016,14 @@ def drop_texts(names) -> None:
         o = bpy.data.objects.get(name)
         if o is None or o.type != "FONT":
             continue
-        # where the text is fully there: its middle frame on screen, else the shot's middle
-        sc.frame_set(FRAMES // 2)
+        # where the text is fully there: the frame where it is largest (one that pops in late has no size at the
+        # shot's middle, and its card was left behind empty: the Carnival rerun's '$65 FARE' and 'OCT' panels)
+        def _pts(f):
+            sc.frame_set(f)
+            ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            q = [ev.matrix_world @ Vector(c) for c in ev.bound_box]
+            return max((a - b).length for a in q for b in q), f
+        sc.frame_set(max(_pts(f) for f in sorted({max(1, round(1 + k * (FRAMES - 1) / 10)) for k in range(11)}))[1])
         dg = bpy.context.evaluated_depsgraph_get()
         ev = o.evaluated_get(dg)
         pts = [ev.matrix_world @ Vector(c) for c in ev.bound_box]

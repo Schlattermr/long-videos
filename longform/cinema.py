@@ -1729,7 +1729,7 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                                else "still fails in Blender: " + t["error"][-200:]), n
             fix = (FIX.replace("build.py failed in Blender:\n", "") if t.get("blank") else FIX).format(error=t["error"], script=script)
             if t.get("blank"):   # it ran: what is wrong is what the camera sees
-                print(f"  {s['id']} test {n}: the camera sees nothing in part of the shot; fixing", flush=True)
+                print(f"  {s['id']} test {n}: the camera sees nothing in part of the shot ({t['error'].split(chr(10))[1][:160]}); fixing", flush=True)
             reply = _call(f"{brief}\n\n" + fix, shot_dir, False, usage, wait)
         else:
             good = script

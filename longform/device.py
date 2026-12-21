@@ -203,7 +203,7 @@ def _spoken(words: list) -> list:
     """The amounts said in words ('twenty six point six billion', 'thirty four and a half billion') as
     (number, index of its first word): the narration spells its figures out for the voice."""
     w = [re.sub(r"[^a-z0-9]", "", str(x).lower()) for x in words]   # ("billion." at the end of a sentence)
-    out, i = [], 0
+    out, i, last = [], 0, 0
     while i < len(w):
         if w[i] not in _ONES and w[i] not in _TENS:
             i += 1
@@ -231,12 +231,15 @@ def _spoken(words: list) -> list:
             else:
                 break
             j += 1
+        if not total and cur != int(cur) and last:   # '... thirty five billion ... down to twenty six point six'
+            total, cur = cur * last, 0.0
+        last = next((_SCALE[x] for x in reversed(w[start:j]) if x in _SCALE), last)
         out.append((total + cur, start))
         i = max(j, i + 1)
     return out
 
 
-def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: dict) -> float:
+def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: dict, label: str = "") -> float:
     """When, between a and b (its chapter), the device's figure is first said or put on screen: the word that says it,
     or the beat whose graphic shows it. Without either, the chapter's last third (after its sums, not before)."""
     want = _values(text)
@@ -244,9 +247,10 @@ def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: d
         return a + (b - a) * 2 / 3
     v = want[0][0]
     close = lambda x: abs(x - v) <= .04 * abs(v)   # ($26.6B said as '$26.6 billion', or rounded to '$27 billion')
-    for t in timeline:
-        if not (a - .01 <= t["start"] < b):
-            continue
+    # a line that names what the device counts comes first ('the debt was still $26.6B', not '$26.6B in sales')
+    key = str(label or "").strip().lower()
+    names = lambda t: bool(key) and key in str((beats.get(t["id"]) or {}).get("say") or "").lower()
+    for t in sorted((t for t in timeline if a - .01 <= t["start"] < b), key=lambda t: (not names(t), t["start"])):
         beat = beats.get(t["id"]) or {}
         say = str(beat.get("say") or "")
         words = (timing.get(t["id"]) or {}).get("words") or []
@@ -303,7 +307,7 @@ def overlay_args(ep: Episode, video: Path) -> tuple | None:
         png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), text, accent, folder / f"stop{k}.png")
         # once a chapter, from the moment its figure is said (or shown), for a steady SHOW_S: it came up at
         # random-looking times and for random lengths, and "$27B" before the sums that make it were done
-        at = max(a, min(reveal(text, a, b, timeline, beats, timing), b - SHOW_S))   # said in the last seconds: still a full show
+        at = max(a, min(reveal(text, a, b, timeline, beats, timing, dev.get("label", "")), b - SHOW_S))   # said in the last seconds: still a full show
         part = next(((pa, min(pb, pa + SHOW_S)) for pa, pb in _shown(at, b, hide, quiet) if pb - pa >= MIN_SHOW_S), None)
         if part:
             shows.append((png, *part))
