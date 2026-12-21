@@ -336,3 +336,9 @@ def test_a_badge_waits_for_its_figure_to_be_said():
     beats["b"]["say"] = "In 2020 it owed $20 billion."
     timing["b"]["words"] = [["In", 0], ["2020", .3], ["it", .8], ["owed", 1.0], ["$20", 1.4], ["billion", 1.8]]
     assert device.reveal("$20B", 10, 21, tl, beats, timing) == 16.4         # the figure, not the year before it
+    # spelled out, as the narration writes figures for the voice
+    beats["b"]["say"] = "Add up the debt and the pile came to about twenty seven billion."
+    timing["b"]["words"] = [[w, .2 * k] for k, w in enumerate(beats["b"]["say"].split())]
+    assert abs(device.reveal("$27.0B '20", 10, 21, tl, beats, timing) - (15 + .2 * 10)) < 1e-9
+    assert device._spoken("thirty four and a half billion".split())[0][0] == 34.5e9
+    assert device.reveal("$27.0B", 21, 30, tl, beats, timing) == 21   # said a chapter before: up from the start

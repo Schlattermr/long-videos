@@ -193,6 +193,49 @@ def _values(text: str) -> list:
     return out
 
 
+_ONES = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                     "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if i > 1}
+_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+
+
+def _spoken(words: list) -> list:
+    """The amounts said in words ('twenty six point six billion', 'thirty four and a half billion') as
+    (number, index of its first word): the narration spells its figures out for the voice."""
+    w = [re.sub(r"[^a-z0-9]", "", str(x).lower()) for x in words]   # ("billion." at the end of a sentence)
+    out, i = [], 0
+    while i < len(w):
+        if w[i] not in _ONES and w[i] not in _TENS:
+            i += 1
+            continue
+        start, total, cur, j = i, 0.0, 0.0, i
+        while j < len(w):
+            x = w[j]
+            if x in _TENS and cur % 100 == 0 and (j == start or w[j - 1] in ("hundred", "and")):
+                cur += _TENS[x]
+            elif x in _ONES and (cur % 10 == 0 and (j == start or w[j - 1] in _TENS or w[j - 1] in ("hundred", "and"))):
+                cur += _ONES[x]
+            elif x == "hundred" and cur:
+                cur *= 100
+            elif x == "point" and j + 1 < len(w) and w[j + 1] in _ONES:
+                k, frac = j + 1, ""
+                while k < len(w) and w[k] in _ONES and _ONES[w[k]] < 10:
+                    frac, k = frac + str(_ONES[w[k]]), k + 1
+                cur, j = cur + float("0." + frac), k - 1
+            elif x == "and" and w[j + 1:j + 3] == ["a", "half"]:
+                cur, j = cur + .5, j + 2
+            elif x == "and" and w[j - 1] == "hundred" and j + 1 < len(w) and (w[j + 1] in _ONES or w[j + 1] in _TENS):
+                pass
+            elif x in _SCALE and (cur or total):
+                total, cur = total + (cur or 1) * _SCALE[x], 0.0
+            else:
+                break
+            j += 1
+        out.append((total + cur, start))
+        i = max(j, i + 1)
+    return out
+
+
 def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: dict) -> float:
     """When, between a and b (its chapter), the device's figure is first said or put on screen: the word that says it,
     or the beat whose graphic shows it. Without either, the chapter's last third (after its sums, not before)."""
@@ -206,6 +249,12 @@ def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: d
             continue
         beat = beats.get(t["id"]) or {}
         say = str(beat.get("say") or "")
+        words = (timing.get(t["id"]) or {}).get("words") or []
+        said = next((k for x, k in _spoken([w for w, _ in words]) if close(x)), None)   # the voice's own words, spelled out
+        if said is not None:
+            return t["start"] + float(words[said][1])
+        if next((k for x, k in _spoken(say.split()) if close(x)), None) is not None:
+            return t["start"] + .5
         hit = next((pos for x, pos in _values(say) if close(x)), None)
         if hit is not None:
             words = (timing.get(t["id"]) or {}).get("words") or []
@@ -215,6 +264,10 @@ def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: d
             return t["start"] + (w if w is not None else 0.0)
         if any(close(x) for x, _ in _values(json.dumps(beat.get("shot") or {}))):
             return t["start"] + 1.0
+    for t in timeline:   # said in an earlier chapter (the reading this chapter starts from): up from its start
+        beat = beats.get(t["id"]) or {}
+        if t["start"] < a and any(close(x) for x, _ in _spoken(str(beat.get("say") or "").split()) + _values(beat.get("say"))):
+            return a
     return a + (b - a) * 2 / 3
 
 
