@@ -210,7 +210,8 @@ def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: d
         if hit is not None:
             words = (timing.get(t["id"]) or {}).get("words") or []
             head = re.sub(r"[^0-9]", "", say[hit:hit + 12])[:2]   # the word that starts the figure
-            w = next((ws for w, ws in words if head and head in re.sub(r"[^0-9]", "", str(w))), None)
+            n = max(0, len(say[:hit].split()) - 2)   # from about where it falls in the line: not a year said before it
+            w = next((ws for w, ws in words[n:] + words[:n] if head and head in re.sub(r"[^0-9]", "", str(w))), None)
             return t["start"] + (w if w is not None else 0.0)
         if any(close(x) for x, _ in _values(json.dumps(beat.get("shot") or {}))):
             return t["start"] + 1.0

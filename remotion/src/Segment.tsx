@@ -299,14 +299,16 @@ const cutAt = (p: V2[], k: number): V2[] => {
 // put by its corner hung off the round edge, and one put anywhere else could stand in its glasses or candle (the
 // Carnival episode's cash sat half off a table and in a wine glass). On one, a tabletop prop goes to the middle of
 // its front half, the side the camera sees and where a table's own things leave room.
-const onTable = (plan: Plan | undefined, pos: [number, number], type: string): [number, number] => {
+const onTable = (plan: Plan | undefined, pos: [number, number], type: string, used: Map<string, number>): [number, number] => {
 	if (!TABLETOP.has(type)) return pos;
 	const t = (plan?.tops ?? []).filter((r) => pos[0] > r[0] - .01 && pos[0] < r[1] + .01 && pos[1] > r[2] - .01 && pos[1] < r[3] + .01)
 		.sort((x, y) => (x[1] - x[0]) * (x[3] - x[2]) - (y[1] - y[0]) * (y[3] - y[2])).pop();   // the table, not a plate on it
 	if (!t) return pos;
 	const w = t[1] - t[0], d = t[3] - t[2];
 	if (Math.max(w, d) > 1.3 || Math.min(w, d) < .6 || Math.abs(w - d) > .25 * Math.max(w, d)) return pos;   // a desk or counter: as it was
-	return [(t[0] + t[1]) / 2, (t[2] + t[3]) / 2 + d * .32];
+	const k = used.get(t.join()) ?? 0;   // a second or third thing on the same table goes beside the first, not into it
+	used.set(t.join(), k + 1);
+	return [(t[0] + t[1]) / 2 + [0, -.22, .22, -.11, .11][k % 5] * w, (t[2] + t[3]) / 2 + d * .32];
 };
 const TABLETOP = new Set(['laptop', 'phone', 'phone_old', 'cash', 'gold_bars', 'piggy_bank', 'newspaper', 'coffee', 'burger', 'dvd_stack', 'trophy']);
 const prepared = new WeakMap<ShotSpec, ShotSpec>();
@@ -699,7 +701,7 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean; s
 	const where = paperWhere(p, shots, closeShot);
 	// a paper in the same place as one still going out waits for it (the Carnival episode's '$0' tag came up
 	// under the fading 'Miami, Florida 2020' label)
-	const at = Math.max(p.at, ...all.filter((q) => q !== p && q.at <= p.at && q.until !== undefined && q.until + .3 > p.at
+	const at = Math.max(p.at, ...all.filter((q) => q !== p && (q.at < p.at || (q.at === p.at && all.indexOf(q) < all.indexOf(p))) && q.until !== undefined && q.until + .3 > p.at
 		&& paperWhere(q, shots, closeShot) === where).map((q) => q.until! + .3));
 	const u = t - at;
 	if (u < 0 || (p.until !== undefined && t > p.until + .3)) return null;
@@ -751,6 +753,7 @@ const stage = (shot: ShotSpec, t: number) => {
 	// of it, the same all shot)
 	const castAll: V2[] = actors.flatMap((a) => Array.from({length: 25}, (_, i) => { const q = place(shot, a, shot.start + (shot.end - shot.start) * i / 24, null, {}); return [q.x, q.z] as V2; }));
 	// the props, where they stand (by a mark or at a spot), and where a detail shot looks at each
+	const onTables = new Map<string, number>();
 	const props = (shot.props ?? []).map((p) => {
 		const mk = p.at ? (set.marks[p.at] ?? set.marks.center) : null;
 		// (something tall, a sign or an easel, goes beside the mark when the script didn't say where: half
@@ -764,9 +767,9 @@ const stage = (shot: ShotSpec, t: number) => {
 		const g = groundAt(set, pos[0], pos[1]);
 		if (p.y !== undefined && p.y > 1.25 + g) return {...p, pos, y: p.y};
 		const under = surfaceAt(PLANS[shot.set], pos[0], pos[1]);
-		if (under !== null) return {...p, pos: onTable(PLANS[shot.set], pos, p.type), y: under};
+		if (under !== null) return {...p, pos: onTable(PLANS[shot.set], pos, p.type, onTables), y: under};
 		const top = (p.y !== undefined && p.y > .25 + g) || TABLETOP.has(p.type) ? nearestTop(PLANS[shot.set], pos[0], pos[1]) : null;
-		if (top) { pos = onTable(PLANS[shot.set], [top[0], top[1]], p.type); return {...p, pos, y: top[2]}; }
+		if (top) { pos = onTable(PLANS[shot.set], [top[0], top[1]], p.type, onTables); return {...p, pos, y: top[2]}; }
 		// something big on the floor (boxes, a cart, a server rack) is never where someone stands or walks:
 		// it moves aside to the nearest clear spot (not into the furniture), not into them
 		const size = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1), r = size / 2 + .3, plan = PLANS[shot.set];

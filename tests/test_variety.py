@@ -333,3 +333,6 @@ def test_a_badge_waits_for_its_figure_to_be_said():
     timing = {"b": {"words": [["By", 0], ["2020", .3], ["it", .8], ["owed", 1.0], ["$27", 1.4], ["billion", 1.8]]}}
     assert device.reveal("$27.0B '20", 10, 21, tl, beats, timing) == 16.4   # when "$27" is said, not the chapter start
     assert 10 < device.reveal("$99B", 10, 21, tl, beats, timing) < 21        # never said: late in the chapter
+    beats["b"]["say"] = "In 2020 it owed $20 billion."
+    timing["b"]["words"] = [["In", 0], ["2020", .3], ["it", .8], ["owed", 1.0], ["$20", 1.4], ["billion", 1.8]]
+    assert device.reveal("$20B", 10, 21, tl, beats, timing) == 16.4         # the figure, not the year before it
