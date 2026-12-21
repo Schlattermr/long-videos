@@ -559,8 +559,10 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 + "".join(f"  {k}: {v}\n" for k, v in allowed.items())
                 + "- Then 5-8 chapters of engaging storytelling in that structure: real people, stakes and turns, building to "
                 "the decisive moment. Each chapter ends on an open question or a turn that pulls into the next.\n"
-                "- A compelling ending: pay off the hook's question, say what it means, and close on one striking final "
-                "image or line that stays with the viewer. No 'thanks for watching', no request to subscribe.\n"
+                "- A compelling ending that winds down over the last chapter's final 3-4 beats rather than stopping on one "
+                "line: pay off the hook's question, step back to what it all meant (for the people in it, and for the "
+                "viewer), then close on one striking final image or line that stays with the viewer. No 'thanks for "
+                "watching', no request to subscribe.\n"
                 "- Give each chapter its share of the words, the facts it uses, and the one or two moments in it worth "
                 "a 3D scene and the places they happen in (its \"sets\", from the SETs below; varied across the episode; most of "
                 "every chapter is board evidence and graphics).\n"
@@ -648,7 +650,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
             first += (f"This is the last chapter: write the ending as planned ({out.get('ending', '')}). The very last spoken line "
                       "must sound finished: one short, complete, settled sentence that lands the story (a closing image or "
                       "a plain statement of what it all meant). Not a question, not a teaser, no 'but' or 'and yet', "
-                      "nothing that hints there is more to come. The beat before it can build; the last line sits down. ")
+                      "nothing that hints there is more to come. Lead into it over the chapter's last 3-4 beats, slowing down: "
+                      "the payoff of the hook's question, then what it meant, then the closing image, then the last line "
+                      "sits down. Never jump from the story's action straight to one closing sentence. ")
         # The outline, the fact sheet and the rules are the same for every chapter: sent as a cached
         # first part, so chapters after the first read them from the prompt cache.
         shared = (f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\nFact sheet:\n{facts}\n\n"

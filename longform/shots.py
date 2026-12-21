@@ -685,7 +685,7 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
     return {"kind": "board", "items": [{"type": "note", "text": text}]}
 
 
-INTRO_SECONDS, OUTRO_SECONDS = 1.2, 7.0
+INTRO_SECONDS, OUTRO_SECONDS = 1.2, 10.0
 END_PAUSE = 1.1   # seconds of quiet after the last spoken line, before the closing picture   # the way in is only the fade up: the hook confirms the click at once
 
 
@@ -712,6 +712,9 @@ def bookends(sc: dict) -> None:
                      "props": first.get("props") or [], "camera": dict(first["camera"] if isinstance(first.get("camera"), dict) else {"preset": "wide"}, move="push"), "one_angle": True}
             chs[0].setdefault("beats", []).insert(0, {"id": "intro", "hold": INTRO_SECONDS, "shot": intro,
                                                       "edit": {"music": "swell"}})
+    for b in chs[-1].get("beats", []):   # a reused script keeps its outro, at the current length
+        if isinstance(b, dict) and b.get("id") == "outro":
+            b["hold"] = max(float(b.get("hold") or 0), OUTRO_SECONDS)
     if "outro" not in ids:
         # a breath of quiet after the last spoken line before the closing picture, and the music rising under it
         last = next((b for b in reversed(chs[-1].get("beats", [])) if isinstance(b, dict) and str(b.get("say") or "").strip()), None)

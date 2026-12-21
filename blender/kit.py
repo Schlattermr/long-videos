@@ -1037,6 +1037,20 @@ def drop_texts(names) -> None:
             # about the text's size (a backing, not a wall) and right behind it
             if span * .8 <= size <= span * 3.5 and (c - mid).length < span * .6:
                 cards.append(m)
+                continue
+            # a bigger panel the text sat on (a screen, a board): flat, the text's middle over it, and no
+            # other text on it (the Carnival episode's padlock shot kept an empty grey panel)
+            lo = Vector((min(v.x for v in q), min(v.y for v in q), min(v.z for v in q)))
+            hi = Vector((max(v.x for v in q), max(v.y for v in q), max(v.z for v in q)))
+            dims = sorted(hi - lo)
+            pad = max(.05, span * .2)
+            over = all(lo[k] - pad <= mid[k] <= hi[k] + pad for k in range(3))
+            others = [t for t in sc.objects if t.type == "FONT" and t.name not in names and t.name not in gone]
+            near = any(all(lo[k] - pad <= x[k] <= hi[k] + pad for k in range(3))
+                       for x in (sum((t.evaluated_get(dg).matrix_world @ Vector(cc) for cc in t.evaluated_get(dg).bound_box), Vector()) / 8
+                                 for t in others))
+            if over and dims[0] < .25 * dims[2] and size <= max(span * 5, 3.5) and not near:   # (never a wall: too big, or other words on it)
+                cards.append(m)
         for c in cards:   # never a card that carries another text, kept
             if any(t.type == "FONT" and t.name not in names and (t.parent == c) for t in sc.objects):
                 continue

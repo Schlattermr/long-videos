@@ -295,6 +295,19 @@ const cutAt = (p: V2[], k: number): V2[] => {
 	out.push(along(p, k)); return out;
 };
 // the props that sit on a table, a desk or a counter, not on the floor
+// A small table (a cafe or restaurant table, about a metre across, often round) is measured as its square: a prop
+// put by its corner hung off the round edge, and one put anywhere else could stand in its glasses or candle (the
+// Carnival episode's cash sat half off a table and in a wine glass). On one, a tabletop prop goes to the middle of
+// its front half, the side the camera sees and where a table's own things leave room.
+const onTable = (plan: Plan | undefined, pos: [number, number], type: string): [number, number] => {
+	if (!TABLETOP.has(type)) return pos;
+	const t = (plan?.tops ?? []).filter((r) => pos[0] > r[0] - .01 && pos[0] < r[1] + .01 && pos[1] > r[2] - .01 && pos[1] < r[3] + .01)
+		.sort((x, y) => (x[1] - x[0]) * (x[3] - x[2]) - (y[1] - y[0]) * (y[3] - y[2])).pop();   // the table, not a plate on it
+	if (!t) return pos;
+	const w = t[1] - t[0], d = t[3] - t[2];
+	if (Math.max(w, d) > 1.3 || Math.min(w, d) < .6 || Math.abs(w - d) > .25 * Math.max(w, d)) return pos;   // a desk or counter: as it was
+	return [(t[0] + t[1]) / 2, (t[2] + t[3]) / 2 + d * .32];
+};
 const TABLETOP = new Set(['laptop', 'phone', 'phone_old', 'cash', 'gold_bars', 'piggy_bank', 'newspaper', 'coffee', 'burger', 'dvd_stack', 'trophy']);
 const prepared = new WeakMap<ShotSpec, ShotSpec>();
 const prepare = (shot: ShotSpec): ShotSpec => {
@@ -674,16 +687,24 @@ const placePaper = (p: PaperSpec, shots: ShotSpec[], asked: string): string => {
 	return best;
 };
 
-const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean; shots: ShotSpec[]}> = ({p, t, i, closeShot, shots}) => {
-	const u = t - p.at;
-	if (u < 0 || (p.until !== undefined && t > p.until + .3)) return null;
-	const out = p.until !== undefined ? clamp(1 - (t - p.until) / .3) : 1;
-	const rot = p.rot ?? [-2, 2, -1, 3, -3][i % 5];
+const paperWhere = (p: PaperSpec, shots: ShotSpec[], closeShot: boolean): string => {
 	// In close and medium shots the top centre is someone's head: move top-centre paper to the corner.
 	// The centre of a scene is where the people are: a stamp or card put there covers a face, so it goes to a corner.
 	const asked = p.place ?? 'top';
 	const first = asked === 'center' ? (p.type === 'stamp' ? 'top_right' : 'bottom_right') : asked === 'top' && closeShot ? 'top_right' : asked;
-	const where = p.type === 'title' ? first : placePaper(p, shots, first);
+	return p.type === 'title' ? first : placePaper(p, shots, first);
+};
+
+const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean; shots: ShotSpec[]; all: PaperSpec[]}> = ({p, t, i, closeShot, shots, all}) => {
+	const where = paperWhere(p, shots, closeShot);
+	// a paper in the same place as one still going out waits for it (the Carnival episode's '$0' tag came up
+	// under the fading 'Miami, Florida 2020' label)
+	const at = Math.max(p.at, ...all.filter((q) => q !== p && q.at <= p.at && q.until !== undefined && q.until + .3 > p.at
+		&& paperWhere(q, shots, closeShot) === where).map((q) => q.until! + .3));
+	const u = t - at;
+	if (u < 0 || (p.until !== undefined && t > p.until + .3)) return null;
+	const out = p.until !== undefined ? clamp(1 - (t - p.until) / .3) : 1;
+	const rot = p.rot ?? [-2, 2, -1, 3, -3][i % 5];
 	const box: React.CSSProperties = {position: 'absolute', opacity: out, ...(PLACES[where] ?? PLACES.top)};
 	let inner: React.ReactNode = null;
 	if (p.type === 'label') inner = (
@@ -692,7 +713,7 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean; s
 		const from = p.from ?? 0, to = p.value ?? 0;
 		// 1.04 (billion) keeps its decimals: '$1' would be wrong
 		const dec = p.decimals ?? Math.min(2, (String(to).split('.')[1] ?? '').length);
-		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - p.at - 1.3) : 1.8));   // (a counter runs while it's up, and stops a second before it goes)
+		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - at - 1.3) : 1.8));   // (a counter runs while it's up, and stops a second before it goes)
 		inner = (
 			<PaperCard u={u} rot={rot} seed={i + 5}>
 				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{((n: string) => (n.startsWith('-') ? '-' + (p.prefix ?? '') + n.slice(1) : (p.prefix ?? '') + n) + (p.suffix ?? ''))(fmt(dec ? v : roundTo(v, to), dec))}</div>
@@ -743,9 +764,9 @@ const stage = (shot: ShotSpec, t: number) => {
 		const g = groundAt(set, pos[0], pos[1]);
 		if (p.y !== undefined && p.y > 1.25 + g) return {...p, pos, y: p.y};
 		const under = surfaceAt(PLANS[shot.set], pos[0], pos[1]);
-		if (under !== null) return {...p, pos, y: under};
+		if (under !== null) return {...p, pos: onTable(PLANS[shot.set], pos, p.type), y: under};
 		const top = (p.y !== undefined && p.y > .25 + g) || TABLETOP.has(p.type) ? nearestTop(PLANS[shot.set], pos[0], pos[1]) : null;
-		if (top) { pos = [top[0], top[1]]; return {...p, pos, y: top[2]}; }
+		if (top) { pos = onTable(PLANS[shot.set], [top[0], top[1]], p.type); return {...p, pos, y: top[2]}; }
 		// something big on the floor (boxes, a cart, a server rack) is never where someone stands or walks:
 		// it moves aside to the nearest clear spot (not into the furniture), not into them
 		const size = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1), r = size / 2 + .3, plan = PLANS[shot.set];
@@ -831,7 +852,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>
 			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />
-			{[...paper, ...(shot.paper ?? [])].map((p, i) => <Paper key={i} p={p} t={t} i={i} shots={shots} closeShot={['close', 'medium', 'low', 'detail'].includes(shot.camera?.preset ?? '')} />)}
+			{[...paper, ...(shot.paper ?? [])].map((p, i, all) => <Paper key={i} p={p} t={t} i={i} shots={shots} all={all} closeShot={['close', 'medium', 'low', 'detail'].includes(shot.camera?.preset ?? '')} />)}
 		</AbsoluteFill>
 	);
 };

@@ -1126,6 +1126,19 @@ def _document_data(ep, bid, shot, b, clk, late, prev, files):
         b["stamp"] = {"text": shot["stamp"], "at": late(max(end + .3, clk.at({"at": .8})), .8)}
 
 
+def _heading_key(text: str) -> str:
+    return " ".join(re.sub(r"\b(19|20)\d\d\b|[^a-z0-9$ ]", " ", str(text or "").lower()).split())
+
+
+def same_receipt(prev: dict, b: dict) -> bool:
+    """Whether a receipt beat goes on with the one before: the same heading, near enough ('$100 of Carnival sales,
+    2025' then '$100 of Carnival sales' printed the receipt again from the top), or a line already printed on it."""
+    a, z = _heading_key(prev.get("heading")), _heading_key(b.get("heading"))
+    if a == z or (a and z and (a.startswith(z) or z.startswith(a))):
+        return True
+    return bool({(x["text"], x["amount"]) for x in prev.get("items") or []} & {(x["text"], x["amount"]) for x in b.get("items") or []})
+
+
 def _split_data(ep, bid, shot, b, clk, late, prev, files):
     items = shot.get("items") or []
     b["heading"] = str(shot.get("heading") or "")
@@ -1146,8 +1159,12 @@ def _split_data(ep, bid, shot, b, clk, late, prev, files):
             parts.append({"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": round(start, 3)})
             start += .45
         b["split"] = {"title": sp.get("title", ""), "at": round(max(last + .5, parts[0]["at"] - .5), 3), "parts": parts}
-    if prev and prev.get("heading") == b["heading"]:   # the same receipt, a line further on: what's printed stays printed
-        _carry(b, prev, "items", lambda x: (x["text"], x["amount"]), clk.start)
+    if prev and same_receipt(prev, b):   # the same receipt, a line further on: what's printed stays printed
+        b["heading"] = prev.get("heading") or b["heading"]   # (a heading the next line words a little differently)
+        ident = lambda x: (x["text"], x["amount"])
+        seen = {ident(x) for x in b["items"]}   # a line printed before and not repeated stays on the paper
+        b["items"] = [dict(x) for x in prev.get("items") or [] if ident(x) not in seen] + b["items"]
+        _carry(b, prev, "items", ident, clk.start)
         up = clk.start - 5
         if b.get("total") and prev.get("total") and (prev["total"]["label"], prev["total"]["amount"]) == (b["total"]["label"], b["total"]["amount"]):
             b["total"]["at"] = up

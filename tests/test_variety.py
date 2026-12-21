@@ -324,3 +324,12 @@ def test_a_redo_replaces_its_episode_in_the_history(tmp_path, monkeypatch):
     ep.save("timeline.json", [])
     m.record(ep, {"title": "Carnival", "seconds": 1})
     assert [e["slug"] for e in js.loads((tmp_path / "episodes.json").read_text())] == ["b", "d"]
+
+
+def test_a_badge_waits_for_its_figure_to_be_said():
+    from longform import device
+    tl = [{"id": "a", "start": 10, "seconds": 5}, {"id": "b", "start": 15, "seconds": 6}]
+    beats = {"a": {"say": "Debt kept piling up."}, "b": {"say": "By 2020 it owed $27 billion."}}
+    timing = {"b": {"words": [["By", 0], ["2020", .3], ["it", .8], ["owed", 1.0], ["$27", 1.4], ["billion", 1.8]]}}
+    assert device.reveal("$27.0B '20", 10, 21, tl, beats, timing) == 16.4   # when "$27" is said, not the chapter start
+    assert 10 < device.reveal("$99B", 10, 21, tl, beats, timing) < 21        # never said: late in the chapter

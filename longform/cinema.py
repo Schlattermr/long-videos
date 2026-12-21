@@ -1214,6 +1214,11 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
         why = check.split("\nCAMERA: ", 1)[1] if "\nCAMERA: " in check else ""
         why += ("; " if why else "") + (f"test frame(s) {', '.join(map(str, empty))} show nothing: a flat colour" if empty else "")
         return {"ok": False, "blank": True, "error": BLANK.format(why=why)}
+    # A shot too dark (or washed out, or all one tone) to make out is never passed on either: the Carnival episode's
+    # padlock-and-desk shot aired as a black screen with a lamp in it
+    murky = [f"test frame {f}: {w}" for f in fs[1:-1] for w in [exposure(png[f])] if w]
+    if murky:
+        return {"ok": False, "error": MURKY.format(why="; ".join(murky))}
     report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
     try:
         unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs})
@@ -1414,6 +1419,30 @@ def _edges(a):
     import numpy as np
     g = np.maximum(np.abs(np.diff(a, axis=-1))[..., :-1, :], np.abs(np.diff(a, axis=-2))[..., :, :-1])
     return (g > 12).mean(axis=(-2, -1))
+
+
+def exposure(png: Path) -> str:
+    """'' for a frame a viewer can make out, else what is wrong: nine tenths of it near black (the Carnival episode's
+    dark shot: 90% of its pixels under 26 of 255, where a night trading floor with its screens lit had 66), near
+    white, or all one tone."""
+    import numpy as np
+    g = _gray(png, 160, 90)[0]
+    p5, p10, p90, p95 = np.percentile(g, (5, 10, 90, 95))
+    if p90 < 30:
+        return "too dark to make out (nine tenths of the picture is near black)"
+    if p10 > 215:
+        return "washed out (nine tenths of the picture is near white)"
+    if p95 - p5 < 22:
+        return "all one tone (no light and dark to tell things apart)"
+    return ""
+
+
+MURKY = """build.py runs, but the picture is hard to make out:
+{why}
+Light the subject so it reads at a glance on a phone: a key light on it, a fill so the shadows aren't black, a rim to
+separate it from the background, and a background a few steps lighter or darker than the subject. Raise the lights'
+power (or the world's), not the exposure of a few pixels; keep the look's mood but never let the shot go black,
+white or one flat tone."""
 
 
 def _flat(png: Path) -> bool:

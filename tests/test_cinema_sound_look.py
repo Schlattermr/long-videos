@@ -93,3 +93,20 @@ def test_a_text_box_off_the_frame_is_not_measured_as_readable():
     from longform import cinema
     rgb = np.zeros((540, 960, 3), np.uint8)
     assert cinema.text_contrast(rgb, ["t", 1200, 700, 1100, 600]) is None   # wholly past the bottom-right corner
+
+
+def test_a_test_frame_too_dark_washed_out_or_one_tone_is_sent_back(tmp_path):
+    import numpy as np
+    from PIL import Image
+    from longform import cinema
+    rng = np.random.default_rng(1)
+    def png(a):
+        f = tmp_path / f"{len(list(tmp_path.iterdir()))}.png"
+        Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(f)
+        return f
+    dark = rng.normal(8, 4, (90, 160)); dark[40:46, 70:80] = 240   # a black frame with one lamp in it
+    night = rng.normal(15, 5, (90, 160)); night[50:, :] = 90; night[20:30, 30:130] = 220   # dark, but lit things
+    assert "dark" in cinema.exposure(png(dark))
+    assert "washed" in cinema.exposure(png(np.full((90, 160), 245.0)))
+    assert "one tone" in cinema.exposure(png(rng.normal(120, 3, (90, 160))))
+    assert cinema.exposure(png(night)) == ""

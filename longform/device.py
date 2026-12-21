@@ -4,7 +4,9 @@ clock face or a jar of coins), drawn here with Pillow and laid over the finished
 The script's "device" is {"kind", "label", "stops": [{"chapter", "level" 0-1, "text"}]}. A stop is in force from its chapter's
 start until the next stop's chapter. It is hidden in the cold open, over chapter cards, and over the closing card.
 """
+import json
 import math
+import re
 import subprocess
 from pathlib import Path
 
@@ -177,6 +179,44 @@ def _shown(a: float, b: float, hide: list, quiet: list) -> list:
     return [(p, q) for p, q in parts if q - p >= 2.5]
 
 
+SHOW_S, MIN_SHOW_S = 6.0, 3.0   # how long the device stays up each time, and the least worth showing
+
+
+def _values(text: str) -> list:
+    """The amounts in a text ('$27 billion', '26.6B', '1.2 million') as numbers."""
+    from .shots import _amount
+    out = []
+    for m in re.finditer(r"\$?\d[\d,]*(?:\.\d+)?\s*(?:thousand|million|billion|trillion|[kmbt]\b)?", str(text or ""), re.I):
+        v = _amount(m.group(0).replace("$", ""))
+        if v:
+            out.append((float(v), m.start()))
+    return out
+
+
+def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: dict) -> float:
+    """When, between a and b (its chapter), the device's figure is first said or put on screen: the word that says it,
+    or the beat whose graphic shows it. Without either, the chapter's last third (after its sums, not before)."""
+    want = _values(text)
+    if not want:
+        return a + (b - a) * 2 / 3
+    v = want[0][0]
+    close = lambda x: abs(x - v) <= .04 * abs(v)   # ($26.6B said as '$26.6 billion', or rounded to '$27 billion')
+    for t in timeline:
+        if not (a - .01 <= t["start"] < b):
+            continue
+        beat = beats.get(t["id"]) or {}
+        say = str(beat.get("say") or "")
+        hit = next((pos for x, pos in _values(say) if close(x)), None)
+        if hit is not None:
+            words = (timing.get(t["id"]) or {}).get("words") or []
+            head = re.sub(r"[^0-9]", "", say[hit:hit + 12])[:2]   # the word that starts the figure
+            w = next((ws for w, ws in words if head and head in re.sub(r"[^0-9]", "", str(w))), None)
+            return t["start"] + (w if w is not None else 0.0)
+        if any(close(x) for x, _ in _values(json.dumps(beat.get("shot") or {}))):
+            return t["start"] + 1.0
+    return a + (b - a) * 2 / 3
+
+
 def overlay_args(ep: Episode, video: Path) -> tuple | None:
     """(extra ffmpeg inputs, filter_complex, the output label) to put the device over `video`, or None without one."""
     script = ep.load("script.json")
@@ -198,9 +238,22 @@ def overlay_args(ep: Episode, video: Path) -> tuple | None:
     folder = ep.path("build", "device")
     folder.mkdir(parents=True, exist_ok=True)
     shows = []   # (png, start, end): every appearance fades in and out in full, never a cut on or off
+    from .episode import beat_id
+    beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
+    timing = ep.load("audio/timing.json") if ep.has("audio/timing.json") else {}
+    last = None
     for k, (st, a, b) in enumerate(sp):
-        png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), str(st.get("text", "")), accent, folder / f"stop{k}.png")
-        shows += [(png, pa, pb) for pa, pb in _shown(a, b, hide, quiet)]
+        text = str(st.get("text", ""))
+        if text == last:   # the same reading as the chapter before: it was shown then
+            continue
+        png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), text, accent, folder / f"stop{k}.png")
+        # once a chapter, from the moment its figure is said (or shown), for a steady SHOW_S: it came up at
+        # random-looking times and for random lengths, and "$27B" before the sums that make it were done
+        at = max(a, min(reveal(text, a, b, timeline, beats, timing), b - SHOW_S))   # said in the last seconds: still a full show
+        part = next(((pa, min(pb, pa + SHOW_S)) for pa, pb in _shown(at, b, hide, quiet) if pb - pa >= MIN_SHOW_S), None)
+        if part:
+            shows.append((png, *part))
+            last = text
     if not shows:
         print("  device: its corner is never clear long enough: not shown", flush=True)
         return None
