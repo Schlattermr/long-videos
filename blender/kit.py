@@ -346,6 +346,7 @@ def callout(point, label_at, title: str, sub: str = "", frame: int = 1, size: fl
     for o in (dot, card, t1, t2):
         if o:
             pop(o, frame + (0 if o is dot else 10))
+    hold["callout"] = json.dumps([o.name for o in (dot, ln, card, t1, t2) if o])   # (drop_texts takes it out whole)
     return [o for o in (dot, ln, card, t1, t2) if o]
 
 
@@ -1092,6 +1093,10 @@ def drop_texts(names) -> None:
     for name in names:
         o = bpy.data.objects.get(name)
         if o is None or o.type != "FONT":
+            continue
+        if o.parent is not None and "callout" in o.parent:   # half a label, or a line pointing at nothing, says nothing
+            for part in json.loads(o.parent["callout"]):
+                gone |= {part, *(ch.name for ch in bpy.data.objects[part].children_recursive)} if part in bpy.data.objects else set()
             continue
         # where the text is fully there: the frame where it is largest (one that pops in late has no size at the
         # shot's middle, and its card was left behind empty: the Carnival rerun's '$65 FARE' and 'OCT' panels)

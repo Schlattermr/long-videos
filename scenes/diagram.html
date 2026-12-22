@@ -1242,7 +1242,7 @@ function buildSplit(b, i) {
   const top = titleTop(b, i, layer);
   const RW = 660, RX = b.split ? 120 : (W - RW) / 2, RY = top + 10;
   const FONT = `'Courier Prime','Courier New',monospace`;
-  const rows = (b.items ?? []).map((x, k) => `<div class="ri" data-k="${k}" style="display:flex;gap:18px;font:400 40px ${FONT};line-height:1.35"><div style="flex:1;overflow:hidden;white-space:nowrap">${esc(x.text.toUpperCase())}</div><div style="white-space:nowrap">${esc(x.amount)}</div></div>`).join("");
+  const rows = (b.items ?? []).map((x, k) => `<div class="ri" data-k="${k}" style="display:flex;gap:18px;font:400 40px ${FONT};line-height:1.35"><div style="flex:1">${esc(x.text.toUpperCase())}</div><div style="white-space:nowrap">${esc(x.amount)}</div></div>`).join("");
   const rc = el("div", `position:absolute;left:${RX}px;top:${RY}px;width:${RW}px;box-sizing:border-box;padding:40px 40px 54px;color:${INK};filter:drop-shadow(0 14px 16px rgba(0,0,0,.42))`,
     `<div style="position:absolute;inset:0;background:#fbfaf6;clip-path:${torn(seat(i) * 7 + 3, 1.4, 30)}"></div>
      <div style="position:relative">
@@ -1437,7 +1437,7 @@ function buildFineprint(b, i) {
   const handle = el("div", `position:absolute;width:46px;height:260px;border-radius:22px;background:linear-gradient(90deg,#1c1c20,#3a3a42,#1c1c20);transform-origin:50% 0;opacity:0;box-shadow:0 18px 26px rgba(0,0,0,.45)`, "", view);
   const marks = [page, copy].map(p => p.querySelector(".cl .cs")).filter(Boolean);
   // then the clause itself comes up off the page, big enough to read while it is read out
-  const dim = el("div", `position:absolute;left:-400px;top:-400px;width:${W + 800}px;height:${H + 2400}px;background:#000;opacity:0`, "", view);
+  const dim = el("div", `position:absolute;left:-3000px;top:-3000px;width:${W + 6000}px;height:${H + 8000}px;background:#000;opacity:0`, "", view);
   const card = el("div", `position:absolute;left:${(W - 1400) / 2}px;width:1400px;box-sizing:border-box;padding:46px 64px;background:#fbf7ec;box-shadow:0 24px 50px rgba(0,0,0,.55);opacity:0;transform-origin:50% 50%`,
     `<div style="font:500 22px Inter;letter-spacing:.14em;text-transform:uppercase;color:#8a8170;margin-bottom:16px">${esc(b.heading || "The fine print")}</div>
      <div style="font:400 58px ${SERIF};line-height:1.32;color:#1d1b18">${(cl ? cl.textContent.trim() : "").split(/\s+/).map(w => `<span class="cw" style="padding:0 .1em;margin:0 -.1em;background-size:0% 100%">${esc(w)}</span>`).join(" ")}</div>`, view);
@@ -1486,7 +1486,12 @@ function buildVersus(b, i) {
       items.map((x, k) => `<div class="vp" data-k="${k}" style="display:flex;gap:18px;margin-top:30px;font:700 42px Inter;line-height:1.18;color:${INK}"><div style="flex:none;width:22px;height:22px;margin-top:14px;border-radius:50%;background:${s ? "#2a6b4f" : RED}"></div><div class="vt">${esc(x.text)}</div></div>`).join(""),
       view, i * 9 + s * 4);
     fit(pane.querySelector(".vh"), 60, 34, PW - 88, 140);
-    pane.querySelectorAll(".vt").forEach(e => fit(e, 42, 26, PW - 130, (PH - 200) / Math.max(1, items.length) - 30));
+    // one size for the whole side, as big as leaves the list clear of the verdict stamped along the bottom
+    const vts = [...pane.querySelectorAll(".vt")], end = PH - (b.verdict ? 270 : 50);
+    for (let s = 42; s >= 26; s -= 2) {
+      vts.forEach(e => e.style.fontSize = s + "px");
+      const z = vts[vts.length - 1]; if (!z || z.parentNode.offsetTop + z.parentNode.offsetHeight <= end) break;
+    }
     slapIn(pane, b.cut ? b.start - 5 : b.start + s * .15, (s ? 1 : -1) * 1.2);
     pane.querySelectorAll(".vp").forEach((e, k) => {
       const x = mine.get(side + "|" + items[k].text), at = x ? x.at : had.has(side + "|" + items[k].text) ? b.start - 5 : 1e9;
@@ -1607,6 +1612,9 @@ function buildBlueprint(b, i) {
     UPDATES.push(t => { lab.style.opacity = clamp((t - at - .5) / .3); fill.setAttribute("opacity", clamp((t - at - .5) / .3)); });
     if (z) EV.push([at, BX + x + w / 2, BY + y + h / 2, 1.3]);
   }
+  const placed = [];   // the labels and notes put down so far: none is written over another
+  const inside = (x, y, w, h) => x >= 26 && y >= 26 && x + w <= BWD - 26 && y + h <= BHT - 26;
+  const free = (x, y, w, h) => placed.every(q => !overlaps({ x, y, w, h }, q, 4));
   const ctr = id => [box[id].x + box[id].w / 2, box[id].y + box[id].h / 2];
   const edge = (id, to) => {   // where the line from a zone's middle toward a point leaves the zone
     const z = box[id], [cx, cy] = ctr(id), dx = to[0] - cx, dy = to[1] - cy;
@@ -1625,10 +1633,12 @@ function buildBlueprint(b, i) {
       const l = el("div", `position:absolute;font-family:Caveat;font-size:48px;line-height:1;color:#ffd23f;white-space:nowrap;opacity:0;padding:4px 12px;background:rgba(29,79,145,.9)`, esc(a.label), sheet);
       // beside the curve if that is clear of every zone, else just outside the zone it starts from
       const lw = l.offsetWidth, lh = l.offsetHeight, fz = box[a.from];
-      const tries = [[mx + 24, my - lh / 2], [mx - lw - 24, my - lh / 2], [s[0] - lw / 2, fz.y + fz.h + 12], [s[0] - lw / 2, fz.y - lh - 12], [mx + 24, my - lh / 2]];
-      const inside = ([x, y]) => x >= 26 && y >= 26 && x + lw <= BWD - 26 && y + lh <= BHT - 26;
+      const tries = [[mx + 24, my - lh / 2], [mx - lw - 24, my - lh / 2], [s[0] - lw / 2, fz.y + fz.h + 12], [s[0] - lw / 2, fz.y - lh - 12],
+        [fz.x + 10, fz.y - lh - 12], [fz.x + fz.w - lw - 10, fz.y - lh - 12], [fz.x + 10, fz.y + fz.h + 12], [fz.x + fz.w - lw - 10, fz.y + fz.h + 12]];
       const clear = ([x, y]) => Object.values(box).every(z => !overlaps({ x, y, w: lw, h: lh }, z, 4));
-      const [lx, ly] = tries.find(p => inside(p) && clear(p)) ?? tries.find(inside) ?? tries[0];
+      const ok = p => inside(...p, lw, lh) && free(...p, lw, lh);
+      const [lx, ly] = tries.find(p => ok(p) && clear(p)) ?? tries.find(ok) ?? tries.find(p => inside(...p, lw, lh)) ?? tries[0];
+      placed.push({ x: lx, y: ly, w: lw, h: lh });
       l.style.left = lx + "px"; l.style.top = ly + "px";
       UPDATES.push(t => l.style.opacity = clamp((t - a.at - .6) / .3));
     }
@@ -1638,8 +1648,11 @@ function buildBlueprint(b, i) {
     const z = box[n.zone]; if (!z) continue;
     const right = z.x + z.w / 2 < BWD / 2;
     const l = el("div", `position:absolute;font-family:Caveat;font-size:50px;line-height:1;color:#ff8a7a;white-space:nowrap;opacity:0;padding:6px 14px;background:rgba(29,79,145,.85)`, esc(n.text), sheet);
-    const lx = right ? Math.min(BWD - l.offsetWidth - 30, z.x + z.w + 20) : Math.max(30, z.x - l.offsetWidth - 20);
-    l.style.left = lx + "px"; l.style.top = Math.max(30, z.y - l.offsetHeight - 40) + "px";
+    const nw = l.offsetWidth, nh = l.offsetHeight, keep = x => clamp(x, 30, BWD - nw - 30), over = Math.max(30, z.y - nh - 40), mid = z.x + z.w / 2 - nw / 2;
+    const at = [[right ? z.x + z.w + 20 : z.x - nw - 20, over], [mid, z.y - nh - 10], [mid, z.y + z.h + 10], [mid, z.y + z.h - nh - 8], [mid, z.y + 8]].map(([x, y]) => [keep(x), y]);
+    const [lx, ly] = at.find(p => inside(...p, nw, nh) && free(...p, nw, nh)) ?? at[0];
+    placed.push({ x: lx, y: ly, w: nw, h: nh });
+    l.style.left = lx + "px"; l.style.top = ly + "px";
     UPDATES.push(t => { const u = clamp((t - n.at) / .3); l.style.opacity = u; l.style.transform = `scale(${1 + .2 * (1 - pop(u))})`; });
     EV.push([n.at, BX + lx + l.offsetWidth / 2, BY + z.y, 1.2]);
   }
@@ -1856,6 +1869,12 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       const hp = svgEl("path", { d: path(hit.f) || "", fill: "#ffd633", stroke: "#8a6a00", "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", opacity: 0, "mix-blend-mode": "multiply" }, hlLayer);
       hls.push({ c, hp, at: c.at, centre: path.centroid(m) });
     }
+    // a route bows away from the straight line: its middle is framed too, or the title hid it
+    for (const r of b.routes ?? []) {
+      const a = (b.places ?? [])[r.from], z = (b.places ?? [])[r.to], m = a && z && proj(d3.geoInterpolate([a.lon, a.lat], [z.lon, z.lat])(.5));
+      const p = m && proj([a.lon, a.lat]), q = m && proj([z.lon, z.lat]);
+      if (m && isFinite(m[0])) pts.push([m[0], m[1] - Math.hypot(p[0] - q[0], p[1] - q[1]) * .18]);   // .18: the lift it is drawn with
+    }
     let view;
     if (!pts.length) view = { x: (sphere[0][0] + sphere[1][0]) / 2, y: (sphere[0][1] + sphere[1][1]) / 2, z: worldZ };
     else {
@@ -1885,7 +1904,9 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
         lab.style.whiteSpace = "normal"; lab.style.maxWidth = "520px"; lab.style.textAlign = "left";
         const lw = lab.offsetWidth, lh = lab.offsetHeight, s = toScreen(p.w, view);
         let best = null;
-        for (const [dx, dy] of [[30, -lh / 2], [-lw - 30, -lh / 2], [-lw / 2, -lh - 34], [-lw / 2, 34], [30, -lh - 10], [30, 10], [-lw - 30, -lh - 10], [-lw - 30, 10]]) {
+        for (const [dx, dy] of [[30, -lh / 2], [-lw - 30, -lh / 2], [-lw / 2, -lh - 34], [-lw / 2, 34], [30, -lh - 10], [30, 10], [-lw - 30, -lh - 10], [-lw - 30, 10],
+          // pins side by side: further out, clear of the first one's card
+          ...[70, 120, 180].flatMap(g => [[30, g], [30, -lh - g], [-lw - 30, g], [-lw - 30, -lh - g]])]) {
           const r = { x: clamp(s[0] + dx, 20, W - lw - 20), y: clamp(s[1] + dy, 20, H - lh - 20), w: lw, h: lh };
           const pin = { x: s[0] - 20, y: s[1] - 50, w: 36, h: 56 };
           if (!taken.some(o => overlaps(r, o)) && !overlaps(r, pin, 2)) { best = r; break; }

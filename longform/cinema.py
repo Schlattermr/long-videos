@@ -553,12 +553,12 @@ Reply with JSON only: {{"shots": [{{"beats": [...], "title": "...", "brief": "..
     llm.STAGE["name"] = "cinema plan"
     budget = min(4000 + 500 * n, 64000)   # each shot's brief and frame prompt are ~350-450 tokens
     reply = llm.ask_json(system, user, max_tokens=budget)
-    raw = reply.get("shots") or []
+    raw = [s for s in reply.get("shots") or [] if isinstance(s, dict)]
     clashes = _clashes(raw, max_move)
     if clashes:   # one repair round: rewrite only the shots that repeat another
         print(f"Cinema: {len(clashes)} planned shots too alike; asking for new designs", flush=True)
         listing = "\n".join(f"{k}: {s.get('title')} | set: {s.get('set')} | move: {s.get('move')}" for k, s in enumerate(raw))
-        fix = llm.ask_json(system, f"""These shots were planned for one episode:
+        ask = f"""These shots were planned for one episode:
 {listing}
 
 Shots {", ".join(str(k) for k in sorted(clashes))} repeat another shot's set or hero object, or overuse a camera move
@@ -567,10 +567,14 @@ light and move. Keep the rules of the original request:
 
 {user}
 
-Reply with JSON only: {{"shots": [{{"index": <number>, "beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "...", "set": "...", "move": "..."}}]}}""",
-                           max_tokens=min(4000 + 500 * len(clashes), 64000))
-        for s in fix.get("shots") or []:
-            k = s.get("index")
+Reply with JSON only: {{"shots": [{{"index": <number>, "beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "...", "set": "...", "move": "..."}}]}}"""
+        try:
+            fix = llm.ask_json(system, ask, max_tokens=min(4000 + 500 * len(clashes), 64000)).get("shots") or []
+        except Exception as e:   # the shots that are fine stay: a failed repair threw the whole plan away
+            print(f"Cinema: the redesign failed ({str(e)[:160]})", flush=True)
+            fix = []
+        for s in fix:
+            k = s.get("index") if isinstance(s, dict) else None
             if isinstance(k, int) and k in clashes:
                 raw[k] = s
         left = _clashes(raw, max_move)
@@ -589,7 +593,8 @@ def _validate(shots: list, beats: list, n: int) -> list:
     pos = {b["id"]: k for k, b in enumerate(beats)}
     taken, out = set(), []
     for s in shots:
-        ids = [i for i in (s.get("beats") or []) if i in pos]
+        ids = s.get("beats") or []
+        ids = [str(i) for i in (ids if isinstance(ids, list) else [ids]) if str(i) in pos]
         if not ids:
             continue
         ks = sorted(pos[i] for i in ids)
@@ -1234,6 +1239,9 @@ def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
         (shot_dir / "build.py").write_text(new, encoding="utf-8")
         m = preview(shot_dir, frames, 97)
         left = text_gate(shot_dir, frames) if m and not m["blank"] else None
+        if left is not None:   # (a fault only the finished render showed, such as a text cut off, is not mended by a card)
+            still = {x.group(1) for b in left if (x := FAULT_OBJECT.match(b))} | set(names)
+            left += [b for b in bad if not ((x := FAULT_OBJECT.match(b)) and x.group(1) in still)]
     finally:
         if left is None or len(left) >= len(bad) or any(not FAULT_OBJECT.match(b) for b in left):
             (shot_dir / "build.py").write_text(script, encoding="utf-8")

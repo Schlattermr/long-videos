@@ -261,11 +261,25 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
     return _timing(src, it)   # what became a note still lands on its word
 
 
+NAMES = {"type", "id", "from", "to", "zone", "face", "holds", "subject", "other", "query"}   # always one plain name
+
+
+def _plain(v):
+    """The shot with every name a plain one: a list or object where a name belongs is left out, and a photo search
+    is text (one stray value in Claude's reply stopped the whole script stage)."""
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    return {k: str(x) if k == "query" and x is not None else _plain(x) for k, x in v.items()
+            if not (k in NAMES and isinstance(x, (list, dict)))}
+
+
 def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
     """(the shot in a shape the renderers draw correctly, [what was changed])."""
     cat = catalogue()
     notes = []
-    shot = dict(shot) if isinstance(shot, dict) else {}
+    shot = _plain(shot) if isinstance(shot, dict) else {}
     k = str(shot.get("kind") or "").strip().lower().replace(" ", "_").replace("-", "_")
     if k and KIND_ALIASES.get(k, k) != shot.get("kind") and KIND_ALIASES.get(k) in GRAPHIC_KINDS + ("scene", "board", "footage"):
         notes.append(f"kind {shot.get('kind')!r} -> {KIND_ALIASES[k]!r}")
@@ -398,7 +412,7 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             cam["preset"] = "medium"
         if not ids and cam["preset"] in ("medium", "close", "low"):
             cam["preset"] = "wide"
-        if cam.get("move") and cam["move"] not in MOVES:
+        if cam.get("move") and str(cam["move"]) not in MOVES:
             cam["move"] = _closest(cam["move"], MOVES, "push")
         shot["camera"] = {k: v for k, v in cam.items() if v is not None}
         paper = []
@@ -1029,13 +1043,18 @@ def _fix_chart(shot: dict, notes: list) -> dict:
         if _short(shot.get(key), 12):
             out[key] = _short(shot.get(key), 12)
     pts = []
+    dates = [str(p.get("label") or p.get("x") or p.get("date")) if isinstance(p, dict) else str(p) for p in _list(shot.get("points"))]
+    if out["style"] == "bars" and len(dates) > MAX_BARS and all(re.search(r"\d", d) for d in dates):
+        out["style"] = "line"   # too many years for bars: a line keeps them all (the latest were the ones cut)
+        notes.append(f"chart: more than {MAX_BARS} bars: drawn as a line")
     cap = MAX_BARS if out["style"] == "bars" else MAX_POINTS
+    room = 28 if len(_list(shot.get("points"))) <= 4 else 16   # a few points have room for whole labels
     for p in _list(shot.get("points")):
         if isinstance(p, (list, tuple)) and len(p) >= 2:
             p = {"label": p[0], "value": p[1]}
         if not isinstance(p, dict):
             continue
-        label, v = _short(p.get("label") or p.get("x") or p.get("date"), 16), p.get("value", p.get("y"))
+        label, v = _short(p.get("label") or p.get("x") or p.get("date"), room), p.get("value", p.get("y"))
         if isinstance(v, str):
             n, unit = _amount(v), _amount(f"1{out.get('suffix', '')}")
             # "$34.5B" on a chart whose suffix is already "B" is 34.5
@@ -1051,7 +1070,7 @@ def _fix_chart(shot: dict, notes: list) -> dict:
     labels = [p["label"].lower() for p in pts]
     marks = []
     for n_ in _dicts(shot.get("notes")):
-        at = str(n_.get("point", n_.get("label", ""))).strip().lower()
+        at = _short(n_.get("point", n_.get("label", "")), room).lower()   # cut as the labels are, so it still matches
         i = int(at) if at.isdigit() and int(at) < len(pts) and at not in labels else labels.index(at) if at in labels else None
         if i is None or not _short(n_.get("text"), 40):
             notes.append(f"chart: note {n_!r} dropped (\"point\" must be one of the labels)")
@@ -1060,8 +1079,8 @@ def _fix_chart(shot: dict, notes: list) -> dict:
             marks.append(_timing(n_, {"point": i, "text": _short(n_.get("text"), 40)}))
     out["notes"] = marks
     hl = shot.get("highlight")
-    if hl is not None and str(hl).strip().lower() in labels:
-        out["highlight"] = labels.index(str(hl).strip().lower())
+    if hl is not None and _short(hl, room).lower() in labels:
+        out["highlight"] = labels.index(_short(hl, room).lower())
     elif isinstance(hl, int) and not isinstance(hl, bool) and 0 <= hl < len(pts):
         out["highlight"] = hl
     return out
@@ -1383,7 +1402,7 @@ def _fix_blueprint(shot: dict, notes: list) -> dict:
                      for a in _dicts(shot.get("arrows")) if a.get("from") in ids and a.get("to") in ids and a["from"] != a["to"]][:MAX_ARROWS]
     out["notes"] = [_timing(n, {"zone": n["zone"], "text": _short(n.get("text"), 40)})
                     for n in _dicts(shot.get("notes")) if n.get("zone") in ids and _short(n.get("text"), 40)][:3]
-    if shot.get("highlight") in ids:
+    if str(shot.get("highlight")) in ids:
         out["highlight"] = shot["highlight"]
     return out
 

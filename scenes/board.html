@@ -19,6 +19,8 @@
   html, body { width: 1920px; height: 1080px; overflow: hidden; background: #2a1d12; }
   #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background-color: #2a2622; background-size: 160px; }
   #world { position: absolute; left: 0; top: 0; width: 20000px; height: 4000px; transform-origin: 0 0; background-color: #2a2622; background-size: 512px; }
+  /* the surface runs on past the world, so a board framed wide never shows its edge */
+  #world::before { content: ""; position: absolute; inset: -6000px; background: inherit; z-index: -1; }
   .item { position: absolute; transform-origin: 50% 50%; }
   .paper { background: url(assets/paper.jpg); background-size: 400px; }
   .photo { filter: drop-shadow(0 18px 22px rgba(0,0,0,.5)); }
@@ -127,7 +129,7 @@ function write(el, at, dur) {
   tl.fromTo(el, { clipPath: "inset(-20% 100% -20% 0)" }, { clipPath: "inset(-20% 0% -20% 0)", duration: dur, ease: "none" }, at);
 }
 // decimals a number was given with (up to 2): 1.04 billion stays 1.04, not 1
-const decOf = (x) => Math.min(2, (String(x ?? "").split(".")[1] ?? "").replace(/\D.*/, "").length);
+const decOf = (x, pre, suf) => { const d = Math.min(2, (String(x ?? "").split(".")[1] ?? "").replace(/\D.*/, "").length); return d === 1 && pre === "$" && !suf ? 2 : d; };   // $7.80, not $7.8
 function note(text, x, y, size, rot, at, color = INK, maxw = 0) {
   const el = add(`<div class="hand" style="font-size:${size}px;color:${color};${maxw ? `white-space:normal;width:${maxw}px` : "white-space:nowrap"}">${esc(text)}</div>`, x, y, 0, 0, rot);
   write(el, at, Math.min(1.4, .25 + String(text).length * .035)); return el;
@@ -219,7 +221,7 @@ const R = {
     const el = paperBox(`<div style="text-align:center;padding-top:50px;font-family:Anton;font-size:${it.size ?? 150}px;line-height:1.15;color:${INK}" class="num">${esc(it.prefix ?? "")}0</div>
       ${lab ? `<div class="hand" style="text-align:center;font-size:${lab.length > 60 ? 44 : lab.length > 32 ? 50 : 58}px;margin-top:6px;padding:0 50px 40px">${esc(lab)}</div>` : ""}`, b.x, b.y, b.w, b.h, it.rot ?? 2, it.at);
     const n = el.querySelector(".num"), o = { v: it.from ?? 0 };
-    const show = () => n.textContent = signed(it.prefix, fmt(o.v, it.decimals ?? decOf(it.value)), it.suffix);
+    const show = () => n.textContent = signed(it.prefix, fmt(o.v, it.decimals ?? decOf(it.value, it.prefix, it.suffix)), it.suffix);
     // the final figure, the widest the count reaches, fits the card
     o.v = it.value; show(); n.style.display = "inline-block";
     const room = b.w - 100, fw = n.offsetWidth;
@@ -286,7 +288,7 @@ const R = {
         const y = py(+p[1]), dip = (i > 0 ? py(+pts[i - 1][1]) < y : true) && (i < pts.length - 1 ? py(+pts[i + 1][1]) < y : true) && i > 0;
         const vx = Math.max(10, Math.min(b.w - 250, px(i) - 120)), vy = dip ? Math.min(y + 14, Y0 + H - 50) : Math.max(Y0 - 40, y - 70);
         const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${vx}px;top:${vy}px;width:240px;text-align:center;font-size:52px;color:${i === pts.length - 1 || i === it.highlight ? RED : INK}`;
-        v.textContent = signed(it.prefix, fmt(p[1], it.decimals ?? decOf(p[1])), it.suffix); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
+        v.textContent = signed(it.prefix, fmt(p[1], it.decimals ?? decOf(p[1], it.prefix, it.suffix)), it.suffix); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
       }
     });
   },
@@ -328,7 +330,7 @@ const R = {
         <div class="num" style="text-align:center;font-family:Anton;font-size:${String(s.value).length > 7 ? 110 : 150}px;color:${i ? RED : INK}">${esc(s.value)}</div>
         ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px;line-height:1.1;padding:0 40px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + gap), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
       const n = el.querySelector(".num"), o = { v: s.value }, count = typeof s.value === "number";
-      const show = () => { if (count) n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value)), s.suffix); };
+      const show = () => { if (count) n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value, s.prefix, s.suffix)), s.suffix); };
       show();   // the final figure fits its card on one line, as number's does
       n.style.fontSize = Math.min(parseFloat(n.style.fontSize), Math.floor(parseFloat(n.style.fontSize) * (w - 70) / textWidth(n.textContent, parseFloat(n.style.fontSize), "Anton"))) + "px";
       grow(el, {});
