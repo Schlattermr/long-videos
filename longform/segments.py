@@ -14,6 +14,7 @@ import copy
 import difflib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -254,6 +255,30 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
     return out
 
 
+def _clean_props(props: list) -> list:
+    """The props as the renderer draws them: numbers as numbers, a label as text (a scale or a place written as text
+    put the prop nowhere, and a year on a sign stopped the render)."""
+    out = []
+    for p in props or []:
+        q = dict(p)
+        for k in ("dx", "dz", "y", "rot", "scale"):
+            if k in q:
+                try:
+                    q[k] = float(q[k])
+                    if not math.isfinite(q[k]) or (k == "scale" and q[k] <= 0):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    q.pop(k)
+        if q.get("label") is not None:
+            q["label"] = str(q["label"])
+        else:
+            q.pop("label", None)
+        if q.get("color") is not None and not looks._HEX.fullmatch(str(q["color"]).strip()):
+            q.pop("color")
+        out.append({k: v for k, v in q.items() if v is not None})
+    return out
+
+
 def _continues(shots: list, shot: dict) -> bool:
     """Whether a beat marked "continue" can run on in the shot before it: the same place, filmed on the people (an
     insert on a prop would stay on the prop for the whole beat), everyone in it already there (someone new would
@@ -300,7 +325,7 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                 # the city is an aerial view of towers with nobody in it: anyone cast there would stand inside a tower
                 # (and so it is filmed from above: a medium or close shot there would look into a tower)
                 "camera": (dict(sh.get("camera") or {}, preset="wide") if sh.get("set") == "city" and (sh.get("camera") or {}).get("preset") not in (None, "wide", "high") else sh.get("camera", {})),
-                "actors": [] if sh.get("set") == "city" else actors, "props": sh.get("props", []),
+                "actors": [] if sh.get("set") == "city" else actors, "props": _clean_props(sh.get("props")),
                 "whip_in": (beat.get("edit") or {}).get("transition") == "whip" and k > 0}
         # one continuous shot across beats: "continue": true extends the previous shot
         on = bool(sh.get("continue")) and _continues(shots, shot)
@@ -332,6 +357,9 @@ def scene_props(ep: Episode, seg: dict) -> dict:
         shots.extend(second)
         for j, p in enumerate(sh.get("paper", [])):
             q = {key: v for key, v in p.items() if key not in ("on", "at", "until")}
+            for key in ("text", "sub", "by", "kicker", "prefix", "suffix"):   # (a year alone is a number)
+                if key in q:
+                    q[key] = "" if q[key] is None else str(q[key])
             q["at"] = clk.at(p, j, len(sh.get("paper", [])))
             until = p.get("until", "beat")
             if until == "segment":
@@ -350,6 +378,7 @@ def scene_props(ep: Episode, seg: dict) -> dict:
             for j, it in enumerate(rows):
                 at = clk.at(it) if (it.get("on") or it.get("at") is not None) else q["at"] + .4 + j * .9
                 it.pop("on", None)
+                it["text"] = str(it.get("text") or "")
                 it["at"] = _row_at(at, j, len(rows), rows[j - 1]["at"] if j else q["at"] + .3, min(clk.end, q["until"]))
             paper.append(q)
     return {"cast": cast, "shots": shots, "paper": paper, "duration": round(seg["frames"] / FPS, 4),
@@ -430,7 +459,7 @@ def thumbnail_props(ep: Episode, shot: dict) -> dict:
     set_name = shot.get("set", "office")
     return {"cast": cast, "duration": 2.0, "paper": [], "enter": False, "exit": False,
             "shots": [{"start": 0, "end": 2.0, "set": set_name, "opts": looks.dress(shot.get("opts", {}), set_name, ep.slug, look),
-                       "camera": cam, "actors": actors, "props": shot.get("props", [])}],
+                       "camera": cam, "actors": actors, "props": _clean_props(shot.get("props"))}],
             "look": {k: look[k] for k in ("grade", "tint", "tintK", "vignette") if look.get(k)}, "shadows": True}
 
 

@@ -8,6 +8,7 @@ same as the previous episode's.
 """
 import hashlib
 import json
+import re
 
 from .config import STATE
 
@@ -78,11 +79,56 @@ def style(look: dict) -> dict:
     return {"head_font": head, "hand_font": hand, "accent": accent, "accent_dark": accent_dark, "paper": paper, "highlight": hl}
 
 
+TIMES = {"morning": "day", "noon": "day", "afternoon": "day", "daytime": "day", "sunset": "dusk", "sunrise": "dusk", "dawn": "dusk",
+         "twilight": "dusk", "midnight": "night", "nighttime": "night"}
+TEXTS = ("sign", "screen", "ticker")
+COLOURS = ("accent", "wall", "floor", "signColor", "upper")
+_HEX = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
+
+
+def _keyed(v):
+    """A share (0-1) or its keyframes [[seconds, share], ...], as numbers; None if it is neither."""
+    try:
+        return [[float(a), float(b)] for a, b in v] or None if isinstance(v, list) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def clean(opts: dict) -> dict:
+    """A set's options in the shape the renderer draws: one the script got wrong (a time of day there is no sky
+    for, a year as a bare number on a sign, a colour by name) stopped the whole render or left a white sky."""
+    out = {k: v for k, v in (opts or {}).items() if v is not None}
+    if "time" in out:
+        t = str(out["time"]).strip().lower()
+        out["time"] = TIMES.get(t, t)
+        if out["time"] not in ("day", "dusk", "night", "evening"):
+            out.pop("time")
+    for k in TEXTS:
+        if k in out:
+            out[k] = "   ".join(map(str, out[k])) if isinstance(out[k], list) else str(out[k])
+            if not out[k].strip():
+                out.pop(k)
+    for k in COLOURS:
+        if k in out and not _HEX.fullmatch(str(out[k]).strip()):
+            out.pop(k)
+    if "products" in out:
+        p = out["products"] if isinstance(out["products"], list) else [out["products"]]
+        out["products"] = [c for c in p if _HEX.fullmatch(str(c))]
+        if not out["products"]:
+            out.pop("products")
+    for k in ("lit", "stacks"):
+        if k in out:
+            out[k] = None if isinstance(out[k], bool) else _keyed(out[k])
+            if out[k] is None:
+                out.pop(k)
+    return out
+
+
 def dress(opts: dict, set_name: str, slug: str, look: dict) -> dict:
     """A set's options for this episode: the look's wall and floor colours (unless the script
     chose them) and a dressing seed, the same for every shot of that set in the episode."""
     v = _h(slug, set_name)
-    out = dict(opts or {})
+    out = clean(opts)
     out.setdefault("wall", look["walls"][v % len(look["walls"])])
     out.setdefault("floor", look["floors"][(v // 7) % len(look["floors"])])
     out.setdefault("variant", v % 997)

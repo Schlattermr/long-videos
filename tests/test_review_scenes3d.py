@@ -174,6 +174,20 @@ def test_long_papers_stay_in_the_frame(renderer):
             assert x0 >= 0 and y0 >= 0 and x1 <= 1920 and y1 <= 1080
 
 
+def test_odd_values_reach_the_renderer_as_ones_it_draws():
+    p = props(("One two three four.", 3.0, {"set": "store", "opts": {"sign": 1998, "time": "Morning", "screen": None, "ticker": ["A", "B"],
+              "accent": "navy blue", "lit": "0.5", "stacks": [[0, "1"], [2, 0]], "products": "#ff0000"},
+              "props": [{"type": "sign", "label": 2004, "dx": "0.5", "scale": "2", "color": "red"}],
+              "paper": [{"type": "label", "text": 1998}]}))
+    s = p["shots"][0]
+    o = s["opts"]
+    assert (o["sign"], o["time"], o["ticker"], o["lit"], o["stacks"], o["products"]) == ("1998", "day", "A   B", .5, [[0.0, 1.0], [2.0, 0.0]], ["#ff0000"])
+    assert "screen" not in o and "accent" not in o
+    q = s["props"][0]
+    assert (q["label"], q["dx"], q["scale"]) == ("2004", .5, 2.0) and "color" not in q
+    assert p["paper"][0]["text"] == "1998"
+
+
 # ---- in the source
 
 def test_nothing_is_drawn_before_the_fonts():
