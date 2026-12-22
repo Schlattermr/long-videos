@@ -322,21 +322,35 @@ function buildFlow(b, i) {
   const tpaper = layer.querySelector(".tt");
   if (tpaper) { const r = tpaper.parentElement.parentElement; const tb = { x: r.offsetLeft, y: r.offsetTop, w: r.offsetWidth, h: r.offsetHeight }; boxes.push(tb); placeBoxes.push(tb); }
   const drawn = [], arrivals = {};
+  // every arrow's path first: a sticky keeps off the other arrows too, and off any ring a beat of the run draws
+  chainL.forEach((l, k) => {
+    const a = allById[l.from], z = allById[l.to];
+    if (!a || !z) return;
+    const wob = (rnd(k * 5 + all.head) - .5) * 26;   // a hand-drawn line wobbles a little
+    if (z._x > a._x + cw / 2) {   // forward: from the right edge to the left edge
+      const x1 = a._x + cw + 6, y1 = a._cy + (rnd(k) - .5) * 16, x2 = z._x - 16, y2 = z._cy + (rnd(k + 1) - .5) * 16, mx = (x1 + x2) / 2;
+      l._d = `M${x1},${y1} C${mx + wob},${y1 - wob * .6} ${mx - wob},${y2 + wob * .6} ${x2},${y2}`;
+    } else {   // same column or back again: around underneath
+      const x1 = a._cx, y1 = a._y + a._h + 6, x2 = z._cx, y2 = z._y + z._h + 16, low = Math.max(y1, y2) + 120;
+      l._d = `M${x1},${y1} C${x1 + wob},${low} ${x2 - wob},${low} ${x2},${y2}`;
+    }
+    const p = svgEl("path", { d: l._d }, svg), n = Math.ceil(p.getTotalLength() / 12);
+    l._pts = [...Array(n + 1)].map((_, j) => p.getPointAtLength(j * 12));
+    p.remove();
+  });
+  const ringPts = n => [...Array(65)].map((_, k) => {   // a bit more than once round, not quite closing on itself
+    const a = -2.2 + k / 64 * (Math.PI * 2 + .7), wob = 1 + .045 * Math.sin(k * .9) + k * .0012;
+    return { x: n._cx + Math.cos(a) * (cw / 2 + 46) * wob, y: n._cy - PIN / 4 + Math.sin(a) * (n._h / 2 + PIN / 2 + 40) * wob };
+  });
+  const ringed = new Set();
+  for (let k = all.head; k <= all.tail; k++) if (allById[DATA.beats[k].highlight?.id]) ringed.add(DATA.beats[k].highlight.id);
+  const ringInk = [...ringed].flatMap(id => ringPts(allById[id]));
   const noteLayer = el("div", "position:absolute;inset:0", "", view);   // stickies and handwriting, over the cards
   chainL.forEach((l, k) => {
     const a = allById[l.from], z = allById[l.to];
     if (!a || !z) return;
     const shown = mineL.has(lkey(l)) && byId[l.from] && byId[l.to];
-    let d;
-    // a hand-drawn line wobbles a little
-    const wob = (rnd(k * 5 + all.head) - .5) * 26;
-    if (z._x > a._x + cw / 2) {   // forward: from the right edge to the left edge
-      const x1 = a._x + cw + 6, y1 = a._cy + (rnd(k) - .5) * 16, x2 = z._x - 16, y2 = z._cy + (rnd(k + 1) - .5) * 16, mx = (x1 + x2) / 2;
-      d = `M${x1},${y1} C${mx + wob},${y1 - wob * .6} ${mx - wob},${y2 + wob * .6} ${x2},${y2}`;
-    } else {   // same column or back again: around underneath
-      const x1 = a._cx, y1 = a._y + a._h + 6, x2 = z._cx, y2 = z._y + z._h + 16, low = Math.max(y1, y2) + 120;
-      d = `M${x1},${y1} C${x1 + wob},${low} ${x2 - wob},${low} ${x2},${y2}`;
-    }
+    const d = l._d;
     const wdt = sized ? 7 + 15 * (+l.amount) / max : 9;
     const path = svgEl("path", { d, fill: "none", stroke: MARK, "stroke-width": wdt, "stroke-linecap": "round", opacity: .92 }, svg);
     const len = path.getTotalLength();
@@ -363,12 +377,14 @@ function buildFlow(b, i) {
       const lw = tag.offsetWidth, lh = tag.offsetHeight;
       // by the arrow where it's clear of the cards and the other labels; else where it covers least
       const cover = r => [...placeBoxes, ...drawn].reduce((s, o) => s + Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x) + 8) * Math.max(0, Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y) + 8), 0);
-      let best = null;
+      const lines = [...ringInk, ...chainL.flatMap(o => o !== l && o._pts || [])];
+      const hits = (r, pts) => pts.filter(p => p.x > r.x - 10 && p.x < r.x + r.w + 10 && p.y > r.y - 10 && p.y < r.y + r.h + 10).length;
+      let best = null, tried = 0;
       for (const u of [.5, .38, .62, .28, .72, .2, .8]) for (const dy of [-lh / 2 - wdt / 2 - 22, lh / 2 + wdt / 2 + 22, -lh / 2 - wdt / 2 - 70, lh / 2 + wdt / 2 + 70]) {
         const p = path.getPointAtLength(len * u);
         const r = { x: clamp(p.x - lw / 2, 20, W - lw - 20), y: clamp(p.y + dy - lh / 2, 20, H - lh - 20), w: lw, h: lh };
-        if (!placeBoxes.some(o => overlaps(r, o)) && !drawn.some(o => overlaps(r, o))) { best = r; break; }
-        const c = cover(r); if (!best || c < best.c) best = { ...r, c };
+        const c = cover(r) + 600 * hits(r, lines) + 60 * hits(r, l._pts) + 10 * tried++;   // (the first spots are the nicest)
+        if (!best || c < best.c) best = { ...r, c };
       }
       tag.style.left = best.x + "px"; tag.style.top = best.y + "px"; tag._rot = (rnd(k * 3 + all.head) - .5) * 9;
       drawn.push(best);
@@ -402,12 +418,7 @@ function buildFlow(b, i) {
   // the node the money ends up with: a marker circle scrawled round it
   const hl = b.highlight && byId[b.highlight.id] ? b.highlight : null;
   if (hl) {
-    const n = byId[hl.id], rx = cw / 2 + 46, ry = n._h / 2 + PIN / 2 + 40;
-    let d = "";
-    for (let k = 0; k <= 64; k++) {   // a bit more than once round, not quite closing on itself
-      const a = -2.2 + k / 64 * (Math.PI * 2 + .7), wob = 1 + .045 * Math.sin(k * .9) + k * .0012;
-      d += (k ? "L" : "M") + (n._cx + Math.cos(a) * rx * wob).toFixed(1) + "," + (n._cy - PIN / 4 + Math.sin(a) * ry * wob).toFixed(1);
-    }
+    const d = ringPts(byId[hl.id]).map((p, k) => (k ? "L" : "M") + p.x.toFixed(1) + "," + p.y.toFixed(1)).join("");
     const ring = svgEl("path", { d, fill: "none", stroke: MARK, "stroke-width": 9, "stroke-linecap": "round", "stroke-linejoin": "round", opacity: .92 }, svgEl("svg", {
       width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, noteLayer));
     const rl = ring.getTotalLength();
@@ -667,7 +678,7 @@ function buildTimeline(b, i) {
     const e = mine.get(e0.date + "|" + e0.text);
     if (!e) return;   // a card a later beat adds
     const up = k % 2 === 0, x = k * GAP, isF = focus === e, rot = (rnd(k * 5 + 1) - .5) * 5;
-    const card = el("div", `position:absolute;width:${CW}px;box-sizing:border-box;padding:26px 26px 24px;text-align:center;border-radius:3px;
+    const card = el("div", `position:absolute;width:${CW}px;box-sizing:border-box;padding:26px 26px ${up ? 52 : 24}px;text-align:center;border-radius:3px;
       background:#fbfaf3;background-image:linear-gradient(transparent 62px, rgba(214,60,60,.55) 62px 65px, transparent 65px),
       repeating-linear-gradient(transparent 0 41px, rgba(120,150,190,.35) 41px 43px);filter:drop-shadow(0 12px 14px rgba(0,0,0,.4));color:${INK}`,
       `<div style="font-family:Anton;font-size:${isF ? 70 : 60}px;line-height:1;color:${isF ? RED : INK}">${esc(e.date)}</div>
@@ -719,14 +730,15 @@ function buildChart(b, i) {
   slapIn(sheet, b.cut ? b.start - 5 : b.start + .05, (rnd(seat(i)) - .5) * 1.6, seat(i) * 1.7 + 100);
   for (const px of [SX + 40, SX + SW - 40]) el("div", `position:absolute;left:${px - 23}px;top:${SY - 30}px`, pinSvg(RED, 46), view);
   const svg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
-  const X0 = SX + 170, X1 = SX + SW - 90, Y0 = SY + 60, Y1 = SY + SH - 90;
+  const X0 = SX + 170, X1 = SX + SW - 90, Y0 = SY + 84, Y1 = SY + SH - 90;
   // the scale: round steps, with zero on it (a chart with losses ran -125, 75, 275 and drew each bar up from
   // the lowest value, so the Delta episode's worst year, a $125M loss, had no bar at all)
   const vals = pts.map(p => +p.value), lo0 = Math.min(0, ...vals), step = nice((Math.max(0, ...vals) - lo0) / 4 || 1);
   const lo = Math.floor(lo0 / step + 1e-9) * step, hiV = Math.max(step, Math.ceil(Math.max(0, ...vals) / step) * step);
   const nums = pts.map(p => parseFloat(p.label)), numeric = pts.length > 2 && nums.every((v, k) => /^\d{3,4}$/.test(pts[k].label)) && nums[nums.length - 1] > nums[0];
   const bars = b.style === "bars";
-  const px = k => bars ? X0 + (k + .5) * (X1 - X0) / pts.length : X0 + (numeric ? (nums[k] - nums[0]) / (nums[nums.length - 1] - nums[0]) : k / (pts.length - 1)) * (X1 - X0);
+  const XL = X0 + 70;   // (a line starts clear of the axis, so its first value has room)
+  const px = k => bars ? X0 + (k + .5) * (X1 - X0) / pts.length : XL + (numeric ? (nums[k] - nums[0]) / (nums[nums.length - 1] - nums[0]) : k / (pts.length - 1)) * (X1 - XL);
   const py = v => Y1 - (v - lo) / (hiV - lo) * (Y1 - Y0);
   const fmt = v => money(v, b.prefix, b.suffix);
   // axes and the scale, in ink
@@ -753,6 +765,10 @@ function buildChart(b, i) {
   const keyK = new Set([0, pts.length - 1, vals.indexOf(Math.max(...vals)), hk]);
   const vlabs = pts.map((p, k) => show[k] && (bars || keyK.has(k)) ? el("div", `position:absolute;white-space:nowrap;font-family:Anton;font-size:${bars ? 44 : 40}px;
     color:${b.highlight && k === hk ? RED : INK};opacity:0`, esc(fmt(p.value)), view) : null);
+  const ink = [];   // the line itself, every 10 px
+  if (!bars) for (let k = 1; k < pts.length; k++) { const a = [px(k - 1), py(pts[k - 1].value)], z = [px(k), py(pts[k].value)], n = Math.ceil(Math.hypot(z[0] - a[0], z[1] - a[1]) / 10);
+    for (let j = 0; j <= n; j++) ink.push([lerp(a[0], z[0], j / n), lerp(a[1], z[1], j / n)]); }
+  const inked = g => ink.filter(([qx, qy]) => qx > g.x && qx < g.x + g.w && qy > g.y && qy < g.y + g.h).length;
   // where a value sits by its point: above a peak, below a dip, and on a slope to the side the line
   // isn't (above and behind a rise, above and ahead of a fall), always clear of the scale and on the sheet
   const vr = vlabs.map((e, k) => {
@@ -767,7 +783,10 @@ function buildChart(b, i) {
       else if (pv > y) dx = -w - 8;   // rising
       else dx = 8;                    // falling
     }
-    const r = { x: clamp(x + dx, X0 + 12, SX + SW - 24 - w), y: up ? y - h - 14 : y + 16, w, h };
+    const put = (ax, ay) => ({ x: clamp(ax, X0 + 24, SX + SW - 24 - w), y: ay, w, h });
+    let r = put(x + dx, up ? y - h - 14 : y + 16);
+    if (!bars && r.y + h > Y1 - 4)   // a dip down by the axis: its value ran into the labels under it
+      r = [put(x - w / 2, y - h - 14), put(x + 24, y - h - 6), put(x - w - 24, y - h - 6)].map(q => [inked({ x: q.x - 6, y: q.y - 6, w: w + 12, h: h + 12 }), q]).sort((a, z) => a[0] - z[0])[0][1];
     e.style.left = r.x + "px"; e.style.top = r.y + "px";
     return r;
   });
@@ -831,39 +850,46 @@ function buildChart(b, i) {
     if (svgAttr) e.setAttribute("opacity", k); else e.style.opacity = (+e.style.opacity || 0) * k; });
   // what a note mustn't cover: the line, the points, the values, the labels, the scale, the ring, other notes
   const bwB = Math.min(150, (X1 - X0) / pts.length * .62);
-  const ink = [];
-  if (!bars) for (let k = 1; k < pts.length; k++) { const a = [px(k - 1), py(pts[k - 1].value)], z = [px(k), py(pts[k].value)], n = Math.ceil(Math.hypot(z[0] - a[0], z[1] - a[1]) / 10);
-    for (let j = 0; j <= n; j++) ink.push([lerp(a[0], z[0], j / n), lerp(a[1], z[1], j / n)]); }
   // (and the axis line itself: the Delta episode's 'one cent' note sat on it, between two years)
-  const solid = [...vr.filter(Boolean), ...xr.filter(Boolean), { x: SX, y: Y0 - 40, w: X0 - SX, h: Y1 - Y0 + 80 }, { x: X0 - 20, y: Y1 - 24, w: X1 - X0 + 40, h: 48 }];
-  // (a bar below zero hangs from the zero line: all of it, from there down, and its value)
-  if (bars) pts.forEach((p, k) => { const t0 = Math.min(py(p.value), py(0)) - 70; show[k] && solid.push({ x: px(k) - bwB / 2, y: t0, w: bwB, h: Y1 - t0 + 30 }); });
+  const solid = [...vr.filter(Boolean), ...xr.filter(Boolean), { x: SX, y: Y0 - 40, w: X0 - SX, h: Y1 - Y0 + 80 }, { x: X0 - 20, y: Y1 - 24, w: X1 - X0 + 40, h: 48 },
+    ...[SX + 40, SX + SW - 40].map(qx => ({ x: qx - 30, y: SY - 34, w: 60, h: 64 }))];   // (and the sheet's two pushpins)
+  // (a bar and its value: up from the zero line for a gain, down from it for a loss; the paper past its end is free)
+  if (bars) pts.forEach((p, k) => { const neg = p.value < 0, t0 = Math.min(py(p.value), py(0)) - (neg ? 0 : 70), t1 = Math.max(py(p.value), py(0)) + (neg ? 64 : 0); show[k] && solid.push({ x: px(k) - bwB / 2, y: t0, w: bwB, h: t1 - t0 }); });
   if (hk >= 0) { const r = vr[hk]; solid.push({ x: Math.min(px(hk), r ? r.x : px(hk)) - 70, y: Math.min(py(pts[hk].value), r ? r.y : 1e9) - 50, w: (r ? Math.max(r.w, 140) : 140) + 140, h: 200 }); }
   const area = (a, q) => Math.max(0, Math.min(a.x + a.w, q.x + q.w) - Math.max(a.x, q.x)) * Math.max(0, Math.min(a.y + a.h, q.y + q.h) - Math.max(a.y, q.y));
   (b.notes ?? []).forEach((nt, k) => {
     const p = runIdx(nt.point); if (p < 0) return;
     const x = px(p), y = bars ? py(pts[p].value) + (pts[p].value < 0 ? 70 : -70) : py(pts[p].value);   // (a loss: its foot)
-    const note = el("div", `position:absolute;background:#ffe066;color:${INK};font-family:Caveat;font-size:46px;line-height:1;padding:14px 18px;max-width:300px;
+    const note = el("div", `position:absolute;background:#ffe066;color:${INK};font-family:Caveat;font-size:46px;line-height:1;padding:14px 18px;width:max-content;max-width:300px;
       filter:drop-shadow(0 8px 8px rgba(0,0,0,.32))`, esc(nt.text), view);
-    const nw = note.offsetWidth, nh = note.offsetHeight, left = x > (X0 + X1) / 2;
+    const nw = note.offsetWidth, nh = note.offsetHeight;
+    // the arrow leaves the middle of the note's side (or, straight above or below the point, its foot or head) and
+    // stops just short of the point, on the side it came from
+    const arrowOf = r => {
+      const over = x > r.x - 20 && x < r.x + nw + 20;
+      const sx = over ? r.x + nw / 2 : r.x + nw / 2 < x ? r.x + nw : r.x, sy = over ? (r.y < y ? r.y + nh : r.y) : r.y + nh / 2;
+      const d = Math.max(1, Math.hypot(x - sx, y - sy));
+      return [sx, sy, x - (x - sx) / d * 18, y - (y - sy) / d * 18];
+    };
+    const inBox = (qx, qy, q) => qx > q.x - 6 && qx < q.x + q.w + 6 && qy > q.y - 6 && qy < q.y + q.h + 6;
     let best = null;
-    for (const [ox, oy] of [[left ? -nw - 110 : 110, -nh - 100], [left ? 110 : -nw - 110, -nh - 100], [left ? -nw - 110 : 110, 90], [left ? 110 : -nw - 110, 90],
-                            [-nw / 2, -nh - 150], [-nw / 2, 130], [left ? -nw - 150 : 150, -nh / 2], [left ? 150 : -nw - 150, -nh / 2],
-                            [left ? -nw - 220 : 220, -nh - 200], [left ? -nw - 220 : 220, 180]]) {
-      const r = { x: clamp(x + ox, SX + 20, SX + SW - nw - 20), y: clamp(y + oy, SY + 20, SY + SH - nh - 20), w: nw, h: nh };
-      const g = { x: r.x - 14, y: r.y - 14, w: r.w + 28, h: r.h + 28 };
-      const score = ink.filter(([qx, qy]) => qx > g.x && qx < g.x + g.w && qy > g.y && qy < g.y + g.h).length * 400
-        + (x > r.x - 30 && x < r.x + r.w + 30 && y > r.y - 30 && y < r.y + r.h + 30 ? 1e5 : 0)
-        + solid.reduce((s, q) => s + area(g, q), 0) / 4 + Math.hypot(r.x + nw / 2 - x, r.y + nh / 2 - y) / 4;
-      if (!best || score < best.score) best = { ...r, score };
+    // anywhere on the sheet: the clear spot nearest its point (from a few fixed spots, a busy chart had none clear)
+    for (let ry = SY + 24; ry <= SY + SH - nh - 20; ry += 24) for (let rx = SX + 20; rx <= SX + SW - nw - 20; rx += 24) {
+      const g = { x: rx - 14, y: ry - 14, w: nw + 28, h: nh + 28 }, [sx, sy, ex, ey] = arrowOf({ x: rx, y: ry });
+      let crossed = 0;   // values, labels and other notes its arrow would run over
+      for (let j = 1; j < 12; j++) { const qx = lerp(sx, ex, j / 12), qy = lerp(sy, ey, j / 12); if (solid.some(q => inBox(qx, qy, q))) crossed++; }
+      const score = inked(g) * 400 + crossed * 150
+        + (x > rx - 70 && x < rx + nw + 70 && y > ry - 60 && y < ry + nh + 60 ? 1e5 : 0)   // (room for its arrow)
+        + solid.reduce((s, q) => s + area(g, q), 0) + Math.hypot(rx + nw / 2 - x, ry + nh / 2 - y) / 4;
+      if (!best || score < best.score) best = { x: rx, y: ry, score };
     }
     const nx = best.x, ny = best.y;
-    solid.push({ x: nx, y: ny, w: nw, h: nh });
+    solid.push({ x: nx - 10, y: ny - 14, w: nw + 20, h: nh + 28 });   // (it lies a little askew)
     note.style.left = nx + "px"; note.style.top = ny + "px";
     slapIn(note, nt.at, (rnd(k + 9) - .5) * 8);
     fadeOff(note);
-    const sx = nx + nw / 2 < x ? nx + nw : nx, sy = ny + nh / 2;
-    const arrow = svgEl("path", { d: `M${sx},${sy} Q${(sx + x) / 2},${Math.min(sy, y) - 40} ${x + (left ? -14 : 14)},${y - 14}`, fill: "none", stroke: MARK, "stroke-width": 6, "stroke-linecap": "round" }, nsvg);
+    const [sx, sy, ex, ey] = arrowOf(best), bow = .12;   // a slight bow, as a hand draws it
+    const arrow = svgEl("path", { d: `M${sx},${sy} Q${(sx + ex) / 2 + (ey - sy) * bow},${(sy + ey) / 2 - (ex - sx) * bow} ${ex},${ey}`, fill: "none", stroke: MARK, "stroke-width": 6, "stroke-linecap": "round" }, nsvg);
     drawOn(arrow, nt.at + .35, .4);
     fadeOff(arrow, true);
   });
@@ -1293,6 +1319,11 @@ function buildSheet(b, i) {
     el("div", `position:absolute;left:0;top:${y}px;width:${NW}px;height:${RH}px;background:#eef0f3;border-right:2px solid #d0d4da;border-bottom:2px solid #e3e6ea;box-sizing:border-box;text-align:center;font:600 30px Inter;color:#555;line-height:${RH}px`, String(k + 1), sheet);
     const a = el("div", `position:absolute;left:${NW}px;top:${y}px;width:${AW}px;height:${RH}px;border-right:2px solid #e3e6ea;border-bottom:2px solid #e3e6ea;box-sizing:border-box;padding:0 24px;font:600 42px Inter;color:#111;line-height:${RH}px;white-space:nowrap;overflow:hidden`, "", sheet);
     const bc = el("div", `position:absolute;left:${NW + AW}px;top:${y}px;width:${BW}px;height:${RH}px;border-bottom:2px solid #e3e6ea;box-sizing:border-box;padding:0 26px;font:700 46px Inter;color:#111;line-height:${RH}px;text-align:right;white-space:nowrap`, "", sheet);
+    for (const [e, txt, w, size] of [[a, r0.label, AW - 52, 42], [bc, r0.value, BW - 56, 46]]) {   // a long one smaller, never cut off
+      const m = el("span", "", esc(txt), e);
+      e.style.fontSize = Math.min(size, Math.floor(size * w / Math.max(1, m.offsetWidth))) + "px";
+      m.remove();
+    }
     return { r0, a, bc, y };
   });
   const sel = el("div", `position:absolute;border:5px solid #1a7f37;box-sizing:border-box;pointer-events:none;opacity:0`, "", sheet);
@@ -1300,7 +1331,7 @@ function buildSheet(b, i) {
   const mine = new Map(rows.map(r => [r.label + "|" + r.value, r]));
   const ringSvg = svgEl("svg", { width: SW, height: 2000, style: `position:absolute;left:${SX}px;top:${FY}px;overflow:visible;pointer-events:none` }, view);
   const rings = [];
-  cells.forEach(c => { const r = mine.get(c.r0.label + "|" + c.r0.value); if (r?.mark === "answer") { const p = svgEl("path", { d: ringPath(NW + AW + BW / 2, c.y + RH / 2, BW / 2 + 6, RH / 2 - 3), fill: "none", stroke: MARK, "stroke-width": 7, "stroke-linecap": "round" }, ringSvg); drawOn(p, r.at + .5, .5); rings.push(c); } });
+  cells.forEach(c => { const r = mine.get(c.r0.label + "|" + c.r0.value); if (r?.mark === "answer") { const p = svgEl("path", { d: ringPath(NW + AW + BW / 2, c.y + RH / 2, BW / 2 + 24, RH / 2 - 9), fill: "none", stroke: MARK, "stroke-width": 7, "stroke-linecap": "round" }, ringSvg); drawOn(p, r.at + .5, .5); rings.push(c); } });
   UPDATES.push(t => {
     let barText = "", active = null;
     for (const c of cells) {
@@ -1673,22 +1704,23 @@ function buildBroadcast(b, i) {
   if (!lines.length && !b.headline) return captionOnly(b, i);
   const layer = mediaLayer(b, i, "linear-gradient(160deg, #0e2a5a 0%, #0a1733 55%, #060b1a 100%)");
   el("div", "position:absolute;inset:0;opacity:.22;background:repeating-linear-gradient(90deg, rgba(120,170,255,.35) 0 2px, transparent 2px 120px)", "", layer);
-  el("div", "position:absolute;left:90px;top:130px;width:700px;height:760px;opacity:.5", icon("person", 700, "#9bbcf2"), layer).firstChild.setAttribute("stroke-width", "1.4");
   const head = b.headline || (lines[0] ? lines[0].text : "");
-  const screen = el("div", `position:absolute;right:90px;top:120px;width:880px;height:520px;border-radius:14px;border:10px solid #1b2a4d;background:linear-gradient(180deg,#d6e4ff,#8fb2ee);box-shadow:0 30px 70px rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:44px;box-sizing:border-box;text-align:center;font:400 108px/1.0 Anton;color:#0a1733;text-transform:uppercase`, `<div class="hd" style="width:790px">${esc(head)}</div>`, layer);
-  fit(screen.firstChild, 120, 46, 790, 430);
+  const screen = el("div", `position:absolute;left:170px;right:170px;top:130px;height:640px;border-radius:14px;border:10px solid #1b2a4d;background:linear-gradient(180deg,#d6e4ff,#8fb2ee);box-shadow:0 30px 70px rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:44px;box-sizing:border-box;text-align:center;font:400 108px/1.0 Anton;color:#0a1733;text-transform:uppercase`, `<div class="hd" style="width:1460px">${esc(head)}</div>`, layer);
+  fit(screen.firstChild, 190, 60, 1460, 540);
   el("div", "position:absolute;left:50px;top:44px;padding:8px 24px;background:#d11a2a;color:#fff;font:400 44px Anton;letter-spacing:.06em", "<span class='live'>● LIVE</span>", layer);
   const live = layer.querySelector(".live");
   el("div", "position:absolute;right:50px;top:44px;color:#cfe0ff;font:600 34px Inter", esc(b.anchor || ""), layer);
   const chy = el("div", "position:absolute;left:0;right:0;bottom:92px;height:120px", "", layer);
-  el("div", `position:absolute;left:50px;bottom:0;width:230px;height:120px;background:#d11a2a;color:#fff;font:400 54px/120px Anton;text-align:center;letter-spacing:.04em`, esc(b.channel || "NEWS"), chy);
+  const chan = el("div", `position:absolute;left:50px;bottom:0;width:230px;height:120px;background:#d11a2a;color:#fff;font:400 54px/120px Anton;text-align:center;white-space:nowrap;letter-spacing:.04em`, esc(b.channel || "NEWS"), chy);
+  fit(chan, 54, 22, 230, 200);
   const bar = el("div", `position:absolute;left:280px;right:50px;bottom:0;height:120px;background:#f4f6fb;color:#0a1733;font:400 62px/120px Anton;padding-left:40px;white-space:nowrap;overflow:hidden;text-transform:uppercase`, "", chy);
   const roll = () => el("div", "position:absolute;left:40px;top:0;right:0;height:120px;white-space:nowrap", "", bar);
   const rollOld = roll(), rollNew = roll();
   const tick = el("div", "position:absolute;left:0;right:0;bottom:0;height:78px;background:#05080f;overflow:hidden;border-top:3px solid #d11a2a", "", layer);
   const txt = (b.ticker && b.ticker.length ? b.ticker : [head]).map(x => esc(x)).join("   ◆   ");
-  const crawl = el("div", "position:absolute;top:0;white-space:nowrap;color:#fff;font:600 40px/78px Inter", txt + "   ◆   " + txt + "   ◆   " + txt, tick);
-  const cw = crawl.offsetWidth / 3;
+  const crawl = el("div", "position:absolute;top:0;white-space:pre;color:#fff;font:600 40px/78px Inter", txt + "   ◆   ", tick);
+  const cw = crawl.offsetWidth;
+  crawl.innerHTML = (txt + "   ◆   ").repeat(Math.ceil(W / Math.max(1, cw)) + 1);   // (a short line still fills the strip to its end)
   // every chyron line fits the bar whole: a long one gets a smaller size instead of running off the end
   const probe = el("span", "position:absolute;visibility:hidden;white-space:nowrap;font:400 62px Anton;text-transform:uppercase", "", layer);
   const sizeOf = new Map(lines.map(l => { probe.textContent = l.text; return [l, Math.max(30, Math.min(62, 62 * 1490 / Math.max(1, probe.offsetWidth)))]; }));

@@ -288,7 +288,8 @@ const Store: SetDef['C'] = ({o}) => {
 			<group position={[1.6, 0, 1.2]}><D.Counter w={1.6} h={.95} c={o.accent ?? '#1b3f99'} /><group position={[.3, .95, 0]} rotation={[0, Math.PI, 0]}><D.Register /></group></group>
 			<Sign text={o.sign ?? 'STORE'} p={[0, 3.3, -4.38]} w={6} h={1} bg={o.accent ?? '#1b3f99'} ink={o.signColor ?? '#ffd23f'} />
 			<D.Fridge p={[-5.3, 0, -4.05]} doors={3} seed={1} /><D.Fridge p={[5.3, 0, -4.05]} doors={3} seed={2} />
-			{[-3.6, -1.2, 3.6].map((x, k) => <group key={`a${x}`}>
+			{/* (none over the middle shelf: it hung in front of the store's own name) */}
+			{[-3.6, 3.6].map((x, k) => <group key={`a${x}`}>
 				<D.Seg a={[x - .4, 4.2, -1.6]} b={[x - .4, 3.4, -1.6]} /><D.Seg a={[x + .4, 4.2, -1.6]} b={[x + .4, 3.4, -1.6]} />
 				<Sign text={`AISLE ${k + 1}`} p={[x, 3.25, -1.6]} w={1.2} h={.32} bg={o.accent ?? '#1b3f99'} ink="#ffffff" />
 			</group>)}

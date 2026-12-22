@@ -189,7 +189,7 @@ STYLES = {
     "white_block": {"block": "#FFFFFF", "words": ["ink"], "number": "yellow"},
 }
 ROTATION = [x.strip() for x in os.getenv("THUMB_STYLES", "yellow_text,yellow_block,white_then_yellow,red_block,"
-                                                          "yellow_number,white_block").split(",") if x.strip() in STYLES]
+                                                          "yellow_number,white_block").split(",") if x.strip() in STYLES] or list(STYLES)
 
 
 def _rank(ep: Episode, sc: dict, files: list) -> list:

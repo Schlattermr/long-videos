@@ -193,10 +193,11 @@ def _ask(system: str, user, max_tokens: int, light: bool, web: bool) -> str:
                 _cc_failures = 0
             return text
         except Exception as e:
-            errors.append(f"{name}: {e}")
+            why = str(e) or repr(e)   # (some errors have no text of their own)
+            errors.append(f"{name}: {why}")
             if name == "Claude Code":
                 _cc_failures += 1
-                print(f"Claude Code call failed ({str(e)[:300]}); trying the API", flush=True)
+                print(f"Claude Code call failed ({why[:300]}); trying the API", flush=True)
     raise RuntimeError("; ".join(errors) or "No way to reach Claude: set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY")
 
 

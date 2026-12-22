@@ -1223,6 +1223,7 @@ def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
     aired with their labels taken out. Returns what is still unreadable; build.py is put back unless that is less."""
     names = list(dict.fromkeys(m.group(1) for b in bad if "too close in tone" in b and (m := FAULT_OBJECT.match(b))))
     script = (shot_dir / "build.py").read_text(encoding="utf-8")
+    names = [n for n in names if not re.search(rf"kit\.back_texts\(.*{re.escape(repr(n))}", script)]   # (one card each: a second changes nothing)
     new = names and _before_done(script, f"kit.back_texts({names!r})")
     if not new:
         return bad
@@ -1262,6 +1263,30 @@ def leave_out_texts(shot_dir: Path, frames: int, bad: list, tries: int = 2) -> t
             return [], names
     (shot_dir / "build.py").write_text(script, encoding="utf-8")
     return bad, []
+
+
+def _rescue_text(shot_dir: Path, s: dict, bad: list, entry: dict) -> list:
+    """Texts still unreadable after every fix: on a dark card of their own, else left out of the shot. Returns what
+    is still wrong ([] = the shot can be rendered); what was done goes in the shot's notes."""
+    left = []
+    try:
+        n = len(bad)
+        bad = back_texts(shot_dir, s["frames"], bad)
+        if len(bad) < n:
+            entry["notes"] = (entry.get("notes") or "") + f"; {n - len(bad)} unreadable text(s) put on a dark card"
+            print(f"  {s['id']}: {n - len(bad)} unreadable text(s) put on a dark card", flush=True)
+    except Exception as e:
+        print(f"  {s['id']}: backing its text failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
+    try:
+        if bad:
+            bad, left = leave_out_texts(shot_dir, s["frames"], bad)
+    except Exception as e:
+        left = []
+        print(f"  {s['id']}: leaving its text out failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
+    if not bad and left:
+        entry["notes"] = (entry.get("notes") or "") + "; text left out: " + ", ".join(left)[:200]
+        print(f"  {s['id']}: text that stayed unreadable is left out ({', '.join(left)[:200]}); rendering", flush=True)
+    return bad
 
 
 def test(shot_dir: Path, frames: int, n: int) -> dict:
@@ -1673,6 +1698,7 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
          "-frames:v", str(s["frames"]), *ENC, str(clip)], check=True)
     (shot_dir / "clip.blank.mp4").unlink(missing_ok=True)
     (shot_dir / "render_faults.json").unlink(missing_ok=True)
+    (shot_dir / "text_faults.json").unlink(missing_ok=True)
     encode("")
     faults = clip_faults(clip)
     if faults["blank"]:
@@ -1710,6 +1736,7 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
     if bad:
         print(f"  {s['id']}: not used, text unreadable in the render: {'; '.join(bad)[:300]}", flush=True)
         clip.rename(shot_dir / "clip.unreadable.mp4")
+        (shot_dir / "text_faults.json").write_text(json.dumps(bad))
         return None
     if _frames(clip) != s["frames"]:   # never report a shot delivered that the splice will throw away
         print(f"  {s['id']}: the clip came out {_frames(clip)} frames long, not {s['frames']}; not used", flush=True)
@@ -2013,24 +2040,7 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
             except Exception as e:
                 bad = [f"the text check failed ({type(e).__name__}: {str(e)[:200]})"]
             if bad:   # the shot airs without the texts that stay unreadable, rather than not at all
-                left = []
-                try:
-                    n = len(bad)
-                    bad = back_texts(shot_dir.resolve(), s["frames"], bad)
-                    if len(bad) < n:
-                        entry["notes"] = (entry.get("notes") or "") + f"; {n - len(bad)} unreadable text(s) put on a dark card"
-                        print(f"  {s['id']}: {n - len(bad)} unreadable text(s) put on a dark card", flush=True)
-                except Exception as e:
-                    print(f"  {s['id']}: backing its text failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
-                try:
-                    if bad:
-                        bad, left = leave_out_texts(shot_dir.resolve(), s["frames"], bad)
-                except Exception as e:
-                    left = []
-                    print(f"  {s['id']}: leaving its text out failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
-                if not bad and left:
-                    entry["notes"] = (entry.get("notes") or "") + "; text left out: " + ", ".join(left)[:200]
-                    print(f"  {s['id']}: text that stayed unreadable is left out ({', '.join(left)[:200]}); rendering", flush=True)
+                bad = _rescue_text(shot_dir.resolve(), s, bad, entry)
             if bad:
                 ok, entry["ok"] = False, False
                 entry["notes"] = "text unreadable: " + "; ".join(bad)[:400]
@@ -2057,8 +2067,14 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         t0 = time.time()
         try:
             entry["ok"] = bool(render_shot(ep, s))
+            # text that read in every test but not in the finished render (its light and haze differ a little): its own
+            # card, or left out, and one more render (ten shots were thrown away whole over one label each)
+            faults = shot_dir / "text_faults.json"
+            if not entry["ok"] and faults.exists() and not stop.is_set() and not _past(45):
+                if not _rescue_text(shot_dir.resolve(), s, json.loads(faults.read_text()), entry):
+                    entry["ok"] = bool(render_shot(ep, s))
             # a render that went blank anyway, or still flashes after smoothing: one fix and one more render, if there's time
-            if (shot_dir / "render_faults.json").exists() and not stop.is_set() and not _past(45):
+            if (shot_dir / "render_faults.json").exists() and not faults.exists() and not stop.is_set() and not _past(45):
                 entry["remade"] = True
                 entry["ok"] = _remake(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(), usage, wait_for_limits)
                 entry["cost_usd_equivalent"] = round(usage.cost, 3)

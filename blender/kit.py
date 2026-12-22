@@ -506,10 +506,13 @@ def _fcurves(idblock):
 
 
 def _ease(idblock, ease: str):
+    # LINEAR is a kind of curve in Blender, not an easing: asked for as one, it stopped the whole script (two shots lost)
+    kind = "LINEAR" if ease == "LINEAR" else "BEZIER"
+    ease = ease if ease in ("EASE_IN", "EASE_OUT", "AUTO") else "EASE_IN_OUT"
     owner = getattr(idblock, "id_data", idblock)
     for fc in _fcurves(owner):
         for k in fc.keyframe_points:
-            k.interpolation, k.easing = "BEZIER", ease
+            k.interpolation, k.easing = kind, ease
             k.handle_left_type = k.handle_right_type = "AUTO_CLAMPED"
 
 

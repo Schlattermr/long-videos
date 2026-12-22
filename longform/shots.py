@@ -471,13 +471,20 @@ def icons() -> list:
     return re.findall(r"^  (\w+): '", block, re.M)
 
 
+DANGLING = {"by", "the", "of", "and", "a", "an", "to", "in", "for", "with", "on", "at", "or", "from", "as", "is", "are",
+            "was", "were", "that", "than", "its", "every", "per", "what", "but"}   # a cut text never ends on one of these
+
+
 def _short(v, n: int = 60) -> str:
-    """The text, one line, at most n characters, cut at a word (never mid-word)."""
+    """The text, one line, at most n characters, cut at a word (never mid-word, nor just after "of the")."""
     s = " ".join(str(v if isinstance(v, (str, int, float)) and not isinstance(v, bool) else "").split())
     if len(s) <= n:
         return s
     cut = s[:n + 1].rsplit(" ", 1)[0] if " " in s[:n + 1] else s[:n]
-    return cut.rstrip(" ,;:-–—(") or s[:n]
+    ws = cut.split()
+    while len(ws) > 2 and ws[-1].lower().strip(" ,;:-–—(") in DANGLING | {""}:
+        ws.pop()
+    return " ".join(ws).rstrip(" ,;:-–—(") or s[:n]
 
 
 def _fix_flow(shot: dict, notes: list) -> dict:
@@ -846,7 +853,7 @@ def _clip_event(t: str) -> str:
     t = re.sub(r"\s*\(.*?\)", "", str(t))
     t = re.split(r"[;,]\s", t)[0]
     ws = t.split()[:8]
-    while len(ws) > 2 and ws[-1].lower() in ("by", "the", "of", "and", "a", "to", "in", "for", "with", "on", "at"):
+    while len(ws) > 2 and ws[-1].lower() in DANGLING:
         ws.pop()
     return " ".join(ws)
 
@@ -965,7 +972,7 @@ def _amount(v):
         return None
     x = float(m.group(0).replace(",", ""))
     rest = v[m.end():].strip().lower()
-    for word, k in (("thousand", 1e3), ("million", 1e6), ("billion", 1e9), ("trillion", 1e12), ("k", 1e3), ("m", 1e6), ("b", 1e9), ("t", 1e12)):
+    for word, k in (("thousand", 1e3), ("million", 1e6), ("billion", 1e9), ("trillion", 1e12), ("bn", 1e9), ("mn", 1e6), ("tn", 1e12), ("k", 1e3), ("m", 1e6), ("b", 1e9), ("t", 1e12)):
         if rest.startswith(word) and (len(word) > 1 or not rest[1:2].isalpha()):
             return x * k
     return x
@@ -1229,13 +1236,13 @@ def _fix_sheet(shot: dict, notes: list) -> dict:
     out = _title(shot, {"kind": "sheet"})
     rows = []
     for x in _dicts(shot.get("rows")):
-        if not _short(x.get("label"), 36) or not _short(x.get("value"), 18):
+        if not _short(x.get("label"), 48) or not _short(x.get("value"), 18):
             notes.append(f"sheet: row {x!r} needs a label and a value")
             continue
         if len(rows) >= MAX_ROWS:
             notes.append(f"sheet: more than {MAX_ROWS} rows")
             break
-        row = {"label": _short(x.get("label"), 36), "value": _short(x.get("value"), 18)}
+        row = {"label": _short(x.get("label"), 48), "value": _short(x.get("value"), 18)}
         f = _short(x.get("formula"), 40)
         if f:
             row["formula"] = f if f.startswith("=") else "=" + f

@@ -175,6 +175,7 @@ const Occlude: React.FC<OccCfg & {others?: OccCfg[]}> = ({others = [], ...main})
 				if (owner && keep.includes(owner)) continue;
 				if (!owner && held.has(unitOf(m, scene))) continue;
 				if (keepProp !== undefined && propOf(m) === keepProp) continue;   // what a detail shot is of
+			if ((m.material as THREE.Material).side === THREE.BackSide) continue;   // a shell seen only from inside (the jet's cabin): the camera is always in it
 				const g = m.geometry;
 				if (!g) continue;
 				if (!g.boundingBox) g.computeBoundingBox();
@@ -821,7 +822,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	const focus = Math.hypot(cam.pos[0] - cam.look[0], cam.pos[1] - cam.look[1], cam.pos[2] - cam.look[2]);
 	// Whip pans where the place changes (between shots in different sets, and into or out of
 	// the segment): the picture streaks sideways and blurs for ~0.2 s either side of the cut.
-	const W = .22, idx = shots.indexOf(shot);
+	const W = .22, idx = shots.indexOf(found);   // (found, not its prepared copy: that is never in the list, and every shot whipped in)
 	const prevSet = idx > 0 ? shots[idx - 1].set : null, nextSet = idx + 1 < shots.length ? shots[idx + 1].set : null;
 	const into = (idx === 0 ? enter : (prevSet !== shot.set && !shot.cut_in) || shot.whip_in) ? clamp(1 - (t - shot.start) / W) : 0;
 	const outof = (idx === shots.length - 1 ? exit : (nextSet !== shot.set && !shots[idx + 1]?.cut_in) || shots[idx + 1]?.whip_in) ? clamp(1 - (shot.end - t) / W) : 0;

@@ -143,7 +143,8 @@ MAP (animated world map, full screen; the camera flies to what the beat names, p
    "routes": [{"from": "Orlando", "to": "Paris", "label": "the plan", "on": "word"}],
    "countries": [{"name": "France", "label": "optional", "on": "word"}]}
   1-6 places: real cities and towns ("in": their country or state when the name is common); a site that isn't a
-  town (a park, a factory) as its own "name" with "near": "the nearest city". Routes join two of its places.
+  town (a park, a factory, a strait, a small place) as its own "name" with "near": "the nearest city" (a place that
+  can't be found is left off the map, and its routes with it). Routes join two of its places.
   Countries light up. Consecutive map beats fly from one view to the next. With no places or countries it shows the
   whole world (for "around the world" lines).
 
@@ -197,7 +198,7 @@ SHEET (the maths on a spreadsheet: rows fill in, each formula is typed in the ba
    "rows": [{"label": "Your weekly shop", "value": "$150", "on": "word"},
             {"label": "Store's profit margin", "value": "1.6%"},
             {"label": "Store keeps", "value": "$2.40", "formula": "=B1*B2", "mark": "answer", "on": "word"}]}
-  2-8 rows; column B holds the values, row 1 is the first row; a formula only uses rows above it, and its value
+  2-8 rows; labels at most 45 characters, values at most 18; column B holds the values, row 1 is the first row; a formula only uses rows above it, and its value
   must be right (work it out). Every input from the fact sheet or a clearly hypothetical example the narration names.
 HEADLINES (real headlines from the sources pinned up one over another):
   {"kind": "headlines", "title": "optional caption", "items": [{"outlet": "Reuters", "text": "...", "date": "2019", "on": "word"}]}
@@ -578,7 +579,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 + f"\n{VISUALS}\n\n"
                 'Reply with JSON: {"structure":"' + "|".join(allowed) + '",'
                 '"title":"final YouTube title","title_options":["3 alternatives"],'
-                '"thumbnail":{"text":"2-4 punchy words","number":"the title\'s number, short, like $5B","photo_query":"...",'
+                '"thumbnail":{"text":"1-3 punchy words","number":"the title\'s number, short, like $5B","photo_query":"...",'
                 '"color":"optional #hex accent for the number","side":"optional left|right: where the words go"},'
                 '"description_hook":"2 sentences for the top of the description","tags":["10-15 tags"],'
                 '"hashtags":["2 hashtags without #, in CamelCase: the brand or person, then the kind of story, e.g. Subway, BusinessDocumentary"],'

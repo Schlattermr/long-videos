@@ -337,7 +337,7 @@ def search(query: str, n: int = 6, free_only: bool = False, generic: bool = Fals
     def add(batch):
         for c in batch:
             k = same_file(c)
-            if c.get("url") and k not in seen:
+            if c.get("url") and k not in seen and not c["url"].split("?")[0].lower().endswith(".svg"):   # (a drawing Pillow can't open)
                 seen.add(k)
                 out.append(c)
 

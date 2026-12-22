@@ -188,7 +188,8 @@ const R = {
   photo(it, b) {
     const rot = it.rot ?? (rnd() - .5) * 7;
     const el = add(`<div class="paper" style="position:absolute;inset:0;clip-path:${torn()}"></div>
-      <img src="${it.src}" style="position:absolute;inset:20px;width:calc(100% - 40px);height:calc(100% - 40px);object-fit:cover;filter:sepia(.18) contrast(1.05);clip-path:${torn(.8)}">`,
+      <img src="${it.src}" style="position:absolute;inset:20px;width:calc(100% - 40px);height:calc(100% - 40px);object-fit:cover;filter:sepia(.18) contrast(1.05);clip-path:${torn(.8)}">
+      ${it.credit ? `<div style="position:absolute;left:34px;bottom:28px;font:500 16px Inter;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap">${esc(it.credit)}</div>` : ""}`,
       b.x, b.y, b.w, b.h, rot, "item photo");
     tape(el, b.w); slap(el, it.at, rot);
     aim(el.querySelector("img"), it.focus);
@@ -199,8 +200,7 @@ const R = {
       tl.fromTo(img, { filter: "sepia(.18) contrast(1.05) brightness(1.9)" }, { filter: "sepia(.18) contrast(1.05) brightness(1)", duration: .7, ease: "power2.out" }, it.at);
     }
     tl.fromTo(el.querySelector("img"), { scale: 1 }, { scale: 1.09, duration: 9, ease: "none" }, it.at);
-    if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14, 54, rot * .6, it.at + .5, SURF_INK, String(it.caption).length > 28 ? b.w - 60 : 0);
-    if (it.credit) { const c = add(`<div style="font:500 16px Inter;color:rgba(255,255,255,.75);white-space:nowrap">${esc(it.credit)}</div>`, b.x + 20, b.y + b.h - 34, 0, 0, rot); tl.set(c, { opacity: 0 }, 0); tl.set(c, { opacity: 1 }, it.at + .3); }
+    if (it.caption) note(it.caption, b.x + 30, b.y + b.h + 14 + Math.abs(Math.sin(rot * Math.PI / 180)) * b.w / 2, 54, rot * .6, it.at + .5, SURF_INK, String(it.caption).length > 28 ? b.w - 60 : 0);
   },
   note(it, b) { it._el = note(it.text, b.x, b.y, it.size ?? 76, it.rot ?? -2, it.at, it.color === "red" ? BRED : it.color === "blue" ? BBLUE : SURF_INK, b.w); },
   stamp(it, b) {
@@ -324,13 +324,14 @@ const R = {
   compare(it, b) {
     ["left", "right"].forEach((side, i) => {
       const s = it[side], gap = 150, w = (b.w - gap) / 2;
-      const el = paperBox(`<div class="hand" style="text-align:center;font-size:52px;padding-top:30px;color:${i ? RED : "#5a4a2a"}">${esc(s.label)}</div>
+      const el = paperBox(`<div class="hand" style="text-align:center;font-size:52px;line-height:1.05;padding:30px 40px 0;color:${i ? RED : "#5a4a2a"}">${esc(s.label)}</div>
         <div class="num" style="text-align:center;font-family:Anton;font-size:${String(s.value).length > 7 ? 110 : 150}px;color:${i ? RED : INK}">${esc(s.value)}</div>
-        ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + gap), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
+        ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px;line-height:1.1;padding:0 40px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + gap), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
       const n = el.querySelector(".num"), o = { v: s.value }, count = typeof s.value === "number";
       const show = () => { if (count) n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value)), s.suffix); };
       show();   // the final figure fits its card on one line, as number's does
       n.style.fontSize = Math.min(parseFloat(n.style.fontSize), Math.floor(parseFloat(n.style.fontSize) * (w - 70) / textWidth(n.textContent, parseFloat(n.style.fontSize), "Anton"))) + "px";
+      grow(el, {});
       if (count) { o.v = 0; show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
     });
     note("vs", b.x + (b.w - textWidth("vs", 80)) / 2, b.y + b.h / 2 - 50, 80, 0, it.at + .5, SURF_INK);
@@ -453,7 +454,8 @@ for (const beat of DATA.beats) {
     if (el.offsetWidth > room) el.style.fontSize = Math.max(56, Math.floor((it.size ?? 120) * room / el.offsetWidth)) + "px";
     const w = el.offsetWidth, h = el.offsetHeight, a = Math.abs(rot) * Math.PI / 180;
     if (e) {   // its high end just bites into the paper's lower margin, clear of the writing
-      const cy = e[3] - 34 + h / 2 * Math.cos(a) + w / 2 * Math.sin(a);
+      const own = items[owner(i)], bare = own.type === "note" || (own.type === "photo" && own.caption);   // (writing right to its edge: the stamp goes below it)
+      const cy = e[3] + (bare ? 12 : -34) + h / 2 * Math.cos(a) + w / 2 * Math.sin(a);
       x = rot < 0 ? e[2] - w - 10 : e[0] + 10; y = cy - h / 2;
     }
     el.style.left = x + "px"; el.style.top = y + "px";
@@ -462,14 +464,17 @@ for (const beat of DATA.beats) {
   };
   // the stamps right after item i
   const stampsOf = (i, e) => { let low = e ? e[3] : 0; for (let k = i + 1; k < items.length && AFTER.includes(items[k].type); k++) if (items[k].type === "stamp") low = Math.max(low, stamp(k, e)[3]); return low; };
-  let colY = 180;
+  // three big items or more go in two columns: stacked in one, the camera backed off until none could be read
+  const bigs = items.filter(isBig), col2 = bigs.length > 2 ? Math.max(...bigs.map(it => it.w ?? (SIZES[it.type] ?? [800])[0])) + 110 : 0;
+  let colY = 180, colY2 = 180, nBig = 0;
   items.forEach((it, i) => {
     if (it.type === "stamp" && owner(i) < 0) { colY = stamp(i, null, X, colY)[3] + 110; return; }
     if (AFTER.includes(it.type) || (anyBig && !isBig(it))) return;
     let [w, h] = it.w ? [it.w, it.h ?? 0] : SIZES[it.type] ?? [800, 0];
     if (it.type === "list" && !h) h = listHeight(it);   // its rows are written on the paper: it is as tall as they need
-    const e = place(it, i, { x: X, y: colY, w, h });
-    colY = Math.max(e ? e[3] : colY + (h || 300), stampsOf(i, e)) + 110;
+    const right = col2 && nBig++ % 2, y = right ? colY2 : colY;
+    const e = place(it, i, { x: X + (right ? col2 : 0), y, w, h }), next = Math.max(e ? e[3] : y + (h || 300), stampsOf(i, e)) + 110;
+    if (right) colY2 = next; else colY = next;
   });
   if (anyBig) {
     const sideX = Math.max(X, ...ext.filter(Boolean).map(e => e[2])) + 80;

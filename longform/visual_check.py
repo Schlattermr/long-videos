@@ -419,7 +419,7 @@ def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
     raw = [x for x in new.get("items") or [] if isinstance(x, dict)]
     # beside something else to look at, a photo with no picture goes (as on a first render: the Las Vegas
     # episode's repaired board wrote "the guest" alone, where a hotel guest's photo should have been)
-    others = any(x.get("type") not in ("photo", "note", "sticky", "quote", "stamp", "strike") for x in raw)
+    others = any(x.get("type") not in ("photo", *segments.NOTE_LIKE) for x in raw)
     for it in raw:
         if it.get("type") == "photo" and it.get("query") not in pool:
             if others:

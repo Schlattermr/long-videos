@@ -452,7 +452,7 @@ PANEL_ICONS = {
     "phone": ("phone", "mobile", "online", "digital", "email"),
     "ticket": ("ticket", "coupon", "voucher", "pass", "reward", "rewards"),
 }
-SPARSE_TYPES = {"note", "strike", "stamp"}
+SPARSE_TYPES = {"note", "strike", "stamp", "sticky"}
 
 
 def _panel_icon(text: str) -> str:
@@ -491,7 +491,7 @@ def _enrich_sparse(items: list, say: str, at: float) -> list:
     return [it for k, it in enumerate(out) if not (it.get("type") == "strike" and (it.get("target") in (None, notes[0]) and k == notes[0] + 1))]
 
 
-NOTE_LIKE = ("note", "sticky", "quote", "stamp", "strike")
+NOTE_LIKE = ("note", "sticky", "stamp", "strike")   # (a quote is a card of its own: something to look at)
 FIRST_WAIT = 1.5   # the first thing on a board or graphic beat is up by this many seconds into it
 MAX_WAIT = 2.5     # and the next never waits longer than this after the one before
 
@@ -563,7 +563,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                     q = {"type": "note", "text": it.get("caption") or it.get("fallback") or it.get("query", ""), "at": q["at"],
                          "_no_photo": True}
                 else:
-                    name = f"photos/{bid}-{i}.jpg"
+                    name = f"photos/{Path(m['file']).name}"   # (its own name: another photo here is another segment to render)
                     files[name] = ep.dir / m["file"]
                     q["src"] = "assets/" + name
                     if m.get("focus"):
@@ -1063,7 +1063,7 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
         node = {"id": n["id"], "label": n["label"], "role": n.get("role", ""), "icon": n.get("icon", ""), "at": late(n["_at"], 1.2)}
         m = media.get(f"{bid}:web:{n['id']}") if n.get("photo") else None
         if m:
-            name = f"photos/{bid}-{re.sub(r'[^A-Za-z0-9_-]', '_', n['id'])}.jpg"
+            name = f"photos/{Path(m['file']).name}"
             files[name] = str(ep.dir / m["file"])
             node["src"] = "assets/" + name
             if m.get("focus"):

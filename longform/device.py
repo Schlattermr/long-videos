@@ -186,7 +186,7 @@ def _values(text: str) -> list:
     """The amounts in a text ('$27 billion', '26.6B', '1.2 million') as numbers."""
     from .shots import _amount
     out = []
-    for m in re.finditer(r"\$?\d[\d,]*(?:\.\d+)?\s*(?:thousand|million|billion|trillion|[kmbt]\b)?", str(text or ""), re.I):
+    for m in re.finditer(r"\$?\d[\d,]*(?:\.\d+)?\s*(?:thousand|million|billion|trillion|[bmt]n\b|[kmbt]\b)?", str(text or ""), re.I):
         v = _amount(m.group(0).replace("$", ""))
         if v:
             out.append((float(v), m.start()))
