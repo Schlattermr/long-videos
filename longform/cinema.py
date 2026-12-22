@@ -8,7 +8,7 @@
   build      (the "blender" jobs; Blender on a GPU at Modal) per shot, short one-turn
              Claude calls driven from here (no long agent session, so nothing re-reads a growing
              transcript): one writes cinema/<shot>/build.py with blender/kit.py; this code renders
-             frames 1, middle and last; one call looks at them (and the reference) and answers OK or
+             seven frames from the first to the last; one call looks at them (and the reference) and answers OK or
              small SEARCH/REPLACE edits (at most CINEMA_FIX_ROUNDS times); then the shot is rendered
              and finished here into cinema/<shot>/clip.mp4. cinema/results.json keeps what each cost.
   splice     (finish) each delivered clip replaces its beats' picture in the rendered segments,
@@ -55,14 +55,14 @@ from .episode import Episode, beat_id
 
 KIT = ROOT / "blender"
 SKILL = Path(os.getenv("CINEMA_SKILL_DIR") or ROOT / "private" / "skills" / "cinema-skill")
-SHOTS = int(os.getenv("CINEMA_SHOTS", "8"))
-MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S", "6")), float(os.getenv("CINEMA_MAX_S", "12"))
+SHOTS = int(os.getenv("CINEMA_SHOTS") or 8)
+MIN_S, MAX_S = float(os.getenv("CINEMA_MIN_S") or 6), float(os.getenv("CINEMA_MAX_S") or 12)
 SHARE = min(float(os.getenv("CINEMA_SHARE") or 0), 0.9)
 OUTRO = (os.getenv("CINEMA_OUTRO") or "1").strip().lower() not in ("0", "false", "no", "off")
 # The cold open gets shots of its own (the opening sting and the spoken lines before the title), designed around
 # what the episode is about: the old 1.2 s cartoon-scene sting before the hook felt random.
 INTRO = (os.getenv("CINEMA_INTRO") or "1").strip().lower() not in ("0", "false", "no", "off")
-INTRO_MAX_S = float(os.getenv("CINEMA_INTRO_MAX_S", "24"))
+INTRO_MAX_S = float(os.getenv("CINEMA_INTRO_MAX_S") or 24)
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
 RENDER_CHUNK = 90   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
                     # and each one's PNGs come back from Modal in one piece; fewer, longer runs pay fewer start-ups
@@ -72,7 +72,7 @@ HERO_CHUNK = 30   # Cycles frames are slow: smaller chunks, spread over more GPU
 BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
 STARTED = time.time()
-MODEL = os.getenv("CINEMA_MODEL", "claude-sonnet-5-6")
+MODEL = os.getenv("CINEMA_MODEL") or "claude-sonnet-5-6"
 FIX_ROUNDS = int(os.getenv("CINEMA_FIX_ROUNDS") or 3)
 HISTORY = STATE / "cinema_history.json"
 
@@ -87,8 +87,8 @@ RULES = """THE SHOT
 - Never model a person, animal or hand: it looks childish. Show a silhouette, a shadow, a faceted statue, or what they
   leave behind (a desk, a coat, a signature). But where the narration has someone there (speaking at a podium, sitting
   in the chair) a dark silhouette stands in that place: an empty podium reads as nobody turning up.
-- Every logo, name, cover and document is an original design; no real logos or brands. Never draw a real coastline or
-  border from memory.
+- Every logo, cover and document is an original design, never a real one. A real company's or person's name that the
+  narration says may be written, in plain type (kit.text). Never draw a real coastline or border from memory.
 - Build small things big: a coin 20-50 cm across, a desk several metres wide. The kit's lights, bevels, focus and
   textures suit sets 1-20 m across, seen from a metre or more away.
 
@@ -136,12 +136,13 @@ TEXT AND FIGURES
 - All words are real 3D text (kit.text), never painted into an image. They sit on something solid with its own backing
   colour (a card, panel, sign, page), evenly lit: never floating in open air, in a light beam or haze thick enough to pale it, or on a glossy face.
 - Every third frame is measured while a text is shown, and a shot that fails is not used: wholly inside the frame (4%
-  margin), nothing in front of it, letters at least 40 px high, at least 3:1 contrast with what is behind it, turned
+  margin), nothing in front of it, letters at least 38 px high, at least 3:1 contrast with what is behind it, turned
   at most 35 degrees. Aim well past that: within 20 degrees for the whole move, a line at least a twentieth of the
   frame's height, a key figure a tenth.
 - Bring text on and off only by scaling it (kit.pop), never by fading its material or the light on it.
 - Fonts by role: interface "ui"; titles "title" with "heavy" beneath; figures "heavy"; documents "type"; handwriting "hand".
-- Callouts are kit.callout: a thin white leader line to a small card with a bold line over a lighter one. Floating displays are real
+- Callouts are kit.callout: a thin white leader line to a small card with a bold line over a lighter one. The lighter
+  line is 0.6 of `size`: make `size` at least a fifteenth of the frame's height where the card is, or it is too small. Floating displays are real
   panels at different depths, square to the camera.
 - Charts: heights and lengths computed in code from the numbers, from a zero baseline, seen nearly square-on, labels on the
   data. The part the narration is about is in a strong accent colour; never white on white or pale on pale."""
@@ -166,10 +167,11 @@ def image_budget(shots: int) -> int:
 # ---------------------------------------------------------------- plan (cloud)
 
 # Recipes the planner is never offered, because the house rules or the build rule them out: a person, animal or hand model
-# is needed, a real map (the episode's own map graphic does those), a real logo, or it is a mood or a title card and shows no line.
+# is needed, a real map (the episode's own map graphic does those), a real logo, a real photograph or film clip (none
+# reaches Blender), or it is a mood or a title card and shows no line.
 NOT_OFFERED = ("astronaut", "puppet master", "detective hud", "maze searchers", "statue price band", "shark x-ray", "globe",
                "map route trace", "map scan", "war room table", "logo reveal", "lower third", "rendering a set",
-               "abstract loop", "shattered glass")
+               "abstract loop", "shattered glass", "photo parallax", "retro tv")
 
 
 def _recipes() -> list:
@@ -185,6 +187,22 @@ def _recipes() -> list:
     return out
 
 
+def _recipe_name(said) -> str:
+    """The menu's full name for the recipe a plan borrows from: Claude shortens it ("Case File" for "Case File: desk and
+    page reveal") or adds the file it is in, and the builder then never got the recipe. "none" when it is not one."""
+    short = lambda n: re.split(r"[:(]", str(n or "").lower())[0].strip()   # noqa: E731
+    return next((r[0] for r in _recipes() if short(said) and short(r[0]) == short(said)), "none")
+
+
+def _shots_in(reply) -> list:
+    """The shots of a design reply, whichever way Claude wrapped them: {"shots": [...]}, a bare list, or one shot alone."""
+    if isinstance(reply, dict):
+        reply = reply.get("shots") or ([reply] if reply.get("brief") else [])
+    if isinstance(reply, dict):   # {"shots": {"1": {...}}}, or {"shots": {one shot}}
+        reply = [reply] if reply.get("brief") else list(reply.values())
+    return [s if isinstance(s, dict) else {} for s in reply] if isinstance(reply, list) else []
+
+
 def _design(ep: Episode) -> str:
     """What every shot's designer is told, so a brief never asks for what the builder's RULES forbid."""
     look = _palette(ep)
@@ -193,8 +211,8 @@ def _design(ep: Episode) -> str:
 """ if look else "")
             + """- Never ask for these, the builder may not make them: flickering, strobing or sweeping light (one slow change over a
   second or more is fine); numbers that count up (a figure appears as its final value); text that fades in, floats
-  without a solid card, sign or page behind it, or sits behind glass; real maps, coastlines or logos; a camera that
-  passes through or behind something.""")
+  without a solid card, sign or page behind it, or sits behind glass; real maps, coastlines or logos; real photographs
+  or film clips (there are no image files to use); a camera that passes through or behind something.""")
 
 
 def _eligible(ep: Episode, intro: bool = False) -> list:
@@ -266,7 +284,12 @@ def plan(ep: Episode) -> dict:
         return ep.load("cinema/plan.json")
     n = target(ep)
     first = _intro(ep) if INTRO else []
-    out = _plan_story(ep, n, intro=bool(first)) if n > 0 else {"shots": [], "model": MODEL, "target": 0}
+    out = {"shots": [], "model": MODEL, "target": n}
+    try:
+        if n > 0:
+            out = _plan_story(ep, n, intro=bool(first))
+    except Exception as e:   # the opening's and the outro's shots don't depend on it
+        print(f"Cinema: the story's shots could not be planned ({str(e)[:160]})", flush=True)
     if first:
         end = first[-1]["start"] + first[-1]["frames"] / FPS
         out["shots"] = first + [s for s in out["shots"] if s["start"] >= end - 1e-3]
@@ -280,7 +303,7 @@ def plan(ep: Episode) -> dict:
     return out
 
 
-INTRO_SHOTS = int(os.getenv("CINEMA_INTRO_SHOTS", "3"))
+INTRO_SHOTS = int(os.getenv("CINEMA_INTRO_SHOTS") or 3)
 
 
 def _intro_groups(run: list, n: int) -> list:
@@ -371,13 +394,13 @@ Shots already used on this channel (make these clearly different in set and look
 Reply with JSON only: {{"shots": [{{"title": "a few words naming the shot", "brief": "80-150 words: what is in frame and where; every piece of on-screen text in quotes; each move with its timing in seconds; the lighting; the finish", "frame_prompt": "an image-model prompt painting the shot's hero moment as a cinematic reference frame: composition, light, materials, palette; no text, letters, numbers or logos", "set": "the set and hero object in a few words", "move": "the camera move"}}]}} with exactly {len(groups)} shots, in order."""
     llm.STAGE["name"] = "cinema intro"
     try:
-        got = llm.ask_json(system, user, max_tokens=2000 + 1200 * len(groups)).get("shots") or []
+        got = _shots_in(llm.ask_json(system, user, max_tokens=2000 + 1200 * len(groups)))
     except Exception as e:
         print(f"Cinema: the cold open's shots failed ({str(e)[:160]}); it keeps its board", flush=True)
         return []
     out = []
     for k, (g, say) in enumerate(zip(groups, says)):
-        r = got[k] if k < len(got) and isinstance(got[k], dict) else {}
+        r = got[k] if k < len(got) else {}
         if not str(r.get("brief") or "").strip():
             continue   # that line keeps its board
         out.append({"id": f"intro{k + 1}", "beats": [t["id"] for _, t in g], "start": g[0][1]["start"],
@@ -428,7 +451,7 @@ Shots already used on this channel (make this one clearly different in set and l
 Reply with JSON only: {{"title": "a few words naming the shot", "brief": "80-150 words: what is in frame and where; every piece of on-screen text in quotes; each move with its timing in seconds; the lighting; the finish", "frame_prompt": "an image-model prompt painting the final end-card moment as a cinematic reference frame: composition, light, materials, palette; no text, letters, numbers or logos", "set": "the set and hero object in a few words", "move": "the camera move"}}"""
     llm.STAGE["name"] = "cinema outro"
     try:
-        r = llm.ask_json(system, user, max_tokens=3000)
+        r = (_shots_in(llm.ask_json(system, user, max_tokens=3000)) or [{}])[0]
         brief = str(r.get("brief") or "").strip()
     except Exception as e:
         print(f"Cinema: the outro's design failed ({str(e)[:160]}); using a plain closing shot", flush=True)
@@ -470,6 +493,9 @@ def _plan_story(ep: Episode, n: int, intro: bool = False) -> dict:
     """The shots for the story's own stretches of narration (one Claude call, one repair round)."""
     from . import llm
     beats = _eligible(ep, intro)
+    if not any(b["ok"] for b in beats):
+        print("Cinema: no line of the story can carry a 3D shot", flush=True)
+        return {"shots": [], "model": MODEL, "target": n}
     max_move = max(2, -(-n // len(MOVES)) + 1)
     moves = ", ".join(MOVES)
     script = ep.load("script.json")
@@ -553,7 +579,7 @@ Reply with JSON only: {{"shots": [{{"beats": [...], "title": "...", "brief": "..
     llm.STAGE["name"] = "cinema plan"
     budget = min(4000 + 500 * n, 64000)   # each shot's brief and frame prompt are ~350-450 tokens
     reply = llm.ask_json(system, user, max_tokens=budget)
-    raw = [s for s in reply.get("shots") or [] if isinstance(s, dict)]
+    raw = [s for s in _shots_in(reply) if s]
     clashes = _clashes(raw, max_move)
     if clashes:   # one repair round: rewrite only the shots that repeat another
         print(f"Cinema: {len(clashes)} planned shots too alike; asking for new designs", flush=True)
@@ -569,14 +595,14 @@ light and move. Keep the rules of the original request:
 
 Reply with JSON only: {{"shots": [{{"index": <number>, "beats": [...], "title": "...", "brief": "...", "frame_prompt": "...", "recipe": "...", "set": "...", "move": "..."}}]}}"""
         try:
-            fix = llm.ask_json(system, ask, max_tokens=min(4000 + 500 * len(clashes), 64000)).get("shots") or []
+            fix = _shots_in(llm.ask_json(system, ask, max_tokens=min(4000 + 500 * len(clashes), 64000)))
         except Exception as e:   # the shots that are fine stay: a failed repair threw the whole plan away
             print(f"Cinema: the redesign failed ({str(e)[:160]})", flush=True)
             fix = []
         for s in fix:
-            k = s.get("index") if isinstance(s, dict) else None
-            if isinstance(k, int) and k in clashes:
-                raw[k] = s
+            k = str(s.get("index", "")).strip()
+            if k.isdigit() and int(k) in clashes:   # (its beats stay, as asked, whether or not the reply repeats them)
+                raw[int(k)] = {**raw[int(k)], **s, "beats": raw[int(k)].get("beats")}
         left = _clashes(raw, max_move)
         if left:
             print(f"Cinema: {len(left)} shots still alike after the repair; dropping them", flush=True)
@@ -594,7 +620,7 @@ def _validate(shots: list, beats: list, n: int) -> list:
     taken, out = set(), []
     for s in shots:
         ids = s.get("beats") or []
-        ids = [str(i) for i in (ids if isinstance(ids, list) else [ids]) if str(i) in pos]
+        ids = [str(i) for i in (ids if isinstance(ids, list) else re.split(r"[\s,]+", str(ids))) if str(i) in pos]
         if not ids:
             continue
         ks = sorted(pos[i] for i in ids)
@@ -607,9 +633,9 @@ def _validate(shots: list, beats: list, n: int) -> list:
             continue
         taken |= {b["id"] for b in run}
         out.append({"beats": [b["id"] for b in run], "start": run[0]["start"], "frames": sum(b["frames"] for b in run),
-                    "say": " ".join(b["say"] for b in run), "title": str(s.get("title", ""))[:80],
-                    "brief": str(s["brief"]), "frame_prompt": str(s.get("frame_prompt", "")), "recipe": str(s.get("recipe", "")),
-                    "set": str(s.get("set", ""))[:120], "move": str(s.get("move", "")).strip().lower()[:40]})
+                    "say": " ".join(b["say"] for b in run), "title": str(s.get("title") or "")[:80],
+                    "brief": str(s["brief"]), "frame_prompt": str(s.get("frame_prompt") or ""), "recipe": _recipe_name(s.get("recipe")),
+                    "set": str(s.get("set") or "")[:120], "move": str(s.get("move") or "").strip().lower()[:40]})
     out.sort(key=lambda s: s["start"])
     for k, s in enumerate(out[:n]):
         s["id"] = f"s{k + 1:02d}"
@@ -633,7 +659,8 @@ def references(ep: Episode):
             print(f"Cinema: image budget ({budget}) reached; {s['id']} has no reference frame", flush=True)
             continue
         try:
-            imagegen.generate(s["frame_prompt"] + ". Cinematic film still, 16:9, " + imagegen.NEVER, out)
+            # (cut at 1,700 characters: the model takes 2,048, and a long prompt pushed the "no text" ending past them)
+            imagegen.generate(s["frame_prompt"][:1700] + ". Cinematic film still, 16:9, " + imagegen.NEVER, out)
             used += 1
         except Exception as e:
             print(f"Cinema: no reference frame for {s['id']} ({str(e)[:160]})", flush=True)
@@ -704,7 +731,8 @@ def _word_frames(ep: Episode, s: dict) -> str:
         for w, at in (timing.get(bid) or {}).get("words") or []:
             if bid in starts:
                 f = round((starts[bid] + at - s["start"]) * FPS) + 1
-                if 1 <= f <= s["frames"]:
+                w = str(w).rstrip(",")   # ("third," broke this list where it is read back: one word in twenty was lost)
+                if w and 1 <= f <= s["frames"]:
                     out.append(f"{w} {f}")
     return ", ".join(out)
 
@@ -723,7 +751,8 @@ def _palette(ep: Episode) -> str:
     if lk.get("tint"):
         bits.append(f"light tint {lk['tint']}")
     if lk.get("accent"):
-        bits.append(f"accent {lk['accent']}")
+        # (one accent can't stand out from both a pale and a dark ground at the 3:1 the text check asks for)
+        bits.append(f"accent {lk['accent']} on a pale card or surface, {lk['accent_dark']} on a dark one")
     return f"'{lk['name']}': " + "; ".join(bits)
 
 
@@ -741,7 +770,8 @@ BRIEF
 WHEN EACH WORD IS SAID (word, then the frame of this shot):
 {words}
 Bring each piece of text on as its words are said (up to half a second before, never seconds early), so the
-viewer reads what they hear; anything the narration doesn't say comes on in the first second.""" if words else ""}
+viewer reads what they hear; anything the narration doesn't say comes on in the first second. A text whose words
+are said in the last second comes on by frame {max(1, frames - FPS)}, so it has settled before the cut.""" if words else ""}
 {f"""
 THE CHANNEL'S LOOK for this episode: {palette}. These colours win over the brief's, the reference's and the recipe's, so the 3D shots cut
 with the rest of the episode (paper cards, the investigation board, stylised scenes):
@@ -752,7 +782,7 @@ with the rest of the episode (paper cards, the investigation board, stylised sce
   kit.done's warmth near 0.""" if palette else ""}
 
 {f"REFERENCE: {ref} is the agreed look (made by an image model, so it has no text). Read it, then match its composition and light, add the brief's text yourself, and leave out anything in it the house rules forbid." if ref.exists() else "No reference image: build to the brief."}
-{f"PHOTOS: the episode's photos are in {ep.dir / 'media'}, if the brief needs a real photo on a print or screen (kit.image_plane / kit.sheet(image=...))." if (ep.dir / 'media').exists() else ""}
+There are no photos or other image files to load: a picture in the brief is modelled, or a print with a few simple shapes on it.
 {"RECIPE IT BORROWS FROM (written for Cycles and 4K: take its structure and its warnings only. Skip its render settings, files, supplied models, saving and approval steps, and anything the house rules forbid, such as flicker or counting numbers)" + chr(10) + recipe if recipe else ""}"""
 
 
@@ -824,19 +854,41 @@ idea with fewer objects, the subject in the open, and a camera path that starts 
 
 
 def _code(text: str) -> str:
-    m = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
+    m = re.findall(r"```[ \t]*(?:python|py)?[ \t]*\n(.*?)```", text, re.S | re.I)
+    if not m:   # a whole script sent without its fence, or with only the opening one
+        m = re.findall(r"^(?:import|from) .*^kit\.done\([^\n]*", text, re.S | re.M)
     return max(m, key=len).strip() + "\n" if m else ""
 
 
+def _compiles(script: str) -> bool:
+    try:
+        compile(script, "build.py", "exec")
+        return True
+    except (SyntaxError, ValueError):
+        return False
+
+
 def _apply_edits(script: str, text: str) -> str | None:
-    """Apply SEARCH/REPLACE blocks; None if a block's SEARCH text isn't in the script exactly once
-    (a full script in a code block is taken as a rewrite)."""
-    blocks = re.findall(r"<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n?>>>>>>> REPLACE", text, re.S)
+    """Apply SEARCH/REPLACE blocks; None if a block's SEARCH text isn't in the script exactly once, a block is
+    malformed, or the edits break the script's syntax (a full script in a code block is taken as a rewrite)."""
+    text = text.replace("\r\n", "\n")
+    blocks = re.findall(r"<<<<<<< SEARCH[ \t]*\n(.*?)\n=======[ \t]*\n(.*?)\n?>>>>>>> REPLACE", text, re.S)
+    if len(blocks) != len(re.findall(r"^<<<<<<<", text, re.M)):
+        return None   # (never half of the edits, nor the markers themselves as the script)
     if not blocks:
-        return _code(text) or None
+        new = _code(text)
+        return None if "kit.done(" in script and "kit.done(" not in new else new or None   # (a snippet is not the script)
+    was = script
     for old, new in blocks:
-        if script.count(old) == 1:
-            script = script.replace(old, new)
+        at = script.find(old)
+        before, after = script[:at], script[at + len(old):]
+        lead = before[before.rfind("\n") + 1:]
+        # found once, and not inside a longer word or number ("power=30" in "power=300")
+        if script.count(old) == 1 and not (re.search(r"\w$", before) and re.match(r"\w", old)
+                                           or re.search(r"\w$", old) and re.match(r"\w", after)):
+            if lead and not lead.strip() and not all(x.startswith(lead) for x in new.split("\n")[1:] if x.strip()):
+                new = new.replace("\n", "\n" + lead)   # copied without its indent: every line of the new text gets it
+            script = before + new + after
             continue
         # the same lines but for spaces at their ends or blank lines around them
         have, want = script.split("\n"), [x.rstrip() for x in old.strip("\n").split("\n")]
@@ -844,7 +896,7 @@ def _apply_edits(script: str, text: str) -> str | None:
         if len(at) != 1 or not any(want):
             return None
         script = "\n".join(have[:at[0]] + new.strip("\n").split("\n") + have[at[0] + len(want):])
-    return script
+    return script if _compiles(script) or not _compiles(was) else None
 
 
 # Each Blender run gets its own GPU at Modal, CINEMA_GPUS at once.
@@ -1468,7 +1520,7 @@ def _ask(prompt: str, cwd: Path, images: bool) -> dict:
     sp.write_text(_system(), encoding="utf-8")
     cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json", "--model", MODEL,
            "--system-prompt-file", str(sp), "--tools", "Read", "--allowedTools", "Read",
-           "--max-turns", "4" if images else "2", "--no-session-persistence", "--strict-mcp-config"]
+           "--max-turns", "6" if images else "4", "--no-session-persistence", "--strict-mcp-config"]
     try:
         r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=1800,
                            encoding="utf-8", errors="replace")
@@ -1829,7 +1881,7 @@ def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: 
             time.sleep(1800)
             continue
         if res.get("is_error"):
-            print(f"  Claude call failed: {str(res.get('result', ''))[:300]}", flush=True)
+            print(f"  Claude call failed: {str(res.get('result') or res.get('subtype') or '')[:300]}", flush=True)
             return None
         return str(res.get("result") or "")
 
@@ -2266,7 +2318,11 @@ def remember(ep: Episode):
     if not shots:
         return
     hist = json.loads(HISTORY.read_text()) if HISTORY.exists() else []
-    hist = [h for h in hist if h["episode"] != ep.slug] + [{"episode": ep.slug, "shots": shots}]
+    # an episode made again (a new slug, the same title) replaces its earlier copy, as in episodes.json: three copies of
+    # one story filled half of the six episodes the next plan is told to stay away from
+    title = str(ep.load("script.json").get("title") or "") if ep.has("script.json") else ""
+    hist = [h for h in hist if h["episode"] != ep.slug and not (title and h.get("title") == title)]
+    hist.append({"episode": ep.slug, "title": title, "shots": shots})
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     HISTORY.write_text(json.dumps(hist, indent=1, ensure_ascii=False))
 
