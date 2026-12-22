@@ -1,5 +1,5 @@
-"""Sound design, from recordings only (assets/sfx/<effect>/, several files per folder take turns
-so a sound doesn't repeat): a whoosh on a whip pan, a paper slap when something lands, a stamp
+"""Sound design, from recordings only (config.SFX_DIRS: assets/sfx/<effect>/ and the private repository's
+sfx/<effect>/; several files per folder take turns so a sound doesn't repeat): a whoosh on a whip pan, a paper slap when something lands, a stamp
 thud, a pen scratch when handwriting appears, a pin for photos, an impact for chapter cards,
 typewriter keys for timelines, a till for money, a click when a note or label pops up, and a
 camera flash when a photo flashes onto the board. An effect with no recordings plays nothing.
@@ -27,14 +27,12 @@ MAX_FOR = {"flash": 0.45}   # a camera flash is a click and a short tail: its lo
 
 
 def _recorded() -> dict:
-    """{effect: [samples, ...]} from assets/sfx/<effect>/*.wav|mp3|ogg|flac, peak-normalised to
+    """{effect: [samples, ...]} from <effect>/*.wav|mp3|ogg|flac in config.SFX_DIRS, peak-normalised to
     the effect's level. Several files in one folder are used in turn, so a sound doesn't repeat."""
     import subprocess
-    from .config import SFX_DIR
+    from .config import SFX_DIRS
     out = {}
-    if not SFX_DIR.exists():
-        return out
-    for folder in sorted(p for p in SFX_DIR.iterdir() if p.is_dir()):
+    for folder in sorted(p for d in SFX_DIRS if d.is_dir() for p in d.iterdir() if p.is_dir()):
         clips = []
         for f in sorted(folder.iterdir()):
             if f.suffix.lower() not in (".wav", ".mp3", ".ogg", ".flac"):
@@ -51,7 +49,11 @@ def _recorded() -> dict:
             x[-fade:] *= np.linspace(1, 0, fade)
             clips.append(x / (np.max(np.abs(x)) or 1) * LEVEL.get(folder.name, .25))
         if clips:
-            out[folder.name] = clips
+            out[folder.name] = out.get(folder.name, []) + clips
+    missing = sorted(set(LEVEL) - set(out))
+    if missing:
+        print(f"::warning::No recordings for these sound effects, so they stay silent: {', '.join(missing)} (most are kept in "
+              "the private repository's sfx/ folder)", flush=True)
     return out
 
 

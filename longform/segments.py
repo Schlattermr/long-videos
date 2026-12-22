@@ -1577,7 +1577,7 @@ def last_frame(mp4: Path, png: Path) -> Path:
     return png
 
 
-# Which effect each overlay or board item makes (sound.py plays the recordings in assets/sfx/<effect>/;
+# Which effect each overlay or board item makes (sound.py plays the recordings in config.SFX_DIRS;
 # an effect with no recordings is silent).
 SCENE_SFX = {"tag": "slap", "counter": "slap", "label": "click", "sticky": "click", "checklist": "click", "title": "impact",
              "stamp": "stamp"}

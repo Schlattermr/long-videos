@@ -1,6 +1,6 @@
 # Sound effects
 
-Every sound effect in the videos comes from here (nothing is synthesized). One folder per effect; put one or more files in it (wav, mp3, ogg or flac). Several files take turns, so a sound doesn't repeat. Each is cut to 2.5 seconds (a camera flash to 0.45) and levelled automatically. An effect whose folder is empty or missing plays nothing.
+Every sound effect in the videos is a recording (nothing is synthesized). The ones that may be shared are here; the rest are in `sfx/` in the private repository, laid out the same way, and both are used. One folder per effect; put one or more files in it (wav, mp3, ogg or flac). Several files take turns, so a sound doesn't repeat. Each is cut to 2.5 seconds (a camera flash to 0.45) and levelled automatically. An effect whose folder is empty or missing plays nothing.
 
 Effects are accents: the pipeline keeps them apart (each kind has a minimum gap, and no two play within 0.8 s), so a video has roughly one every 5 seconds.
 
@@ -19,4 +19,4 @@ Effects are accents: the pipeline keeps them apart (each kind has a minimum gap,
 
 `click/` and `flash/` are cut from two Pixabay sounds (a mouse click, a camera flash): the click split into its press and release plus a slightly higher press, the flash trimmed to the shutter and its tail, filtered and a slightly lower copy added.
 
-This repository is public, so only add sounds you may redistribute: CC0 / public domain (e.g. Freesound filtered to CC0) or the Pixabay Content License. Not YouTube Audio Library sounds, whose terms don't allow sharing the files.
+This repository is public, so here only add sounds you may redistribute: CC0 / public domain (e.g. Freesound filtered to CC0) or the Pixabay Content License. Not YouTube Audio Library sounds, whose terms don't allow sharing the files.

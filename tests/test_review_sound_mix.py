@@ -11,9 +11,9 @@ SR = 48000
 
 @pytest.fixture(scope="module", autouse=True)
 def lib():
-    global render, segments, sound, MUSIC, MUSIC_MOODS, SFX_DIR
+    global render, segments, sound, MUSIC, MUSIC_MOODS, SFX_DIRS
     from longform import render, segments, sound
-    from longform.config import MUSIC, MUSIC_MOODS, SFX_DIR
+    from longform.config import MUSIC, MUSIC_MOODS, SFX_DIRS
 
 
 class FakeEpisode:
@@ -182,8 +182,21 @@ def test_every_effect_the_code_plays_has_recordings_and_a_level():
     src = Path(segments.__file__).read_text()
     body = src[src.index("def sound_events"):src.index("FADE_IN, FADE_OUT")]
     used = set(segments.SCENE_SFX.values()) | set(segments.BOARD_SFX.values()) | {k for k in sound.LEVEL if re.search(f'"{k}"', body)}
-    folders = {p.name for p in SFX_DIR.iterdir() if p.is_dir() and any(p.iterdir())}
-    assert used <= folders == set(sound.LEVEL) == set(segments.KIND_GAP) == set(segments.PRIORITY) == set(variety.sfx_palette("x")["gain"])
+    assert used <= set(sound.LEVEL) == set(segments.KIND_GAP) == set(segments.PRIORITY) == set(variety.sfx_palette("x")["gain"])
+
+
+def test_public_and_private_recordings_are_both_played_and_a_missing_one_is_named(tmp_path, monkeypatch, capsys):
+    import shutil
+    from longform import config
+    public = SFX_DIRS[0]
+    assert {p.name for p in public.iterdir() if p.is_dir()} == {"click", "flash"}   # only what may be shared publicly
+    shutil.copytree(public / "click", tmp_path / "click")
+    shutil.copytree(public / "click", tmp_path / "stamp")
+    monkeypatch.setattr(config, "SFX_DIRS", (public, tmp_path))
+    got = sound._recorded()
+    assert (len(got["click"]), len(got["stamp"]), len(got["flash"])) == (6, 3, 2)
+    said = capsys.readouterr().out
+    assert "whoosh" in said and "stamp" not in said
 
 
 # ---------------------------------------------------------------- captions

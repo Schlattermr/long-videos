@@ -8,7 +8,9 @@ EPISODES = Path(os.getenv("EPISODES_DIR") or ROOT / "episodes")
 STATE = Path(os.getenv("STATE_DIR") or ROOT / "state")   # episode history; CI keeps it in the private repository
 SCENES = ROOT / "scenes"
 MUSIC = ROOT / "assets" / "music"
-SFX_DIR = ROOT / "assets" / "sfx"   # optional recorded sound effects, one folder per effect (sound.py)
+# Recorded sound effects, one folder per effect (sound.py): the ones that may be shared publicly, and the rest, kept beside
+# the episode history in the private repository.
+SFX_DIRS = (ROOT / "assets" / "sfx", STATE.parent / "sfx")
 
 # Claude: the writer and fact-checker, and a cheaper model for simple jobs (choosing photos).
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL") or "claude-sonnet-5-6"
