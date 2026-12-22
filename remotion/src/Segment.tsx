@@ -881,11 +881,13 @@ const stage = (shot: ShotSpec, t: number) => {
 		if (top) { pos = onTable(PLANS[shot.set], [top[0], top[1]], p.type, onTables); return {...p, pos, y: top[2]}; }
 		// something big on the floor (boxes, a cart, a server rack) is never where someone stands or walks:
 		// it moves aside to the nearest clear spot (not into the furniture), not into them
-		const size = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1), r = size / 2 + .3, plan = PLANS[shot.set];
+		const size = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1), r = size / 2 + .3, room = PLANS[shot.set];
+		// (out of doors it may go beyond where people walk: a plane by the terminal's window goes out on the apron)
+		const plan = room && !set.bounds ? {...room, bounds: [-99, 99, -99, 99] as Plan['bounds']} : room;
 		const free = (q: V2) => castBeat.every((c) => Math.hypot(c[0] - q[0], c[1] - q[1]) >= r);
 		const inFurniture = (q: V2) => !!plan && !clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6));
 		if (!TABLETOP.has(p.type) && (!free(pos) || inFurniture(pos))) {   // (nor half inside a shelf: episode 7's box)
-			search: for (let d = .1; d <= 3; d += .1) for (let k = 0; k < 24; k++) {
+			search: for (let d = .1; d <= 3 + size / 2; d += .1) for (let k = 0; k < 24; k++) {
 				const q: V2 = [pos[0] + Math.cos(k / 24 * Math.PI * 2) * d, pos[1] + Math.sin(k / 24 * Math.PI * 2) * d];
 				if (free(q) && (!plan || clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6)))) { pos = q; break search; }
 			}

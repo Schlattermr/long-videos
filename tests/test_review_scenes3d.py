@@ -138,6 +138,13 @@ def test_cameras_keep_their_subjects_in_frame_and_never_jolt(renderer):
     assert not bad, bad[:10]
 
 
+def test_a_big_prop_never_stands_in_the_cast(renderer):
+    shot = {"start": 0, "end": 3, "set": "airport", "camera": {"preset": "wide"}, "actors": [{"id": "a", "mark": "window"}],
+            "props": [{"type": "plane", "at": "window", "dx": 0, "dz": -1.2, "scale": 1.4}]}
+    (x, z), (px, pz) = renderer("const g = m.stage(m.prepare(x), 1); return [g.spots.a, g.props[0].pos]", shot)
+    assert ((x - px) ** 2 + (z - pz) ** 2) ** .5 >= 2.8   # its wing went through whoever stood at the window
+
+
 # ---- papers
 
 def paper(**k):

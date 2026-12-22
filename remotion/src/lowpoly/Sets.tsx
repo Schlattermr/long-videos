@@ -114,13 +114,16 @@ export const SKY: Record<string, string> = {day: '#a9d3f0', dusk: '#f2a65a', nig
 // warm: a room indoors. At night a room is lit by its own lamps, not the moon: it keeps nearly its day
 // light, warmer (night is what the windows show). Lit like outdoors, the Las Vegas episode's office at
 // night was a dark purple room with a black figure against the window.
-export const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({time = 'day', k = 1, warm}) => {
+// Outdoors at night the cast stand under a lamp on the camera's side of the street (people: false where there are
+// none): by the moon alone every face was near black.
+export const Light: React.FC<{time?: string; k?: number; warm?: boolean; people?: boolean}> = ({time = 'day', k = 1, warm, people = true}) => {
 	const moon = time === 'night' && !warm, lamps = !!warm && (time === 'night' || time === 'evening');
 	return (
 		<>
 			<hemisphereLight args={[moon ? '#6f80c9' : lamps ? '#ffe2bd' : warm ? '#fff1dc' : '#eef3ff', moon ? '#1b1530' : '#3b3450', (moon ? 1.1 : lamps ? .9 : .95) * k]} />
 			<directionalLight position={[3, 7, 5]} intensity={(moon ? .8 : lamps ? 1.1 : 1.3) * k} color={moon ? '#aab8ff' : lamps ? '#ffd9a8' : time === 'dusk' ? '#ffcc99' : '#fff4e0'}
 				castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-.0004} shadow-normalBias={.02} shadow-camera-left={-8} shadow-camera-right={8} shadow-camera-top={8} shadow-camera-bottom={-8} />
+			{moon && people ? <pointLight position={[0, 3, 3.6]} intensity={14} distance={9} color="#ffdcb4" /> : null}
 		</>
 	);
 };
@@ -665,7 +668,7 @@ const City: SetDef['C'] = ({o, t}) => {
 		<group>
 			<Bg c={SKY[time]} />
 			<Fog c={SKY[time]} near={22} far={70} />
-			<Light time={time} />
+			<Light time={time} people={false} />
 			{night ? <hemisphereLight args={['#8fa2e0', '#3a3050', .9]} /> : null}
 			<Floor c={night ? '#2a2f42' : '#55595f'} s={140} />
 			{/* the streets' centre lines */}

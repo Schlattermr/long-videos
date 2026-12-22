@@ -313,7 +313,7 @@ const Interrogation: SetDef['C'] = ({o, t}) => {
 			<D.Cy r={.01} h={1.0} p={[0, -.5, 0]} c="#111" n={6} />
 			<mesh position={[0, -1.1, 0]} material={flat('#2a2e38')}><coneGeometry args={[.32, .3, 16, 1, true]} /></mesh>
 			<mesh position={[0, -1.2, 0]} material={glow('#fff3d0')}><sphereGeometry args={[.06, 10, 8]} /></mesh>
-			<spotLight target={under} position={[0, -1.15, 0]} angle={1.0} penumbra={.5} intensity={20 * (.96 + .04 * Math.sin(t * 40))} distance={6} castShadow />
+			<spotLight target={under} position={[0, -1.15, 0]} angle={1.0} penumbra={.5} intensity={15 * (.96 + .04 * Math.sin(t * 40))} distance={6} castShadow />
 		</group>
 		{/* a soft light from the camera's side: whoever stands outside the lamp's cone was a black shape */}
 		<pointLight position={[.4, 2.4, 3]} intensity={13} distance={8} color="#c9d4ee" />
