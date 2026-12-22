@@ -36,7 +36,7 @@ board and 40% graphics (each where the story has that shape; vary the kinds), mo
 beats of the same kind (consecutive beats of one kind become one continuous segment; the graphics
 share one).
 
-Variety matters: 14 minutes of the same look gets dull. Vary the rhythm (a short run of graphics,
+Variety matters: a whole episode of the same look gets dull. Vary the rhythm (a short run of graphics,
 then a long run of board evidence, a scene where people act; never a strict alternating pattern),
 mix the board's item types (not always a note beside a number) and the graphic kinds, and give each
 scene a different set and camera (many different sets across the episode). Real photos make it feel like a documentary: about half the

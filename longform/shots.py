@@ -163,6 +163,18 @@ def _worded(q: dict, text: str) -> str:
     return text if v.lower() in text.lower() else f"{v} {text}".strip()
 
 
+def _year(q: dict) -> str:
+    """A number that is plainly a year or a decade ("mid-2010s", "since 1984", a bare 1995 with nothing it counts), as
+    its text; '' for any other. A number card counts up and puts a comma in it ("1,990s")."""
+    v, pre, suf = q.get("value"), str(q.get("prefix") or ""), str(q.get("suffix") or "").strip()
+    if type(v) is not int or not 1700 <= v <= 2099 or suf not in ("", "s", "'s", "’s"):
+        return ""
+    when = re.fullmatch(r"(?:in|by|since|until|from|early|mid|late|circa|c\.)[\s-]*", pre.strip(), re.I)
+    if not (suf or when or not (pre.strip() or str(q.get("label") or q.get("text") or "").strip())) or (pre.strip() and not when):
+        return ""
+    return f"{pre}{v}{suf}"
+
+
 def _list(xs) -> list:
     return xs if isinstance(xs, list) else []
 
@@ -216,6 +228,9 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
     if t == "number" and not _number(it):
         notes.append(f"number {it.get('value')!r} has no digits: shown as a note")
         it = {"type": "note", "text": _worded(it, it.get("label"))}
+    elif t == "number" and _year(it):
+        notes.append(f"number {_year(it)!r} is a year: shown as a note")
+        it = {"type": "note", "text": f"{_year(it)}: {it['label']}" if it.get("label") else _year(it)}
     elif t == "dots":
         for k in ("count", "to"):
             if k in it and not _number(it, k):
@@ -485,6 +500,9 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
                 p["type"] = _closest(p.get("type"), OVERLAY_TYPES, "label")
             if p["type"] in ("tag", "counter") and not _number(p):   # no number to show: a label
                 p = {"type": "label", "text": _worded(p, p.get("text") or p.get("label")), "place": p.get("place", "bottom_left"),
+                     **{x: p[x] for x in ("on", "at", "until") if x in p}}
+            elif p["type"] in ("tag", "counter") and _year(p):   # (a counter down the years would put a comma in them)
+                p = {"type": "label", "text": f"{_year(p)}: {p['text']}" if p.get("text") else _year(p), "place": p.get("place", "bottom_left"),
                      **{x: p[x] for x in ("on", "at", "until") if x in p}}
             if p["type"] == "counter" and "from" in p and not _number(p, "from"):
                 p.pop("from")

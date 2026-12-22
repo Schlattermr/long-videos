@@ -36,9 +36,16 @@ def test_a_blank_prefix_or_suffix_does_not_cost_a_number_its_size():
 
 
 def test_a_hyphen_in_a_word_is_not_a_minus():
-    n = item(type="number", value="mid-2010s", label="the peak")
-    assert (n["prefix"], n["value"], n["suffix"]) == ("mid-", 2010, "s")
+    n = item(type="number", value="COVID-19", label="hits")
+    assert (n["prefix"], n["value"]) == ("COVID-", 19)
     assert item(type="number", value="-$125M")["value"] == -125
+
+
+def test_a_year_is_not_counted_up_with_a_comma():
+    assert item(type="number", value="mid-2010s", label="the peak") == {"type": "note", "text": "mid-2010s: the peak"}
+    assert item(type="number", value=1995)["text"] == "1995"
+    for n in ({"value": 1984, "label": "stores"}, {"value": 2000, "prefix": "$"}, {"value": "1,990", "label": "jobs"}, {"value": 2000, "suffix": "x"}):
+        assert item(type="number", **n)["type"] == "number", n
 
 
 def test_a_number_in_words_keeps_its_value():
@@ -389,3 +396,11 @@ def test_channel_brief_quotes_what_was_said_and_lists_no_video_twice(tmp_path, m
     assert all(out.count(v["title"]) == 1 for v in vids)
     (tmp_path / "channel-stats.json").write_text('{"videos": [')
     assert channel_stats.brief() == ""
+
+
+def test_the_device_rotates_like_the_other_choices(tmp_path, monkeypatch):
+    monkeypatch.setattr(variety, "STATE", tmp_path)
+    (tmp_path / "episodes.json").write_text(json.dumps([{"slug": "a", "device": "counter"}, {"slug": "b", "device": "jar"}]))
+    said = variety.outline_brief("c")
+    said = said[said.index("Choose a kind: "):said.index("Give it a label")]
+    assert "meter" in said and "clock" in said and "counter (" not in said and "jar (" not in said

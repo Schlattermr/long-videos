@@ -184,7 +184,7 @@ def outline_brief(slug: str = "") -> str:
     ex = allowed(INTRO_EXTRAS, "intro_type", slug)
     en = allowed(ENDINGS, "ending_type", slug)
     md = allowed_media(slug)
-    devs = {k: v for k, v in DEVICES.items()}
+    devs = allowed(DEVICES, "device", slug)
     return (
         "- The format (the container the story is told in, so no two episodes look like the same video with a new story "
         "in it; the recent ones used the others): choose the one that suits this story:\n"
