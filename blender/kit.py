@@ -705,7 +705,37 @@ def _ray(s, dg, origin, d, far: float = 1000.0):
     return None
 
 
-def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85) -> list:
+def _fit_camera():
+    """The lens made to suit the set's scale, before anything is checked or rendered (the same in every mode).
+    Blender cuts away everything within 10 cm of a new camera, and a real lens that close is sharp in a sliver a
+    millimetre deep: a correct close-up of coins rendered as an empty picture. Then, if the picture still melts into
+    blur somewhere, the aperture is closed until it doesn't."""
+    s = bpy.context.scene
+    cam = s.camera
+    if not cam or cam.type != "CAMERA" or cam.data.type != "PERSP":
+        return
+    d, dof = cam.data, cam.data.dof
+    near = 1e9
+    for f in sorted({round(1 + k * (FRAMES - 1) / 12) for k in range(13)}):
+        s.frame_set(f)
+        ev = cam.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        at = dof.focus_object or bpy.data.objects.get("aim")
+        near = min(near, (at.matrix_world.translation - ev.matrix_world.translation).length if at else ev.data.dof.focus_distance)
+    s.frame_set(1)
+    d.clip_start = min(d.clip_start, max(near * .1, 1e-4))
+    if not dof.use_dof:
+        return
+    lens = d.lens / 1000
+    if near < 1:   # as much of the picture in focus as a set a metre away would have
+        dof.aperture_fstop *= max(1, (1 - lens) / max(near - lens, .002))
+    for _ in range(5):
+        if not any("out of focus" in p["why"] for p in check_camera(say=False)):
+            return
+        dof.aperture_fstop *= 2
+    dof.use_dof = False
+
+
+def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85, say: bool = True) -> list:
     """What the camera actually sees, about 24 times through the shot (not only at the test frames):
     a frame where nearly all of the view is a surface right against the lens, or is so far out of
     focus that nothing can be made out, renders as a flat, empty colour. Prints and returns the
@@ -734,6 +764,8 @@ def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85) -
         aperture = lens / max(data.dof.aperture_fstop, 0.1)
         sensor = data.sensor_width / 1000
         close = soft = hits = 0
+        against = {}
+        touch = min(near, focus / 2) if focus and focus > 0 else near   # (a close-up of a coin is meant to be close)
         sharp = False   # something is in focus: the focus point itself in view, or a sampled point
         if focus and fo:
             to = fo.evaluated_get(dg).matrix_world.translation - origin
@@ -747,8 +779,9 @@ def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85) -
                 continue   # sky or background: not a surface against the lens
             hits += 1
             depth = r[0] * d.dot(fwd)
-            if depth < near:
+            if depth < touch:
                 close += 1
+                against[r[1]] = against.get(r[1], 0) + 1
             elif focus and focus > lens:
                 c = aperture * lens * abs(depth - focus) / (depth * (focus - lens))   # blur circle on the sensor
                 if c / sensor > blur:
@@ -757,7 +790,7 @@ def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85) -
                     sharp = True
         n = len(grid)
         if close >= share * n:
-            bad.append((f, "the camera is right up against a surface"))
+            bad.append((f, f"the camera is right up against or inside \"{max(against, key=against.get)}\""))
         elif not sharp and close + soft >= share * n:   # (a shallow-focus shot with a sharp subject is fine)
             bad.append((f, "nearly everything in view is far out of focus (the focus point is not what fills the frame)"))
     s.frame_set(1)
@@ -768,7 +801,12 @@ def check_camera(blur: float = 0.015, near: float = 0.05, share: float = 0.85) -
         else:
             run = {"from": f, "to": f, "why": why}
             problems.append(run)
-    print("CAMERA_CHECK", json.dumps(problems) if problems else "the camera sees the scene throughout", flush=True)
+    for p in problems:   # where the camera is then, so a fix can move it
+        s.frame_set(p["from"])
+        p["why"] += " (camera at " + ", ".join(f"{v:.2f}" for v in cam.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.translation) + ")"
+    s.frame_set(1)
+    if say:   # (the pipeline reads the first such line)
+        print("CAMERA_CHECK", json.dumps(problems) if problems else "the camera sees the scene throughout", flush=True)
     return problems
 
 
@@ -1019,6 +1057,29 @@ def drop_objects(names) -> None:
         print("OBJECTS_DROPPED", json.dumps(sorted(gone)), flush=True)
 
 
+def back_texts(names) -> None:
+    """Texts too close in tone to what is behind them, made pale on a dark card of their own that moves and pops with
+    them (the pipeline adds this line before kit.done when Claude's fixes left them unreadable: better than losing
+    the words)."""
+    bpy.context.view_layer.update()
+    card = material("text_back", (.012, .013, .016), rough=1)
+    ink = material("text_ink", (.95, .95, .93), emit=1.2)
+    for name in names:
+        o = bpy.data.objects.get(name)
+        if o is None or o.type != "FONT":
+            continue
+        q, size = [Vector(c) for c in o.bound_box], o.data.size
+        lo, hi = Vector(map(min, *q)), Vector(map(max, *q))
+        o.data.materials.clear()
+        o.data.materials.append(ink)
+        o.data.extrude = max(o.data.extrude, size * .03)   # the letters stand clear of the card's face
+        w, h, t = hi.x - lo.x + size * .7, hi.y - lo.y + size * .4, size * .02
+        b = box((w, h, t), mat=card, name=f"{name}_back")
+        b.parent = o
+        b.location = ((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, size * .01 - t / 2)
+    print("TEXTS_BACKED", json.dumps(list(names)), flush=True)
+
+
 def drop_texts(names) -> None:
     """Take texts out of the shot, with the card behind each (the pipeline adds this line before kit.done when a
     text stays unreadable after every fix: the shot airs without it rather than not at all). A text's card is its
@@ -1101,6 +1162,11 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
     # The shot is silent; what pops in is written down so the episode's sound design can put an effect on it
     # (longform/cinema.py sound_events, snapped to the music's beat there). Several at once play as one.
     (SHOT_DIR / "sound.json").write_text(json.dumps(sorted({(f, k) for f, k, n in _cues if n in bpy.data.objects})))   # not a text or thing dropped since (drop_texts, cover_pops)
+    try:
+        _fit_camera()
+    except Exception as e:   # the shot is rendered with the camera as written
+        print(f"camera not fitted ({type(e).__name__}: {e})", flush=True)
+        bpy.context.scene.frame_set(1)
     check_frame()
     try:   # when each text first shows (a tenth of its final size), every third frame
         sc = bpy.context.scene

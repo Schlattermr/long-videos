@@ -89,6 +89,8 @@ RULES = """THE SHOT
   in the chair) a dark silhouette stands in that place: an empty podium reads as nobody turning up.
 - Every logo, name, cover and document is an original design; no real logos or brands. Never draw a real coastline or
   border from memory.
+- Build small things big: a coin 20-50 cm across, a desk several metres wide. The kit's lights, bevels, focus and
+  textures suit sets 1-20 m across, seen from a metre or more away.
 
 DETAIL AND SURFACES
 - Build the hero in three levels: the big form, then its working parts (frames, panels, seams, railings, windows, handles,
@@ -640,7 +642,7 @@ def _images_used(ep: Episode) -> int:
 # ---------------------------------------------------------------- build (the PC)
 
 # kit functions Claude isn't shown: the ones the pipeline adds, the checks kit.done runs, and flicker (the rules forbid it)
-PIPELINE_ONLY = {"drop_texts", "cover_pops", "drop_objects", "check_frame", "text_report", "check_camera", "check_pops", "flicker"}
+PIPELINE_ONLY = {"drop_texts", "back_texts", "cover_pops", "drop_objects", "check_frame", "text_report", "check_camera", "check_pops", "flicker"}
 
 
 def _kit_api() -> str:
@@ -768,6 +770,7 @@ brief, small spacing. Leave all of that alone.{earlier}
 - The shot doesn't show what the narration says, and no edit could make it (it shows another thing altogether,
   or a mood where the line names a thing): reply with exactly OFF TOPIC, then one line saying why. The shot is
   dropped and the episode's own picture stays: better than a shot that leaves the viewer wondering why it's there.
+  (Never for a shot with no narration, only music.)
 - Otherwise reply with edits to build.py, as one or more blocks of
 <<<<<<< SEARCH
 (lines copied exactly from build.py)
@@ -804,6 +807,17 @@ build.py:
 ```"""
 
 
+LOOK = """The test render is in {sheet}: frame {mid} on top, frames {rest} below it in order (left to right, top row first).
+Read it first, to see what is wrong.
+
+"""
+
+FRESH = """
+
+Patching it hasn't worked. Reply instead with the whole script, written again more simply, in one ```python block: the same
+idea with fewer objects, the subject in the open, and a camera path that starts and ends a clear distance from everything."""
+
+
 def _code(text: str) -> str:
     m = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
     return max(m, key=len).strip() + "\n" if m else ""
@@ -816,9 +830,15 @@ def _apply_edits(script: str, text: str) -> str | None:
     if not blocks:
         return _code(text) or None
     for old, new in blocks:
-        if script.count(old) != 1:
+        if script.count(old) == 1:
+            script = script.replace(old, new)
+            continue
+        # the same lines but for spaces at their ends or blank lines around them
+        have, want = script.split("\n"), [x.rstrip() for x in old.strip("\n").split("\n")]
+        at = [i for i in range(len(have) - len(want) + 1) if [x.rstrip() for x in have[i:i + len(want)]] == want]
+        if len(at) != 1 or not any(want):
             return None
-        script = script.replace(old, new)
+        script = "\n".join(have[:at[0]] + new.strip("\n").split("\n") + have[at[0] + len(want):])
     return script
 
 
@@ -1166,6 +1186,15 @@ def pop_gate(shot_dir: Path, frames: int) -> list:
     return got.get("pops", [{"object": "", "why": "the pop check did not run"}])
 
 
+def _before_done(script: str, line: str) -> str | None:
+    """The script with a line added just before kit.done, or None if kit.done isn't on a line of its own."""
+    cut = script.rfind("kit.done(")
+    start = script.rfind("\n", 0, cut) + 1
+    if cut < 0 or script[start:cut].strip():
+        return None
+    return f"{script[:start]}{script[start:cut]}{line}\n{script[start:]}"
+
+
 def cover_pops(shot_dir: Path, frames: int, pops: list) -> list:
     """Things still popping in or out of view after every fix: build.py gets kit.cover_pops (a tunnel housing
     built around each spot, or the thing taken out if it pops in mid-air) and is tested again. Returns what still
@@ -1173,14 +1202,11 @@ def cover_pops(shot_dir: Path, frames: int, pops: list) -> list:
     script = (shot_dir / "build.py").read_text(encoding="utf-8")
     if not pops or not all(p.get("object") and p.get("at") for p in pops):
         return pops or []
-    cut = script.rfind("kit.done(")
-    line = script.rfind("\n", 0, cut) + 1
-    if cut < 0 or script[line:cut].strip():
-        return pops
-    indent = script[line:cut]
     keep = [{k: p[k] for k in ("object", "at", "way", "size", "on") if k in p} for p in pops]
-    (shot_dir / "build.py").write_text(script[:line] + f"{indent}kit.cover_pops({keep!r})\n" + script[line:],
-                                       encoding="utf-8")
+    new = _before_done(script, f"kit.cover_pops({keep!r})")
+    if not new:
+        return pops
+    (shot_dir / "build.py").write_text(new, encoding="utf-8")
     left = pop_gate(shot_dir, frames)
     if left or text_gate(shot_dir, frames):
         (shot_dir / "build.py").write_text(script, encoding="utf-8")
@@ -1189,6 +1215,31 @@ def cover_pops(shot_dir: Path, frames: int, pops: list) -> list:
 
 
 FAULT_OBJECT = re.compile(r'^"(?:[^"\\]|\\.)*" \(([^()]+)\)(?:, frames|:)', re.S)
+
+
+def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
+    """Texts still too close in tone to what is behind them after every fix get a dark card of their own (kit.back_texts)
+    and are measured again, in the stills and in every frame of a new preview: ten of the Carnival episode's shots
+    aired with their labels taken out. Returns what is still unreadable; build.py is put back unless that is less."""
+    names = list(dict.fromkeys(m.group(1) for b in bad if "too close in tone" in b and (m := FAULT_OBJECT.match(b))))
+    script = (shot_dir / "build.py").read_text(encoding="utf-8")
+    new = names and _before_done(script, f"kit.back_texts({names!r})")
+    if not new:
+        return bad
+    seen = shot_dir / "tests" / "preview_text.json"   # what the preview found belongs to the script it was made of
+    before = seen.read_bytes() if seen.exists() else None
+    left = None
+    try:
+        (shot_dir / "build.py").write_text(new, encoding="utf-8")
+        m = preview(shot_dir, frames, 97)
+        left = text_gate(shot_dir, frames) if m and not m["blank"] else None
+    finally:
+        if left is None or len(left) >= len(bad) or any(not FAULT_OBJECT.match(b) for b in left):
+            (shot_dir / "build.py").write_text(script, encoding="utf-8")
+            if before is not None:
+                seen.write_bytes(before)
+            left = bad
+    return left
 
 
 def leave_out_texts(shot_dir: Path, frames: int, bad: list, tries: int = 2) -> tuple:
@@ -1202,14 +1253,10 @@ def leave_out_texts(shot_dir: Path, frames: int, bad: list, tries: int = 2) -> t
         if not got or not all(got):
             break
         names += [m.group(1) for m in got if m.group(1) not in names]
-        cut = script.rfind("kit.done(")
-        if cut < 0:
+        new = _before_done(script, f"kit.drop_texts({names!r})")
+        if not new:
             break
-        line = script.rfind("\n", 0, cut) + 1
-        indent = script[line:cut]
-        if indent.strip():
-            break
-        (shot_dir / "build.py").write_text(script[:line] + f"{indent}kit.drop_texts({names!r})\n" + script[line:], encoding="utf-8")
+        (shot_dir / "build.py").write_text(new, encoding="utf-8")
         bad = text_gate(shot_dir, frames)
         if not bad:
             return [], names
@@ -1238,7 +1285,7 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     sheet = tdir / f"t{n}_sheet.jpg"
     sheet.unlink(missing_ok=True)
     row = len(rest) // 2 or 1   # two rows of small frames under the hero
-    w = 960 // row
+    w = 1344 // row   # (large enough for the reviewer to read the text)
     h = w * 9 // 16
     graph = [f"[{i + 1}]scale={w}:{h}[s{i}]" for i in range(len(rest))]
     rows = [rest[i:i + row] for i in range(0, len(rest), row)]
@@ -1247,25 +1294,26 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
         ins = "".join(f"[s{k + j}]" for j in range(len(frames_)))
         k += len(frames_)
         graph.append(f"{ins}hstack=inputs={len(frames_)}[r{r}]" if len(frames_) > 1 else f"{ins}null[r{r}]")
-    graph.append("[0]scale=960:540[m];[m]" + "".join(f"[r{r}]" for r in range(len(rows))) + f"vstack=inputs={len(rows) + 1}")
+    graph.append("[0]scale=1344:756[m];[m]" + "".join(f"[r{r}]" for r in range(len(rows))) + f"vstack=inputs={len(rows) + 1}")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(png[mid]), *[a for f in rest for a in ("-i", str(png[f]))],
                     "-filter_complex", ";".join(graph), "-q:v", "4", str(sheet)], capture_output=True)
     if not sheet.exists():
         return {"ok": False, "error": "the test frames could not be read (empty or broken images)"}
+    seen = {"sheet": sheet, "mid": mid, "rest": rest}
     # A shot that shows nothing is never passed on to the review (the Las Vegas episode's opening shot rendered
     # 9 s of flat, out-of-focus tan: the camera was staring at the desk): its build gets fixed first.
     empty = [f for f in fs[1:-1] if _flat(png[f])]   # (frame 1 and the last may fade from or to black)
     if "\nCAMERA: " in check or empty:
         why = check.split("\nCAMERA: ", 1)[1] if "\nCAMERA: " in check else ""
         why += ("; " if why else "") + (f"test frame(s) {', '.join(map(str, empty))} show nothing: a flat colour" if empty else "")
-        return {"ok": False, "blank": True, "error": BLANK.format(why=why)}
+        return {"ok": False, "blank": True, "error": BLANK.format(why=why), **seen}
     # A shot too dark (or washed out, or all one tone) to make out is never passed on either: the Carnival episode's
     # padlock-and-desk shot aired as a black screen with a lamp in it
     # (not in a fade at either end: a short first shot's second test frame can fall in its fade up from black)
     steady = [f for f in fs[1:-1] if f >= TEXT_FADE_S * FPS and frames - f >= TEXT_FADE_S * FPS]
     murky = [f"test frame {f}: {w}" for f in steady for w in [exposure(png[f])] if w]
     if murky:
-        return {"ok": False, "error": MURKY.format(why="; ".join(murky))}
+        return {"ok": False, "error": MURKY.format(why="; ".join(murky)), **seen}
     report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
     try:
         unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs})
@@ -1342,7 +1390,7 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
         why.append(f"frames {a}-{a + int(secs * FPS) - 1} show nothing: one flat colour, nothing in focus or in view")
     if f["flicker"] > FLICKER:
         why.append(f"flicker: a patch of the picture jumps bright and straight back, again and again, in frames "
-                   f"{_runs(f['flicks'])[:300]} (surfaces at the same depth fighting, a light or emission changing frame "
+                   f"{_runs(f['flicks'])[:300]}{f['where']} (surfaces at the same depth fighting, a light or emission changing frame "
                    f"to frame, a hot spot that comes and goes as the camera moves)")
     return {"why": "\n".join(why), "blank": bool(f["blank"]), "text": text}
 
@@ -1515,7 +1563,7 @@ def clip_faults(mp4: Path) -> dict:
     a = _gray(mp4)
     n, h, w = a.shape
     if n < 3:
-        return {"blank": [], "flicker": 0.0, "flicks": []}
+        return {"blank": [], "flicker": 0.0, "flicks": [], "where": ""}
     empty = _edges(_gray(mp4, 480, 270)) < EMPTY
     edge = FPS // 2   # (a shot may open on dark or settle at its end)
     blank, k = [], edge
@@ -1539,10 +1587,15 @@ def clip_faults(mp4: Path) -> dict:
         lo = np.minimum(np.abs(d[:-1]), np.abs(d[1:]))
         flick = (d[:-1] * d[1:] < 0) & (lo > jump) & (np.abs(d[:-1] + d[1:]) < .5 * lo)
         again = flick.sum(axis=0) >= 4
-        return (flick & again).any(axis=(1, 2))
-    bad = flicks(a, 9, 16, 10) | flicks(_gray(mp4, 320, 180), 36, 64, FINE_JUMP)
+        return flick & again
+    big, fine = flicks(a, 9, 16, 10), flicks(_gray(mp4, 320, 180), 36, 64, FINE_JUMP)
+    bad = big.any(axis=(1, 2)) | fine.any(axis=(1, 2))
+    cells = (fine if fine.any() else big).sum(axis=0)
+    y, x = np.unravel_index(int(cells.argmax()), cells.shape)
+    where = (f", worst {(x + .5) / cells.shape[1]:.0%} of the way across the picture and {(y + .5) / cells.shape[0]:.0%} of the way down"
+             if cells.any() else "")
     return {"blank": blank, "flicker": round(float(bad.mean()), 3),
-            "flicks": [int(i) + 2 for i in np.flatnonzero(bad)]}   # (frame numbers, from 1, of the frames that flick)
+            "where": where, "flicks": [int(i) + 2 for i in np.flatnonzero(bad)]}   # (frame numbers, from 1, of the frames that flick)
 
 
 def _bad_frames(frames_dir: Path, rng: tuple) -> list:
@@ -1644,7 +1697,7 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
             if after["flicker"] <= FLICKER:
                 break
         if after["flicker"] > FLICKER_BAD:   # still flashing: worth one fix (the clip is kept meanwhile)
-            (shot_dir / "render_faults.json").write_text(json.dumps({"blank": [], "flicker": after["flicker"], "flicks": after["flicks"]}))
+            (shot_dir / "render_faults.json").write_text(json.dumps({"blank": [], "flicker": after["flicker"], "flicks": after["flicks"], "where": after["where"]}))
     shutil.rmtree(frames_dir, ignore_errors=True)
     # the hard text gate on the clip itself, as it will air: every text Blender reports, in every 6th frame it shows
     try:
@@ -1681,7 +1734,7 @@ def _remake(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage, wait: bool
                     for t, d in faults["blank"])
     if not blank:
         why = (f"flicker: a patch of the picture jumps bright and straight back, again and again, in {faults['flicker']:.0%} "
-               f"of frames ({_runs(faults['flicks'])[:300]}), even after smoothing (surfaces at the same depth fighting, "
+               f"of frames ({_runs(faults['flicks'])[:300]}){faults.get('where', '')}, even after smoothing (surfaces at the same depth fighting, "
                f"a light or emission changing frame to frame, a hot spot that comes and goes as the camera moves)")
     clip, kept = shot_dir / "clip.mp4", shot_dir / "clip.kept.mp4"
     if not blank:
@@ -1764,10 +1817,20 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
         return False, "no script written", 0
     good = None   # the last script that rendered its test frames: a shot is never dropped while one exists
     seen = []     # what earlier looks asked for, so a later look doesn't undo it
+
+    def edited(reply):
+        """build.py with the reply's edits; when they don't match it, the whole script is asked for once. None: no fix."""
+        if not reply:
+            return None
+        return _apply_edits(script, reply) or _code(_call(
+            f"{brief}\n\nYour edits did not match build.py. Reply with the whole corrected script "
+            f"in one ```python block.\n\nYour edits:\n{reply}\n\nbuild.py:\n```python\n{script}```", shot_dir, False, usage, wait) or "") or None
+
     for n in range(1, FIX_ROUNDS + 2):
         (shot_dir / "build.py").write_text(script, encoding="utf-8")
         t = test(shot_dir, s["frames"], n)
         last_round = n > FIX_ROUNDS
+        look = LOOK.format(sheet=t["sheet"], mid=t["mid"], rest=", ".join(map(str, t["rest"]))) if t.get("sheet") else ""
         if not t["ok"]:
             if last_round:
                 if good:   # the fixes broke it: ship the last version that rendered
@@ -1778,7 +1841,9 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             fix = (FIX.replace("build.py failed in Blender:\n", "") if t["error"].startswith("build.py runs") else FIX).format(error=t["error"], script=script)
             if t.get("blank"):   # it ran: what is wrong is what the camera sees
                 print(f"  {s['id']} test {n}: the camera sees nothing in part of the shot ({t['error'].split(chr(10))[1][:160]}); fixing", flush=True)
-            reply = _call(f"{brief}\n\n" + fix, shot_dir, False, usage, wait)
+            if n == FIX_ROUNDS and not good:   # the last try at a shot that never worked
+                fix += FRESH
+            reply = _call(f"{brief}\n\n{look}{fix}", shot_dir, bool(look), usage, wait)
         else:
             good = script
             refline = f" {ref} is the reference." if ref.exists() else ""
@@ -1797,16 +1862,16 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 # the look passed it, the measurement didn't: the text is fixed first
                 print(f"  {s['id']} text {n}: {t['unreadable'][0][:160]}", flush=True)
                 seen.append("text: " + "; ".join(t["unreadable"])[:200])
-                reply = _call(f"{brief}\n\n" + TEXTFIX.format(why="\n".join("- " + u for u in t["unreadable"]), script=script),
-                              shot_dir, False, usage, wait)
+                reply = _call(f"{brief}\n\n{look}" + TEXTFIX.format(why="\n".join("- " + u for u in t["unreadable"]), script=script),
+                              shot_dir, True, usage, wait)
             elif reply.strip().upper().startswith("OK") and "\nPOPS" in t["check"] and not last_round:
                 # things popping in and out of view as they travel (the conveyor's boxes): fixed before the motion check
                 why = t["check"].split("\nPOPS", 1)[1].split("\n", 1)[0]
                 print(f"  {s['id']} pops {n}: {why[:160]}", flush=True)
                 seen.append("pops: " + why[:200])
-                reply = _call(f"{brief}\n\n" + MOTION.format(why="Moving things pop in or out in plain view" + why
+                reply = _call(f"{brief}\n\n{look}" + MOTION.format(why="Moving things pop in or out in plain view" + why
                               + "\nGive each a way in and out: a machine housing, chute or tunnel mouth it rides into and "
-                              "out of, or start and end its path outside the frame.", script=script), shot_dir, False, usage, wait)
+                              "out of, or start and end its path outside the frame.", script=script), shot_dir, True, usage, wait)
             elif reply.strip().upper().startswith("OK"):
                 # the stills look right: now the motion, every frame at low resolution
                 m = preview(shot_dir, s["frames"], n)
@@ -1815,8 +1880,8 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                     # again at full size, every third frame, and dropped if any is left)
                     print(f"  {s['id']} preview text {n}: {m['text'][0][:160]}", flush=True)
                     seen.append("text: " + "; ".join(m["text"])[:200])
-                    reply = _call(f"{brief}\n\n" + TEXTFIX.format(why="\n".join("- " + u for u in m["text"]), script=script),
-                                  shot_dir, False, usage, wait)
+                    reply = _call(f"{brief}\n\n{look}" + TEXTFIX.format(why="\n".join("- " + u for u in m["text"]), script=script),
+                                  shot_dir, True, usage, wait)
                     m = {"why": "", "fixing": True}
                 if m is not None and m.get("fixing"):
                     pass
@@ -1829,23 +1894,30 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                         if m["blank"]:
                             return False, "the shot still goes blank in its preview", n
                         return True, "flicker left in its preview (smoothed after the render)", n
-                    reply = _call(f"{brief}\n\n" + MOTION.format(why=m["why"], script=script), shot_dir, False, usage, wait)
+                    reply = _call(f"{brief}\n\n{look}" + MOTION.format(why=m["why"], script=script), shot_dir, True, usage, wait)
             else:
                 seen.append(re.sub(r"\s+", " ", reply.strip())[:200])
             if last_round:   # the last look: its edits are used if the shot still renders, else the last good one
-                fixed = _apply_edits(script, reply)
-                why = "they didn't match build.py"
+                fixed, new = edited(reply), None
+                why = "none came, or they didn't match build.py"
                 if fixed:
                     (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
                     t2 = test(shot_dir, s["frames"], n + 1)
                     why = "they broke the render" if not t2["ok"] else "they made text unreadable"
-                    if t2["ok"] and not (t2.get("unreadable") and not t.get("unreadable")):   # never trade readable text away
-                        m = preview(shot_dir, s["frames"], n + 1)
-                        if m is None or not (m["blank"] or m.get("text")):
+                    if t2["ok"] and len(t2.get("unreadable") or []) <= len(t.get("unreadable") or []):   # never trade readable text away
+                        new = preview(shot_dir, s["frames"], n + 1)
+                        if new is None or not (new["blank"] or new.get("text")):
                             return True, "last fixes applied without another look", n + 1
-                        why = "their preview went blank" if m["blank"] else "text was unreadable in their preview"
+                        why = "their preview went blank" if new["blank"] else "they left more text unreadable in their preview"
+                        found = shot_dir / "tests" / "preview_text.json"
+                        kept = found.read_bytes() if found.exists() else b"{}"
                 (shot_dir / "build.py").write_text(script, encoding="utf-8")
                 m = preview(shot_dir, s["frames"], n)
+                if new and not new["blank"] and m and (m["blank"] or len(new["text"]) <= len(m.get("text") or [])):
+                    # not perfect, but no worse than the shot without them (its text faults are dealt with next)
+                    (shot_dir / "build.py").write_text(fixed, encoding="utf-8")
+                    found.write_bytes(kept)
+                    return True, "last fixes applied without another look", n + 1
                 if m is not None and m["blank"]:
                     return False, "the shot goes blank in its preview", n
                 return True, f"last look's fixes not used ({why}); the shot as it was is used", n
@@ -1854,17 +1926,12 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 (shot_dir / "build.py").write_text(good, encoding="utf-8")
                 return True, "a fix call failed; the last good version is used", n
             return False, "fix failed", n
-        fixed = _apply_edits(script, reply)
-        if fixed is None:   # edits that don't apply: ask once for the whole script instead
-            reply = _call(f"{brief}\n\nYour edits did not match build.py. Reply with the whole corrected script "
-                          f"in one ```python block.\n\nYour edits:\n{reply}\n\nbuild.py:\n```python\n{script}```",
-                          shot_dir, False, usage, wait)
-            fixed = _code(reply or "")
-            if not fixed:
-                if good:
-                    (shot_dir / "build.py").write_text(good, encoding="utf-8")
-                    return True, "edits could not be applied; the last good version is used", n
-                return False, "edits could not be applied", n
+        fixed = edited(reply)
+        if not fixed:
+            if good:
+                (shot_dir / "build.py").write_text(good, encoding="utf-8")
+                return True, "edits could not be applied; the last good version is used", n
+            return False, "edits could not be applied", n
         script = fixed
     return False, "out of rounds", FIX_ROUNDS + 1
 
@@ -1946,8 +2013,18 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
             except Exception as e:
                 bad = [f"the text check failed ({type(e).__name__}: {str(e)[:200]})"]
             if bad:   # the shot airs without the texts that stay unreadable, rather than not at all
+                left = []
                 try:
-                    bad, left = leave_out_texts(shot_dir.resolve(), s["frames"], bad)
+                    n = len(bad)
+                    bad = back_texts(shot_dir.resolve(), s["frames"], bad)
+                    if len(bad) < n:
+                        entry["notes"] = (entry.get("notes") or "") + f"; {n - len(bad)} unreadable text(s) put on a dark card"
+                        print(f"  {s['id']}: {n - len(bad)} unreadable text(s) put on a dark card", flush=True)
+                except Exception as e:
+                    print(f"  {s['id']}: backing its text failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
+                try:
+                    if bad:
+                        bad, left = leave_out_texts(shot_dir.resolve(), s["frames"], bad)
                 except Exception as e:
                     left = []
                     print(f"  {s['id']}: leaving its text out failed ({type(e).__name__}: {str(e)[:160]})", flush=True)

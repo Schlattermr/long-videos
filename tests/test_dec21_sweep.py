@@ -167,3 +167,58 @@ def test_the_planner_never_asks_for_what_the_rules_forbid(tmp_path, monkeypatch)
     assert not any("locked" in m or "through" in m for m in cinema.MOVES)
     monkeypatch.setattr(cinema, "_palette", lambda ep: "'noir': walls #111")
     assert "#111" in cinema._design(None) and "count up" in cinema._design(None)
+
+
+def test_edits_match_despite_spaces_at_line_ends():
+    script = "a = 1  \nif a:\n    b = 2\nc = 3\n"
+    edit = "<<<<<<< SEARCH\n\na = 1\nif a:\n    b = 2 \n=======\na = 9\n>>>>>>> REPLACE"
+    assert cinema._apply_edits(script, edit) == "a = 9\nc = 3\n"
+    assert cinema._apply_edits("x\nx\n", "<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE") is None   # which one?
+
+
+def _build(monkeypatch, tmp_path, replies, tests, previews=()):
+    calls, tests, previews = [], iter(tests), iter(previews)
+    replies = iter(replies)
+    monkeypatch.setattr(cinema, "_call", lambda prompt, cwd, images, *a: calls.append((prompt, images)) or next(replies))
+    monkeypatch.setattr(cinema, "test", lambda *a: next(tests))
+    monkeypatch.setattr(cinema, "preview", lambda *a: next(previews))
+    monkeypatch.setattr(cinema, "_brief", lambda *a: "brief")
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    return cinema._build_one(None, {"id": "s01", "frames": 90}, "", tmp_path, None, False), calls
+
+
+SHEET = {"sheet": "t.jpg", "mid": 45, "rest": [1, 90]}
+EDIT = "<<<<<<< SEARCH\nx = {}\n=======\nx = {}\n>>>>>>> REPLACE"
+
+
+def test_a_blank_shot_is_fixed_looking_at_its_frames_then_written_again(monkeypatch, tmp_path):
+    blank = {"ok": False, "blank": True, "error": cinema.BLANK.format(why="frames 1-9: against \"wall\""), **SHEET}
+    (ok, _, n), calls = _build(monkeypatch, tmp_path, ["```python\nx = 1\n```", EDIT.format(1, 2), EDIT.format(2, 3),
+                                                       "```python\nx = 4\n```"], [blank] * 4)
+    assert not ok and n == 4
+    assert all("t.jpg" in p and images for p, images in calls[1:])   # it used to be asked blind
+    assert ["again more simply" in p for p, _ in calls] == [False, False, False, True]
+
+
+def test_last_fixes_stay_unless_they_make_the_text_worse(monkeypatch, tmp_path):
+    fine = {"ok": True, "check": "", "unreadable": [], **SHEET}
+    replies = ["```python\nx = 1\n```"] + [EDIT.format(i, i + 1) for i in range(1, 5)]
+    bad = lambda k: {"why": "", "blank": False, "text": ["t"] * k}
+    (ok, note, _), _ = _build(monkeypatch, tmp_path, replies, [fine] * 5, [bad(1), bad(2)])
+    assert ok and "applied" in note and (tmp_path / "build.py").read_text() == "x = 5\n"
+    (ok, note, _), _ = _build(monkeypatch, tmp_path, replies, [fine] * 5, [bad(2), bad(1)])
+    assert ok and "not used" in note and (tmp_path / "build.py").read_text() == "x = 4\n"
+
+
+def test_unreadable_text_gets_a_card_before_it_is_taken_out(monkeypatch, tmp_path):
+    src = "t = 1\nkit.done()\n"
+    low, cut = '"A" (t1): too close in tone to what', '"B" (t2), frames 1-9: cut off by the frame edge'
+    monkeypatch.setattr(cinema, "preview", lambda *a: {"why": "", "blank": False, "text": []})
+    (tmp_path / "build.py").write_text(src)
+    monkeypatch.setattr(cinema, "text_gate", lambda *a: [cut])
+    assert cinema.back_texts(tmp_path, 90, [low, cut]) == [cut]
+    assert "kit.back_texts(['t1'])\nkit.done()" in (tmp_path / "build.py").read_text()
+    (tmp_path / "build.py").write_text(src)
+    monkeypatch.setattr(cinema, "text_gate", lambda *a: [low, cut])
+    assert cinema.back_texts(tmp_path, 90, [low, cut]) == [low, cut]   # no better: put back
+    assert (tmp_path / "build.py").read_text() == src
