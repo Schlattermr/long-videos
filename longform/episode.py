@@ -83,8 +83,8 @@ def _tidy(beat: dict) -> bool:
 
 
 def ensure_ids(script: dict) -> bool:
-    taken = {b["id"] for ch in script["chapters"] for b in ch["beats"] if isinstance(b, dict) and b.get("id")}
-    changed = False
+    taken = {b["id"] for ch in script["chapters"] for b in ch.get("beats") or [] if isinstance(b, dict) and b.get("id")}
+    changed, seen = False, set()
     for ch in script["chapters"]:
         beats = [b for b in ch.get("beats") or [] if isinstance(b, dict)]
         if beats != ch.get("beats"):
@@ -93,7 +93,7 @@ def ensure_ids(script: dict) -> bool:
             changed = _tidy(b) or changed
     for ci, ch in enumerate(script["chapters"]):
         for bi, b in enumerate(ch["beats"]):
-            if not b.get("id"):
+            if not b.get("id") or b["id"] in seen:   # (two beats under one id would share a voice, a picture and a place in time)
                 bid, n = f"c{ci:02d}b{bi:03d}", 0
                 while bid in taken:
                     n += 1
@@ -101,6 +101,7 @@ def ensure_ids(script: dict) -> bool:
                 b["id"] = bid
                 taken.add(bid)
                 changed = True
+            seen.add(b["id"])
     return changed
 
 
@@ -114,6 +115,5 @@ def num(x, default: float = 0.0) -> float:
     """A number the script gave (Claude may write 300, "300" or "about 300 words"); default if none."""
     if isinstance(x, (int, float)) and not isinstance(x, bool):
         return float(x)
-    import re
-    m = re.search(r"-?\d+(?:\.\d+)?", str(x or ""))
+    m = re.search(r"-?(?:\d+(?:\.\d+)?|\.\d+)", re.sub(r"(?<=\d),(?=\d{3}\b)", "", str(x or "")))   # ("1,200 words" is not 1)
     return float(m.group()) if m else default

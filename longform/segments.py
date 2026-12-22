@@ -28,7 +28,10 @@ from .scenes import headless_shell
 REMOTION = ROOT / "remotion"
 ENC = ["-c:v", "libx264", "-preset", X264_PRESET, "-crf", CRF,
        "-pix_fmt", "yuv420p", "-r", str(FPS), "-video_track_timescale", "15360", "-an"]
-REMOTION_CONCURRENCY = os.getenv("REMOTION_CONCURRENCY", "2")
+# Every segment in one colour space, converted and tagged: 3D scenes come as BT.601, boards as BT.709, and a filter that
+# works in RGB (the past's grades, the rewind) gave a board back as untagged BT.601: joined, its reds and greens shifted.
+COLOUR = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+REMOTION_CONCURRENCY = os.getenv("REMOTION_CONCURRENCY") or "2"
 
 
 def _norm(w: str) -> str:
@@ -54,10 +57,9 @@ class Clock:
         if not target:
             return None
         spoken = [_norm(x) for x, _ in self.words]
-        for i in range(len(spoken)):
-            if spoken[i:i + len(target)] == target or (len(target) == 1 and spoken[i].startswith(target[0])):
-                return self.s + self.words[i][1] - self.seg
-        return None
+        hits = [i for i in range(len(spoken)) if spoken[i:i + len(target)] == target] or \
+            [i for i in range(len(spoken)) if len(target) == 1 and spoken[i].startswith(target[0])]   # ("own" is not "owner" when both are said)
+        return self.s + self.words[hits[0]][1] - self.seg if hits else None
 
     def at(self, spec: dict, i: int = 0, n: int = 1) -> float:
         if spec.get("on") is not None:
@@ -1690,7 +1692,10 @@ def shards(ep: Episode, n: int) -> list:
     m = len(segs)
     if not m:
         return []
-    cost = [(SCENE_COST if s["kind"] == "scene" else BOARD_COST) * s["frames"] / FPS + SEGMENT_COST for s in segs]
+    # (a segment all of whose beats a planned 3D shot covers is only black there: render_all draws nothing)
+    under = {b for s in ep.load("cinema/plan.json").get("shots") or [] for b in s["beats"]} if ep.has("cinema/plan.json") else set()
+    cost = [0 if under and all(b[0] in under for b in s["beats"]) else
+            (SCENE_COST if s["kind"] == "scene" else BOARD_COST) * s["frames"] / FPS + SEGMENT_COST for s in segs]
     cuts = [i for i in range(1, m) if segs[i]["kind"] == "scene" or segs[i - 1]["kind"] != "scene"]
     k = max(1, min(n, len(cuts) + 1))
     pre = [0.0]
@@ -1730,11 +1735,11 @@ def _ff(p: Path) -> str:
     return p.as_posix().replace(":", "\\:")
 
 
-def rewind_filter(seg: dict) -> str:
+def rewind_filter(seg: dict, now: int | None = None) -> str:
     """The ffmpeg filters for each beat in the segment whose edit is a "rewind": its first REWIND seconds
     become a screen of their own, like a VCR rewinding (the picture gone under dark tape static, tracking
     bars rolling through, "REWIND" blinking at the top) with the year spinning back huge in the middle from
-    today's to the one the story goes to; then PLAY and a white flash into the beat."""
+    today's (now) to the one the story goes to; then PLAY and a white flash into the beat."""
     import datetime
     bebas = _ff(SCENES / "assets" / "fonts" / "BebasNeue-Regular.ttf")
     sym = _ff(_SYMBOLS) if _SYMBOLS.exists() else bebas
@@ -1750,8 +1755,10 @@ def rewind_filter(seg: dict) -> str:
             yrs = sorted(shots._spoken_years(say)) or sorted(str(e.get("date", ""))[:4] for e in (beat.get("shot") or {}).get("events") or []
                                                             if re.match(r"1[5-9]\d\d|20\d\d", str(e.get("date", ""))))
             to = yrs[0] if yrs else ""
-        now = datetime.date.today().year
-        a = round(t["start"] - seg["start"], 3)
+        now = now or datetime.date.today().year
+        # half a frame early, so the frame the beat starts on is the first of these and the frame at the end is not one
+        # (the times are rounded: the beat's own picture showed for one frame before the tape)
+        a = max(0.0, round(t["start"] - seg["start"] - .5 / FPS, 3))
         spin = round(a + REWIND - .3, 3)   # the counter rolls back, then PLAY
         b = round(a + REWIND, 3)
         on, rolling, playing = (f"enable='between(t,{a},{b})'", f"enable='between(t,{a},{spin})'", f"enable='between(t,{spin},{b})'")
@@ -1776,7 +1783,8 @@ def rewind_filter(seg: dict) -> str:
 
 
 def era_spans(ep: Episode, seg: dict) -> list:
-    """[(era, start, end)] in the segment's own seconds: the beats of chapters set in the past (variety.eras)."""
+    """[(era, start, end)] in the segment's own seconds: the beats of chapters set in the past (variety.eras). Each from
+    half a frame before its first frame to half a frame before the next beat's (the grade ran one frame into it)."""
     script = ep.load("script.json")
     era_of = variety.eras(script)
     spans = []
@@ -1789,7 +1797,7 @@ def era_spans(ep: Episode, seg: dict) -> list:
             spans[-1] = (era, spans[-1][1], z)
         else:
             spans.append((era, a, z))
-    return spans
+    return [(era, max(0.0, round(a - .5 / FPS, 3)), round(z - .5 / FPS, 3)) for era, a, z in spans]
 
 
 def footage_spec(ep: Episode, seg: dict) -> dict:
@@ -1800,7 +1808,7 @@ def footage_spec(ep: Episode, seg: dict) -> dict:
         clip = ep.dir / str(sh.get("clip") or "")
         beats.append({"clip": _file_hash(clip) if clip.is_file() else "", "frames": t["frames"],
                       "caption": str(sh.get("caption") or ""), "credit": str(sh.get("credit") or "")})
-    return {"footage": beats}
+    return {"footage": beats, "accent": looks.style(looks.look_for(ep.slug, ep.load("script.json")))["accent"]}
 
 
 def _caption_png(text: str, out: Path, look: dict) -> Path:
@@ -1831,11 +1839,10 @@ def render_footage(ep: Episode, seg: dict, out: Path) -> Path:
         clip = ep.dir / str(sh.get("clip") or "")
         png = _caption_png(str(sh.get("caption") or ""), out.with_suffix(f".cap{k}.png"), look)
         part = out.with_suffix(f".part{k}.mp4")
-        secs = t["frames"] / FPS
         vf = ("[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,fps=%d,"
-              "eq=contrast=1.06:saturation=0.9,noise=alls=10:allf=t,vignette=PI/5[v];[v][1:v]overlay=0:0,format=yuv420p" % FPS)
+              "eq=contrast=1.06:saturation=0.9,noise=alls=10:allf=t,vignette=PI/5[v];[v][1:v]overlay=0:0,%s" % (FPS, COLOUR))
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-i", str(clip), "-i", str(png),
-                        "-filter_complex", vf, "-t", f"{secs:.4f}", "-an", *ENC, str(part)], check=True)
+                        "-filter_complex", vf, "-frames:v", str(t["frames"]), "-an", *ENC, str(part)], check=True)
         parts.append(part)
     lst = out.with_suffix(".parts.txt")
     lst.write_text("".join(f"file '{p}'\n" for p in parts))
@@ -1851,7 +1858,7 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
     only: render just these segment numbers (one machine's share); the rest are skipped."""
     segs = plan_segments(ep)
     tmpl = {"board": _file_hash(SCENES / "board.html"), "diagram": _file_hash(SCENES / "diagram.html"),
-            "scene": _sig(*[_file_hash(p) for p in sorted((REMOTION / "src").rglob("*.ts*"))]), "footage": "footage-v1"}
+            "scene": _sig(*[_file_hash(p) for p in sorted((REMOTION / "src").rglob("*.ts*"))]), "footage": "footage-v2"}
     outs, prev_out = [], None
     for n, seg in enumerate(segs):
         out = ep.path("segments", f"{n:02d}-{seg['kind']}.mp4")
@@ -1866,11 +1873,12 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
         spec = {"covered": seg["frames"]} if covered else scene_props(ep, seg) if seg["kind"] == "scene" else \
             footage_spec(ep, seg) if seg["kind"] == "footage" else \
             diagram_data(ep, seg) if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
-        fade = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
-            (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "") + rewind_filter(seg) \
-            + variety.era_filter(era_spans(ep, seg))
-        sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None, fade,
-                   under)
+        fades = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
+            (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "")
+        eras = variety.era_filter(era_spans(ep, seg))
+        fade = fades + rewind_filter(seg) + eras
+        sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None,
+                   fades + rewind_filter(seg, 9999) + eras + COLOUR, under)   # (today's year left out: a finish after New Year's Eve re-rendered it)
         sig_file = out.with_suffix(".sig")
         kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free
         if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:
@@ -1882,6 +1890,7 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
         else:
             if out.exists() and sig_file.exists():   # keep the version being replaced
                 shutil.copy(out, ep.path("build", "segcache", f"{sig_file.read_text().strip()}.mp4"))
+                sig_file.unlink()   # (stopped while writing the new one, it must not pass for the old)
             print(f"  segment {n:02d} ({seg['kind']}, {len(seg['beats'])} beats, {seg['frames'] / FPS:.1f}s)", flush=True)
             if covered:
                 raw = out.with_suffix(".covered.mp4")
@@ -1897,7 +1906,7 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
                 png = last_frame(prev_print, out.with_suffix(".print.png")) if prev_print else None
                 raw = render_board(ep, seg, out, png)
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-vf",
-                            f"fps={FPS},tpad=stop_mode=clone:stop_duration=2,scale=1920:1080,setsar=1{fade},format=yuv420p",
+                            f"fps={FPS},tpad=stop_mode=clone:stop=-1,scale=1920:1080,setsar=1{fade},{COLOUR}",
                             "-frames:v", str(seg["frames"]), *ENC, str(out)], check=True)
             raw.unlink(missing_ok=True)
             sig_file.write_text(sig)

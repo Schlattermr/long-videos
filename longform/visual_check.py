@@ -17,7 +17,8 @@ fault), so nothing is repaired and the episode is held.
 
 It runs on the render machines (check_shard): each looks at its own segments as soon as they are
 rendered, repairs them there, and hands its changed shots back in repairs/shard-K.json; the finishing
-machine only puts those into script.json and joins (merge), so it re-renders nothing. (check, on the
+machine only puts those into script.json and joins (merge), so it re-renders nothing, except the beats
+whose planned 3D shot never came: their own graphic is rendered and looked at there. (check, on the
 whole joined video, is for a run on one machine.)
 
 Writes final/visual-check.json, final/visual-check.jpg (what is still flagged) and
@@ -46,7 +47,8 @@ MAX_REPAIRS = 30    # beats repaired per round
 SYSTEMIC = 0.4      # this share of frames seriously broken means a renderer fault: nothing is repaired
 # Repairs get a time budget (on a render machine, on top of its first render): each round takes the
 # beats (serious first) whose segments fit what is left.
-REPAIR_MINUTES = float(os.getenv("VISUAL_REPAIR_MINUTES", "45"))
+REPAIR_MINUTES = float(os.getenv("VISUAL_REPAIR_MINUTES") or 45)
+LATE_MINUTES = 10.0   # the same on the finishing machine, for beats whose 3D shot never came (merge)
 RENDER_COST = {"scene": 60.0, "board": 3.0, "diagram": 3.0, "footage": 2.0}   # render seconds per second of video on a 4-core runner (scenes: ~28 flat, ~2.4x that with shallow focus on most shots)
 RANK = {None: 0, "minor": 1, "serious": 2}
 # What kind of fault a finding is, so the faults that keep coming back can be counted across episodes
@@ -74,6 +76,7 @@ FIXER = ("You fix shots in an automated documentary video: each shot is JSON tha
 
 
 def _frame(video, t: float, out) -> bool:
+    out.unlink(missing_ok=True)   # (past the video's end ffmpeg writes nothing and says all is well: an earlier run's frame stood in)
     r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
                         "-vf", f"scale={WIDTH}:-2", "-q:v", "4", str(out)], capture_output=True)
     return r.returncode == 0 and out.exists()
@@ -116,7 +119,7 @@ RECAP_S = 4.0            # the board's recap pull-back takes up at most the segm
 
 def _deliberate(ep: Episode) -> list:
     """[(start, end)] in episode time where the picture is meant to look odd: a punch line in big type
-    over a dimmed graphic, or the board pulling back to a recap of tiny cards. A frame taken there reads as
+    over a dimmed graphic, the board pulling back to a recap of tiny cards, or the rewind screen. A frame taken there reads as
     covered or unreadable to the judge, and its repair (a "plain version") can't change it."""
     out = []
     try:   # under a 3D shot: the beat is left empty on purpose
@@ -126,6 +129,8 @@ def _deliberate(ep: Episode) -> list:
         print(f"visual check: 3D shot times not found ({e})")
     try:
         for seg in segments.plan_segments(ep):
+            out += [(t["start"], t["start"] + segments.REWIND) for _, b, t in seg["beats"]
+                    if (b.get("edit") or {}).get("transition") == "rewind"]
             if seg["kind"] == "diagram":
                 for b in segments.diagram_data(ep, seg)["beats"]:
                     for p in b.get("punches", []):
@@ -253,7 +258,11 @@ def _judge(batch: list) -> list:
         "itself in), and full-screen graphics on the same board: money-flow diagrams (paper cards joined by marker arrows "
         "with coins moving along them), maps (a paper map with pushpins and dashed routes; a whole-world view is deliberate), "
         "timelines (index cards along a strip of tape), charts on graph paper, webs of people joined by red string, "
-        "stacks of cash compared side by side, and typed documents (lines blacked out on purpose are redactions). Each frame is taken late in its beat, with the line being said and what the shot was meant to "
+        "stacks of cash compared side by side, typed documents (lines blacked out on purpose are redactions), receipts, "
+        "spreadsheets, clipped headlines, a magnified clause, two sides compared, blueprints, and now and then another medium on "
+        "purpose: a phone text thread, a TV news broadcast (its anchor is a drawn silhouette), an old computer's screen, a comic "
+        "strip), and archive film clips with a caption label. Chapters set in the past are graded like old film (black and white or "
+        "faded, grainy) or videotape (colour fringes, scan lines). Each frame is taken late in its beat, with the line being said and what the shot was meant to "
         "show. Flag only what a viewer would see as broken:\n"
         "serious: a blank, black or frozen-looking frame; the shot's main content missing; a broken render "
         "(glitches, stretched or garbled picture); a figure badly cut off by the frame or stuck inside a wall or "
@@ -269,8 +278,13 @@ def _judge(batch: list) -> list:
                                             '"kind":"<one of the kinds below>","what":"what is wrong, briefly"}]} (an empty list if all is well).\n'
                                             "Kinds: " + "; ".join(f"{k} = {v}" for k, v in KINDS.items())})
     ans = llm.ask_json(SYSTEM, blocks, max_tokens=6000)
+    found = ans if isinstance(ans, list) else ans.get("problems") if isinstance(ans, dict) else None
+    if not isinstance(found, list):   # no verdict is not a clean one
+        raise ValueError(f"no list of problems in the answer: {str(ans)[:80]}")
     out = []
-    for p in ans.get("problems", []) if isinstance(ans, dict) else []:
+    for p in found:
+        if not isinstance(p, dict):
+            continue
         try:
             k = int(p.get("frame"))
         except (TypeError, ValueError):
@@ -306,11 +320,13 @@ def _sheet(problems: list, out):
     sheet.save(out, "JPEG", quality=85)
 
 
-def _look(frs: list) -> list:
+def _look(frs: list, seen: set) -> list:
+    """What Claude finds wrong in these frames; `seen` gets the beats it really looked at (a batch can fail)."""
     out = []
     for i in range(0, len(frs), BATCH):
         try:
             out += _judge(frs[i:i + BATCH])
+            seen |= {f["id"] for f in frs[i:i + BATCH]}
         except Exception as e:
             print(f"  visual check: frames {i + 1}-{i + BATCH} skipped ({str(e)[:120]})", flush=True)
     return out
@@ -468,6 +484,22 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
     return True
 
 
+def _media_of(ep: Episode, bid: str) -> dict:
+    """The beat's own entries of media/index.json."""
+    media = ep.load("media/index.json") if ep.has("media/index.json") else {}
+    return {k: v for k, v in media.items() if k.startswith(bid + ":")}
+
+
+def _restore(ep: Episode, bid: str, shot: dict, own: dict) -> None:
+    """A beat back to a version it had, exactly (put through _apply again it could be refused, or come back changed)."""
+    sc = ep.load("script.json")
+    _find(sc, bid)[1]["shot"] = copy.deepcopy(shot)
+    if ep.has("media/index.json"):
+        media = {k: v for k, v in ep.load("media/index.json").items() if not k.startswith(bid + ":")}
+        ep.save("media/index.json", {**media, **own})
+    ep.save("script.json", sc)
+
+
 def _sheet_pairs(repairs: list, out):
     """Each repaired frame before (left) and after (right)."""
     pairs = [(r["before"], r["after"], r) for r in repairs if r.get("after")][:10]
@@ -489,9 +521,16 @@ def _sheet_pairs(repairs: list, out):
     sheet.save(out, "JPEG", quality=85)
 
 
+def _opens_on(segs: list, k: int) -> bool:
+    """Whether the segment after k starts from k's picture (a board with the scene's last frame taped up): only then can
+    a change in k show in it."""
+    return k + 1 < len(segs) and segs[k]["kind"] == "scene" and segs[k + 1]["kind"] == "board" \
+        and segments.print_style(segs[k + 1]) != "none"
+
+
 def _within_budget(ep: Episode, todo: list, seconds: float, rank: dict | None = None) -> list:
     """The beats (in order) whose re-rendering fits in this many seconds: a beat costs its whole
-    segment, and the board segment after it when it is a scene (that board opens on its last frame);
+    segment, and the board segment after it when that one opens on its last frame (_opens_on);
     a segment already being rendered for another beat costs nothing more. (Undoing a repair costs
     nothing: segments.render_all keeps every version it renders.)
     A 3D scene takes about a minute to render per second of video, so one with only a minor problem
@@ -506,7 +545,7 @@ def _within_budget(ep: Episode, todo: list, seconds: float, rank: dict | None = 
         if segs[k]["kind"] == "scene" and (rank or {}).get(bid, 2) < 2 and k not in taken:
             print(f"  visual repair: {bid} left as it is (a minor problem in a 3D scene isn't worth rendering it again)", flush=True)
             continue
-        need = {k} | ({k + 1} if segs[k]["kind"] == "scene" and k + 1 < len(segs) else set())
+        need = {k} | ({k + 1} if _opens_on(segs, k) else set())
         extra = sum(cost(j) for j in need - taken)
         if spent + extra > seconds:
             print(f"  visual repair: {bid} left as it is (no time left to render it again)", flush=True)
@@ -525,11 +564,14 @@ def _rerender(ep: Episode, group: list | None):
         segments.render_all(ep, only=set(group))
 
 
-def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
+def repair(ep: Episode, report: dict, group: list | None = None, minutes: float | None = None) -> dict:
     """Fix the flagged beats (see the module's docstring). Changes script.json, media/index.json
     and final/episode.mp4 (group: those segments only); report["problems"] becomes what is still
     wrong, report["repairs"] what was done."""
-    worst = _worst([p for p in report["problems"] if p.get("id")])
+    beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
+    # an archive clip has no shot to rewrite, and a board in its place would be a segment of another kind (every segment
+    # after it renumbered, out of step with the other machines'): it stays flagged
+    worst = _worst([p for p in report["problems"] if p.get("id") and segments.seg_kind(beats[p["id"]].get("shot")) != "footage"])
     if not worst or os.getenv("VISUAL_REPAIR", "1") == "0":
         return report
     serious = sum(p["severity"] == "serious" for p in worst.values())
@@ -541,15 +583,14 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
     llm.STAGE["name"] = "visual repair"
     sc = ep.load("script.json")
     cast = sc.get("cast") or {}
-    beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     state = {}
     for bid, p in sorted(worst.items(), key=lambda x: (-RANK[x[1]["severity"]], x[1]["time"]))[:MAX_REPAIRS]:
         before = ep.path("build", "check", f"before-{bid}.jpg")
         shutil.copy(p["file"], before)
         state[bid] = {"orig": copy.deepcopy(beats[bid].get("shot") or {}), "best": copy.deepcopy(beats[bid].get("shot") or {}),
-                      "pool": _photo_pool(ep, bid, beats[bid].get("shot")), "rank": RANK[p["severity"]], "problem": p, "problems": [p], "tries": [], "before": str(before),
+                      "pool": _photo_pool(ep, bid, beats[bid].get("shot")), "media": _media_of(ep, bid), "rank": RANK[p["severity"]], "problem": p, "problems": [p], "tries": [], "before": str(before),
                       "after": None, "how": None}
-    deadline = time.time() + REPAIR_MINUTES * 60
+    deadline = time.time() + (REPAIR_MINUTES if minutes is None else minutes) * 60
     known = {bid: RANK[p["severity"]] for bid, p in worst.items()}   # each beat's worst problem so far
     dirty = False   # script.json differs from what was last rendered
     for rnd in range(REPAIR_ROUNDS + 1):
@@ -574,7 +615,16 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
         if not changed:
             continue
         print(f"  visual repair round {rnd + 1}: re-rendering {len(changed)} beat(s)", flush=True)
-        _rerender(ep, group)
+        try:
+            _rerender(ep, group)
+        except Exception as e:   # a shot the renderer can't draw must not reach the join, which would stop on it
+            print(f"  visual repair: the new version(s) of {', '.join(changed)} could not be rendered, so they are taken back "
+                  f"({str(e)[:160]})", flush=True)
+            for bid in changed:
+                state[bid]["tries"].append({"what": "it could not be rendered", "shot": _find(ep.load("script.json"), bid)[1]["shot"]})
+                _restore(ep, bid, state[bid]["best"], state[bid]["media"])
+            dirty = True
+            continue
         dirty = False
         # A change can move what the beat after it shows (a board keeps earlier items up, and a board
         # after a scene opens on its last frame), so each beat changed is looked at again with the one
@@ -582,10 +632,12 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
         segs = segments.plan_segments(ep)
         seg_of = {bid: k for k, sg in enumerate(segs) for bid, _, _ in sg["beats"]}
         order = [bid for sg in segs for bid, _, _ in sg["beats"]]
-        recheck = set(changed) | {order[order.index(b) + 1] for b in changed if b in order and order.index(b) + 1 < len(order)}
+        after_it = {b: order[order.index(b) + 1] for b in changed if b in order and order.index(b) + 1 < len(order)}
+        recheck = set(changed) | {a for b, a in after_it.items() if seg_of[a] == seg_of[b] or _opens_on(segs, seg_of[b])}
         frs = frames(ep, only=recheck, tag=f"r{rnd}-", group=group)
         files = {f["id"]: str(f["file"]) for f in frs}
-        after = _look(frs) + scan(ep, only=recheck, group=group)
+        seen = set()
+        after = _look(frs, seen) + scan(ep, only=recheck, group=group)
         now = _worst(after)
         worse = {}   # segment -> a neighbour's problem that wasn't there before
         for bid, p in now.items():
@@ -597,19 +649,21 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
         for bid, how in changed.items():
             s = state[bid]
             shot = _find(sc, bid)[1]["shot"]
-            p = now.get(bid)
-            if RANK[(worse.get(seg_of[bid]) or {}).get("severity")] > RANK[(p or {}).get("severity")]:
-                p = worse[seg_of[bid]]
+            p, broke = now.get(bid), worse.get(seg_of[bid])
+            if RANK[(broke or {}).get("severity")] > RANK[(p or {}).get("severity")]:
+                p = broke
             r = RANK[(p or {}).get("severity")]
-            if r < s["rank"] or (last and r <= s["rank"]):   # better (the plain version: no worse)
-                s.update(best=copy.deepcopy(shot), rank=r, how=how, after=files.get(bid),
+            # better (the plain version: no worse), without breaking a neighbour, and really looked at
+            if bid in seen and not broke and (r < s["rank"] or (last and r <= s["rank"])):
+                s.update(best=copy.deepcopy(shot), media=_media_of(ep, bid), rank=r, how=how, after=files.get(bid),
                          problem=p or s["problem"], problems=[q for q in after if q["id"] == bid])
                 known[bid] = r
             else:   # no better: back to the best version so far, and tell the next try what went wrong
-                s["tries"].append({"what": (p or {}).get("what", "no better"), "shot": shot})
+                if bid in seen:
+                    s["tries"].append({"what": (p or {}).get("what", "no better"), "shot": shot})
                 if p:
                     s["problem"] = p
-                _apply(ep, bid, s["best"], s["pool"])
+                _restore(ep, bid, s["best"], s["media"])
                 dirty = True
         if all(s["rank"] == 0 for s in state.values()):
             break
@@ -635,20 +689,22 @@ def repair(ep: Episode, report: dict, group: list | None = None) -> dict:
     return report
 
 
-def _check(ep: Episode, group: list | None) -> dict:
-    """Look, repair; the report (problems, repairs, checked; "first": what was found before the repairs)."""
+def _check(ep: Episode, group: list | None, only: set | None = None, minutes: float | None = None) -> dict:
+    """Look, repair; the report (problems, repairs, checked; "first": what was found before the repairs; "unseen":
+    frames Claude could not be shown; "scan_only": no Claude, just the frame scan). only: just these beats."""
     claude = llm.available()
     llm.STAGE["name"] = "visual check"
     report = {"checked": 0, "problems": []}
     try:
-        found = scan(ep, group=group)   # free: every frame
+        found = scan(ep, only=only, group=group)   # free: every frame
         print(f"  frame scan: {len(found)} beat(s) with black or frozen picture", flush=True)
         if claude:
-            frs = frames(ep, only=_in_group(ep, group), group=group)
-            report["checked"] = len(frs)
-            report["problems"] = _look(frs)
+            frs, seen = frames(ep, only=only or _in_group(ep, group), group=group), set()
+            report["problems"] = _look(frs, seen)
+            report["checked"], report["unseen"] = len(seen), len(frs) - len(seen)
         else:
-            report["checked"] = len(ep.load("timeline.json")) if group is None else len(_in_group(ep, group))
+            report["checked"] = len(only or _in_group(ep, group) or ep.load("timeline.json"))
+            report["scan_only"] = True
         flagged = {p["id"] for p in report["problems"] if p["severity"] == "serious"}
         report["problems"] += [p for p in found if p["id"] not in flagged]
         report["first"] = copy.deepcopy(report["problems"])
@@ -657,7 +713,7 @@ def _check(ep: Episode, group: list | None) -> dict:
         for p in report["problems"]:
             print(f"    {p['at']} {p['severity']}: {p['what']}", flush=True)
         try:
-            report = repair(ep, report, group) if claude else report
+            report = repair(ep, report, group, minutes) if claude else report
         except Exception as e:
             print(f"  visual repair failed ({str(e)[:200]})", flush=True)
     except Exception as e:
@@ -775,9 +831,37 @@ def check_shard(ep: Episode, k: int, group: list) -> dict:
     return out
 
 
+def _late_beats(ep: Episode) -> set:
+    """The beats planned for a 3D shot that never came: empty on the render machine that checked them."""
+    if not ep.has("cinema/plan.json"):
+        return set()
+    from . import cinema
+    return {b for s in ep.load("cinema/plan.json")["shots"] for b in s["beats"]} - cinema.hidden_beats(ep)
+
+
+def _check_late(ep: Episode, report: dict) -> None:
+    """Those beats get their own graphic on the finishing machine, where nobody had looked at it: rendered now (the
+    join then finds them done), looked at and repaired like the others, into the same report."""
+    try:
+        late = _late_beats(ep)
+        group = [n for n, sg in enumerate(segments.plan_segments(ep)) if late & {bid for bid, _, _ in sg["beats"]}]
+        if not group:
+            return
+        print(f"  visual check: {len(late)} beat(s) whose 3D shot didn't come, rendered and looked at here", flush=True)
+        segments.render_all(ep, only=set(group))
+        r = _check(ep, group, late, min(LATE_MINUTES, REPAIR_MINUTES))
+    except Exception as e:   # (a segment that can't be rendered stops the join itself, with its own error)
+        print(f"  visual check of the late beats failed ({str(e)[:160]})", flush=True)
+        return
+    for key in ("problems", "first", "repairs"):
+        report[key] += r.get(key) or []
+    for key in ("checked", "unseen"):
+        report[key] = (report.get(key) or 0) + (r.get(key) or 0)
+
+
 def merge(ep: Episode) -> dict | None:
     """On the finishing machine: the render machines' repairs put into script.json and
-    media/index.json (so the segments they re-rendered match and nothing is rendered again here),
+    media/index.json (so the segments they re-rendered match and none of those is rendered again here),
     their usage into llm.USAGE, and their reports into one final/visual-check.json.
     None when no render machine checked its segments."""
     parts = sorted(ep.path("repairs").glob("shard-*.json"), key=lambda p: int(re.sub(r"\D", "", p.stem) or 0))
@@ -801,12 +885,15 @@ def merge(ep: Episode) -> dict | None:
         for key in ("problems", "first"):
             report[key] += [dict(x, file=fix(x.get("file"))) for x in r.get(key) or []]
         report["repairs"] += [dict(x, before=fix(x.get("before")), after=fix(x.get("after"))) for x in r.get("repairs") or []]
-        report["checked"] += r.get("checked") or 0
+        for key in ("checked", "unseen"):
+            report[key] = (report.get(key) or 0) + (r.get(key) or 0)
+        report["scan_only"] = report.get("scan_only") or r.get("scan_only", False)
         report["systemic"] = report.get("systemic") or r.get("systemic", False)
         report["shards"].append(d.get("shard"))
         llm.USAGE.extend(d.get("usage") or [])
     ep.save("script.json", sc)
     ep.save("media/index.json", media)
+    _check_late(ep, report)
     report["repairs"].sort(key=lambda x: [int(n) for n in re.findall(r"\d+", x.get("at") or "0")])
     print(f"  visual check from {len(parts)} render machine(s): {report['checked']} frames, "
           f"{sum(r['rank'] == 0 for r in report['repairs'])} of {len(report['repairs'])} repaired beat(s) fixed", flush=True)
@@ -820,7 +907,7 @@ def summary(ep: Episode) -> str:
     r = ep.load("final/visual-check.json")
     probs = r.get("problems", [])
     if not r.get("checked"):
-        return ""
+        return "**Visual check:** it could not run, so nobody has looked at this video: watch it before it goes out."
     lines = []
     reps = r.get("repairs") or []
     if reps:
@@ -830,6 +917,11 @@ def summary(ep: Episode) -> str:
     if r.get("systemic"):
         lines += ["**Visual check:** so much of the video looked broken that the fault is in a renderer, not the shots; "
                   "nothing was repaired.", ""]
+    if r.get("scan_only"):
+        lines += ["**Visual check:** Claude was not available on every machine: there only a scan for black and frozen "
+                  "picture was done.", ""]
+    if r.get("unseen"):
+        lines += [f"**Visual check:** {r['unseen']} frame(s) could not be looked at (Claude gave no answer for them).", ""]
     if not probs:
         return "\n".join(lines + [f"**Visual check:** {r['checked']} frames looked at, nothing broken left."]).strip()
     serious = sum(p["severity"] == "serious" for p in probs)
