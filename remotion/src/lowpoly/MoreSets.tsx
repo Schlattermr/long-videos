@@ -217,7 +217,8 @@ const Garage: SetDef['C'] = ({o, t}) => (
 		{[0, 1, 2].map((k) => <D.B key={k} s={[.4, .045, .4]} p={[4.6, .03 + k * .05, -.6]} r={k * .2} c="#d8c39a" />)}
 		<D.B s={[.55, .85, .55]} p={[4.9, .43, -2.9]} c="#f1f1ee" rough={.3} />
 		<group position={[4.2, 0, 1.6]} rotation={[0, -Math.PI / 2, 0]}><D.Sofa c="#6b5a7a" w={2} /></group>
-		<group position={[-4.9, 0, 1.4]} rotation={[0, Math.PI / 2, 0]}><D.ShelfUnit len={2} rows={4} colors={['#c49a64', '#5a7a9a', '#b58a55', '#8a9099']} body="#6b6b70" double={false} /></group>
+		{/* (its back to the wall: turned the other way it stood half through it) */}
+		<group position={[-5.32, 0, 1.4]}><D.ShelfUnit len={2} rows={4} colors={['#c49a64', '#5a7a9a', '#b58a55', '#8a9099']} body="#6b6b70" double={false} /></group>
 		<D.Whiteboard p={[5.4, 1.6, -.6]} r={-Math.PI / 2} seed={4} />
 		<D.Pendant p={[-1.2, 3.4, -.6]} drop={.9} kind="dome" c="#2a2e38" light={4} />
 		<D.Pendant p={[1.8, 3.4, -.6]} drop={.9} kind="dome" c="#2a2e38" light={4} />
@@ -235,6 +236,8 @@ const Newsroom: SetDef['C'] = ({o, t}) => {
 			<Bg c={'#05070f'} />
 			<hemisphereLight args={['#7f9ad0', '#0a0c18', .55]} />
 			<spotLight position={[0, 5.5, 4]} angle={.6} penumbra={.7} intensity={70} distance={14} castShadow />
+			{/* the key lights on the desk: the spot's beam lands in front of it, and whoever read the news was a dark shape */}
+			{[-1, 1].map((s) => <pointLight key={`key${s}`} position={[s * 1.7, 2.6, .1]} intensity={7} distance={6} color="#eef2ff" />)}
 			<Floor c="#141a2c" kind="tile" />
 			{/* the video wall behind the desk: the headline, a chart, a city */}
 			<D.B s={[9, 4.2, .2]} p={[0, 2.1, -3.6]} c="#0a0d18" />
@@ -273,7 +276,7 @@ const PressConference: SetDef['C'] = ({o, t}) => {
 			<Room wall={o.wall ?? '#c9c2b4'} floor="#3a3f4f" w={12} d={8} h={4.2} o={o} fk="carpet" wk="panel" />
 			<mesh position={[0, 2.0, -3.85]}><planeGeometry args={[6.4, 3.4]} /><meshStandardMaterial map={tex} roughness={.9} /></mesh>
 			{/* the podium with the microphones, flags either side */}
-			<group position={[0, 0, -2.4]}>
+			<group position={[0, 0, -2.4]} userData={{stays: true}}>
 				<D.B s={[.9, 1.15, .55]} p={[0, .58, 0]} c="#5a3a26" rough={.4} />
 				<D.B s={[1.0, .06, .7]} p={[0, 1.18, .02]} c="#6b4a30" rx={-.15} />
 				<mesh position={[0, .7, .28]} material={flat('#c9a24a')}><circleGeometry args={[.2, 24]} /></mesh>
@@ -295,20 +298,25 @@ const PressConference: SetDef['C'] = ({o, t}) => {
 	);
 };
 
-const Interrogation: SetDef['C'] = ({o, t}) => (
+const Interrogation: SetDef['C'] = ({o, t}) => {
+	// what the lamp shines at: the table under it (a spot light left alone aims at the middle of the room, so it lit
+	// the detective's side and left the suspect in the dark)
+	const under = useMemo(() => new THREE.Object3D(), []);
+	return (
 	<group>
+		<primitive object={under} position={[0, 0, -.6]} />
 		<Bg c={'#08090c'} />
 		<hemisphereLight args={['#9aa3b8', '#2a2c34', .75]} />
-		<Room wall={o.wall ?? '#5c6168'} floor="#3a3d42" w={7} d={6} h={3.2} o={o} fk="concrete" wk="concrete" />
+		<Room wall={o.wall ?? '#5c6168'} floor="#3a3d42" w={7} d={6} h={3.2} front={4.8} o={o} fk="concrete" wk="concrete" />
 		{/* the one lamp over the table */}
 		<group position={[0, 3.2, -.6]}>
 			<D.Cy r={.01} h={1.0} p={[0, -.5, 0]} c="#111" n={6} />
 			<mesh position={[0, -1.1, 0]} material={flat('#2a2e38')}><coneGeometry args={[.32, .3, 16, 1, true]} /></mesh>
 			<mesh position={[0, -1.2, 0]} material={glow('#fff3d0')}><sphereGeometry args={[.06, 10, 8]} /></mesh>
-			<spotLight position={[0, -1.15, 0]} angle={.75} penumbra={.5} intensity={45 * (.96 + .04 * Math.sin(t * 40))} distance={6} castShadow />
+			<spotLight target={under} position={[0, -1.15, 0]} angle={1.0} penumbra={.5} intensity={20 * (.96 + .04 * Math.sin(t * 40))} distance={6} castShadow />
 		</group>
 		{/* a soft light from the camera's side: whoever stands outside the lamp's cone was a black shape */}
-		<pointLight position={[.4, 2.4, 3]} intensity={9} distance={8} color="#c9d4ee" />
+		<pointLight position={[.4, 2.4, 3]} intensity={13} distance={8} color="#c9d4ee" />
 		<D.B s={[1.6, .06, .9]} p={[0, .76, -.6]} c="#8a9099" rough={.35} />
 		{[-.75, .75].map((x) => [-1, -.2].map((z) => <D.Cy key={`${x}${z}`} r={.025} h={.74} p={[x, .37, z]} c="#5a606b" n={8} />))}
 		<D.SideChair p={[0, 0, -1.4]} c="#5a606b" />
@@ -319,14 +327,16 @@ const Interrogation: SetDef['C'] = ({o, t}) => (
 		{/* the one-way mirror, the door, the camera in the corner */}
 		<D.B s={[.06, 1.4, 3.2]} p={[-3.38, 1.7, -.4]} c="#0b0d12" rough={.05} />
 		<D.B s={[.08, 1.5, 3.3]} p={[-3.4, 1.7, -.4]} c="#3a3d42" />
-		<D.B s={[1.0, 2.1, .08]} p={[2, 1.05, -2.94]} c="#4a4e55" />
-		<D.B s={[.35, .25, .02]} p={[2, 1.65, -2.89]} c="#9fb4c9" rough={.1} />
-		<D.B s={[.06, .04, .14]} p={[2.38, 1.05, -2.88]} c="#c9cfd8" />
+		{/* (standing out of the wall: its face lay exactly in the wall's and the two flickered through each other) */}
+		<D.B s={[1.0, 2.1, .08]} p={[2, 1.05, -2.89]} c="#4a4e55" />
+		<D.B s={[.35, .25, .02]} p={[2, 1.65, -2.845]} c="#9fb4c9" rough={.1} />
+		<D.B s={[.06, .04, .14]} p={[2.38, 1.05, -2.83]} c="#c9cfd8" />
 		<D.SecurityCam p={[3.35, 2.9, -2.8]} r={-Math.PI / 4} />
 		<mesh position={[3.25, 2.95, -2.68]} material={Math.sin(t * 3) > 0 ? glow('#ff2a2a') : flat('#3a0d0d')}><sphereGeometry args={[.02, 6, 4]} /></mesh>
 		<D.WallClock p={[0, 2.6, -2.88]} t={t} />
 	</group>
-);
+	);
+};
 
 const Lab: SetDef['C'] = ({o, t}) => {
 	const liquids = ['#3ddc84', '#5b8cff', '#ff5a5a', '#e9c46a', '#b07cff', '#2ad4d4'];
@@ -375,7 +385,8 @@ const Mansion: SetDef['C'] = ({o, t}) => (
 		{/* a wall of glass at the back: a terrace, a pool, the sea */}
 		<mesh position={[0, .01, -6]} rotation={[-Math.PI / 2, 0, 0]} material={flat('#d9cfbd')}><planeGeometry args={[30, 4]} /></mesh>
 		<mesh position={[1, .03, -6]} rotation={[-Math.PI / 2, 0, 0]} material={glow('#2aa6d8')}><planeGeometry args={[6, 2.2]} /></mesh>
-		<mesh position={[0, 0, -14]} rotation={[-Math.PI / 2, 0, 0]} material={flat('#2f7fb5')}><planeGeometry args={[60, 12]} /></mesh>
+		{/* (just above the marble floor, which runs on under it: level with it, the two flickered in stripes) */}
+		<mesh position={[0, .02, -14]} rotation={[-Math.PI / 2, 0, 0]} material={flat('#2f7fb5')}><planeGeometry args={[60, 12]} /></mesh>
 		{[-5, -1, 3, 7].map((x, i) => <Tree key={x} p={[x, 0, -7.6 - (i % 2)]} s={1.6} c="#3f7d58" />)}
 		{Array.from({length: 7}, (_, i) => <D.B key={i} s={[.08, 5, .12]} p={[-6 + i * 2, 2.5, -4]} c="#e9e4da" />)}
 		<mesh position={[0, 2.5, -4.02]} material={glass('#cfe6f5', .12, .05)}><planeGeometry args={[12, 5]} /></mesh>

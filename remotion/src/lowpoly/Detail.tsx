@@ -775,7 +775,7 @@ export const BusShelter: React.FC<{p: V3; r?: number; ad?: string}> = ({p, r, ad
 		<B s={[3.0, .08, 1.4]} p={[0, 2.34, 0]} c="#3a3d45" />
 		<mesh position={[0, 1.2, -.62]} material={glass('#cfe3ef', .25, .05, 0)}><planeGeometry args={[2.8, 2.1]} /></mesh>
 		<B s={[.06, 1.7, 1.1]} p={[1.4, 1.1, 0]} c={ad} />
-		<mesh position={[1.37, 1.1, 0]} rotation={[0, -Math.PI / 2, 0]} material={glowMat('#f4e7c0')}><planeGeometry args={[1, 1.6]} /></mesh>
+		<mesh position={[1.365, 1.1, 0]} rotation={[0, -Math.PI / 2, 0]} material={glowMat('#f4e7c0')}><planeGeometry args={[1, 1.6]} /></mesh>
 		{[0, 1, 2].map((k) => <B key={k} s={[1.8, .035, .1]} p={[-.3, .48, -.4 + k * .11]} c="#7a5230" />)}
 	</At>
 );

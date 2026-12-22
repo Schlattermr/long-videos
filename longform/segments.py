@@ -220,7 +220,9 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
     out, prev, k, flip = [], None, 0, False
     for i in range(len(bounds) - 1):
         a, b = bounds[i], bounds[i + 1]
-        piece = {**shot, "start": round(t0 + a, 3), "end": round(t0 + b, 3)}
+        # beat: the whole beat the piece is cut from. What happens in it (a walk, keyframed lights) runs over the
+        # beat, not over each piece: a walker set off again from the start at every cut
+        piece = {**shot, "start": round(t0 + a, 3), "end": round(t0 + b, 3), "beat": [round(t0, 3), round(t0 + seconds, 3)]}
         if i > 0:
             piece["whip_in"] = False
         if ins and abs(a - ins[0]) < 1e-6:
@@ -250,6 +252,17 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
             piece["camera"] = c
         out.append(piece)
     return out
+
+
+def _continues(shots: list, shot: dict) -> bool:
+    """Whether a beat marked "continue" can run on in the shot before it: the same place, filmed on the people (an
+    insert on a prop would stay on the prop for the whole beat), everyone in it already there (someone new would
+    be standing in the first beat too, perhaps on another's mark), and nobody walking twice (one walk to a shot:
+    the first would be lost). Otherwise it is cut like any other beat."""
+    if not shots or shots[-1]["set"] != shot["set"] or (shots[-1]["camera"] or {}).get("preset") == "detail":
+        return False
+    there = {a["id"]: a for a in shots[-1]["actors"]}
+    return all(a["id"] in there and not (a.get("walk") and there[a["id"]].get("walk")) for a in shot["actors"])
 
 
 def scene_props(ep: Episode, seg: dict) -> dict:
@@ -289,26 +302,31 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                 "camera": (dict(sh.get("camera") or {}, preset="wide") if sh.get("set") == "city" and (sh.get("camera") or {}).get("preset") not in (None, "wide", "high") else sh.get("camera", {})),
                 "actors": [] if sh.get("set") == "city" else actors, "props": sh.get("props", []),
                 "whip_in": (beat.get("edit") or {}).get("transition") == "whip" and k > 0}
+        # one continuous shot across beats: "continue": true extends the previous shot
+        on = bool(sh.get("continue")) and _continues(shots, shot)
         # Cut the beat up: a new angle every clause or sentence (2-3.5 s), and an insert on a prop when
         # the line names it.
-        pieces = [] if (sh.get("continue") and shots and shots[-1]["set"] == shot["set"]) else cut_beat(
+        pieces = [] if on else cut_beat(
             shot, sh, timing.get(bid, {}).get("words") or [], t["seconds"], clk.start, actors,
             (shots[-1]["camera"] or {}).get("preset", "wide") if shots and shots[-1]["set"] == shot["set"] else None)
         second = pieces[1:] if pieces else []
         if pieces:
             shot = pieces[0]
-        # one continuous shot across beats: "continue": true extends the previous shot
-        if sh.get("continue") and shots and shots[-1]["set"] == shot["set"]:
+        if on:
+            for s in shots:   # (the pieces of the beat it extends: what happens in it runs on to the new end)
+                if s["beat"] == shots[-1]["beat"] and s is not shots[-1]:
+                    s["beat"] = [s["beat"][0], shot["end"]]
             shots[-1]["end"] = shot["end"]
-            for a in actors:
-                prev = next((x for x in shots[-1]["actors"] if x["id"] == a["id"]), None)
-                if prev:
-                    prev["poses"] = sorted(prev["poses"] + [p for p in a["poses"] if p[0] > clk.start or a["poses"].index(p)])
-                    for key in ("walk", "laugh", "face"):
-                        if key in a:
-                            prev[key] = a[key]
-                else:
-                    shots[-1]["actors"].append(a)
+            shots[-1]["beat"] = [shots[-1]["beat"][0], shot["end"]]
+            for a in shot["actors"]:
+                prev = next(x for x in shots[-1]["actors"] if x["id"] == a["id"])
+                # they go on as they were, unless this beat has them do something else ("stand" is also what a
+                # pose nobody wrote becomes)
+                told = [p for i, p in enumerate(a["poses"]) if i or p[1] not in ("stand", prev["poses"][-1][1])]
+                prev["poses"] = sorted(prev["poses"] + told)
+                for key in ("walk", "laugh", "face"):
+                    if key in a:
+                        prev[key] = a[key]
         else:
             shots.append(shot)
         shots.extend(second)

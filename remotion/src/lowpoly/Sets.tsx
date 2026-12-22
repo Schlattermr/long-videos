@@ -127,14 +127,24 @@ export const Light: React.FC<{time?: string; k?: number; warm?: boolean}> = ({ti
 export const Floor: React.FC<{c: string; s?: number; kind?: Surf}> = ({c, s = 40, kind}) => (
 	<mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={kind ? surface(kind, c, s, s) : flat(c)}><planeGeometry args={[s, s]} /></mesh>
 );
-export const Wall: React.FC<{s: V3; p: V3; c: string; kind?: Surf}> = ({s, p, c, kind}) => (
-	<mesh position={p} receiveShadow castShadow geometry={rounded(s)}
+export const Wall: React.FC<{s: V3; p: V3; c: string; kind?: Surf; shadow?: boolean}> = ({s, p, c, kind, shadow = true}) => (
+	<mesh position={p} receiveShadow castShadow={shadow} geometry={rounded(s)}
 		material={kind ? surface(kind, c, s[0] > s[2] ? s[0] : s[2], s[1]) : flat(c)} />
 );
 // fk / wk: the floor's and the walls' surface (wood, tile, carpet, brick, ...)
-export const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: number; o?: SetOpts; decor?: number[] | false; fk?: Surf; wk?: Surf}> = ({wall, floor, w = 12, d = 7, h = 4.2, o, decor = false, fk, wk = 'plaster'}) => (
+// front: where the room ends behind the cameras (just past the set's bounds): filming someone who faces into the
+// room (the near side of the boardroom table, a counsel table) looked out past the end of the walls into nothing.
+// These walls throw no shadow, so the light in the room is what it was.
+// stands: where the set's own plants and lamps stand along the back wall (no second one is put inside them)
+export const Room: React.FC<{wall: string; floor: string; w?: number; d?: number; h?: number; o?: SetOpts; decor?: number[] | false; stands?: number[]; fk?: Surf; wk?: Surf; front?: number}> = ({wall, floor, w = 12, d = 7, h = 4.2, o, decor = false, stands, fk, wk = 'plaster', front = 6.8}) => (
 	<group>
-		{decor && o?.variant !== undefined ? <Decor variant={o.variant} back={-d / 2} width={w} avoid={decor} /> : null}
+		{decor && o?.variant !== undefined ? <Decor variant={o.variant} back={-d / 2} width={w} avoid={decor} stands={stands} /> : null}
+		{[-1, 1].map((s) => <group key={s}>
+			<Wall s={[.2, h, front - d / 2]} p={[s * w / 2, h / 2, (front + d / 2) / 2]} c={wall} kind={wk} shadow={false} />
+			<D.B s={[.03, .12, front - d / 2]} p={[s * (w / 2 - .115), .06, (front + d / 2) / 2]} c="#efe9df" />
+		</group>)}
+		<Wall s={[w, h, .2]} p={[0, h / 2, front]} c={wall} kind={wk} shadow={false} />
+		<D.B s={[w - .2, .12, .03]} p={[0, .06, front - .115]} c="#efe9df" />
 		<Floor c={o?.floor ?? floor} kind={fk} />
 		<Wall s={[w, h, .2]} p={[0, h / 2, -d / 2]} c={wall} kind={wk} />
 		<Wall s={[.2, h, d]} p={[-w / 2, h / 2, 0]} c={wall} kind={wk} />
@@ -252,7 +262,7 @@ const Boardroom: SetDef['C'] = ({o}) => (
 	<group>
 		<Bg c={'#161a28'} />
 		<Light warm time={o.time} />
-		<Room wall={o.wall ?? '#4a5070'} floor="#2b2f3d" o={o} decor={[-1.6, -1.2, 0, 1.2, 1.6]} fk="carpet" />
+		<Room wall={o.wall ?? '#4a5070'} floor="#2b2f3d" o={o} decor={[-1.6, -1.2, 0, 1.2, 1.6]} stands={[-4, 4]} fk="carpet" />
 		<pointLight position={[0, 3.4, -.4]} intensity={9} distance={9} color="#fff0dc" />
 		<group position={[0, 0, -.9]}><D.Table w={4.4} d={1.4} h={.78} c="#5a3a26" /></group>
 		{[-1.5, -.5, .5, 1.5].map((x) => <group key={`g${x}`}><D.Cy r={.035} r2={.03} h={.14} p={[x + .3, .85, -1.25]} c="#cfe3ef" /><D.B s={[.21, .005, .29]} p={[x, .785, -1.3]} c="#f4f1ea" /></group>)}
@@ -264,7 +274,7 @@ const Boardroom: SetDef['C'] = ({o}) => (
 		<group position={[0, 0, -3.15]}><D.Counter w={3.4} h={.75} d={.45} c="#3a2618" top="#2a1a10" /></group>
 		<D.Cy r={.07} r2={.06} h={.24} p={[-1.2, .87, -3.15]} c="#cfe3ef" />
 		{[-.95, -.8].map((x) => <D.Cy key={x} r={.035} r2={.03} h={.12} p={[x, .81, -3.12]} c="#cfe3ef" />)}
-		{[-1.4, 0, 1.4].map((x) => <D.Pendant key={x} p={[x, 4.2, -.9]} drop={1.0} kind="bowl" c="#22252f" light={x === 0 ? 0 : 2} />)}
+		{[-1.4, 0, 1.4].map((x) => <D.Pendant key={x} p={[x, 4.2, -.9]} drop={.55} kind="bowl" c="#22252f" light={x === 0 ? 0 : 2} />)}
 		{[-1.5, .5].map((x) => <D.Laptop key={x} p={[x, .78, -.45]} glow="#9fc6f0" />)}
 		<D.Cy r={.13} r2={.15} h={.035} p={[0, .8, -.9]} c="#22252f" />
 		<D.Frame p={[-5.9, 2.0, -1.2]} r={Math.PI / 2} w={1.3} h={.9} art="#c49a3a" seed={(o.variant ?? 0) + 5} />
@@ -279,7 +289,7 @@ const Store: SetDef['C'] = ({o}) => {
 		<group>
 			<Bg c={'#1a1d2a'} />
 			<Light warm />
-			<Room wall={o.wall ?? '#e9e4da'} floor="#cfc7b8" w={14} d={9} o={o} fk="tile" />
+			<Room wall={o.wall ?? '#e9e4da'} floor="#cfc7b8" w={14} d={9} o={o} fk="tile" front={7.3} />
 			{[-3.6, -1.2, 3.6].map((x, k) => (
 				<group key={x} position={[x, 0, -1.6]}>
 					<D.ShelfUnit len={3.6} rows={4} colors={pal} seed={k + 1} />
@@ -365,7 +375,7 @@ const Street: SetDef['C'] = ({o}) => {
 			<Light time={o.time ?? 'night'} />
 			<Floor c={night ? '#2a3047' : '#8a8f99'} s={60} />
 			{/* pavement where the cast stands (with its kerb), the road behind it, pavement beyond */}
-			<Box s={[60, .02, 7.4]} p={[0, .011, .1]} c={night ? '#3a4058' : '#a3a6ad'} />
+			<Box s={[60, .02, 6.4]} p={[0, .011, .6]} c={night ? '#3a4058' : '#a3a6ad'} />
 			<Box s={[60, .1, .14]} p={[0, .05, -2.66]} c={night ? '#4a5068' : '#c4c6cb'} />
 			{road ? <>
 				<Box s={[60, .02, 2.6]} p={[0, .01, -3.9]} c={night ? '#1d2235' : '#4a4f5a'} />
@@ -425,7 +435,7 @@ const Warehouse: SetDef['C'] = ({t}) => (
 	<group>
 		<Bg c={'#1c1f26'} />
 		<Light k={.9} />
-		<Room wall="#6d6a63" floor="#8a8781" w={16} d={10} h={6} fk="concrete" wk="metal" />
+		<Room wall="#6d6a63" floor="#8a8781" w={16} d={10} h={6} front={8.3} fk="concrete" wk="metal" />
 		{[-4.5, -1.5, 1.5, 4.5].map((x) => (
 			<group key={x} position={[x, 0, -3]}>
 				<D.RackBay w={2.4} levels={3} fill={.9} />
@@ -481,7 +491,7 @@ const Factory: SetDef['C'] = ({t}) => (
 	<group>
 		<Bg c={'#1a1c22'} />
 		<Light k={.85} />
-		<Room wall="#4b5058" floor="#5a5d63" w={16} d={10} h={6} fk="concrete" wk="metal" />
+		<Room wall="#4b5058" floor="#5a5d63" w={16} d={10} h={6} front={8.3} fk="concrete" wk="metal" />
 		<group position={[0, 0, -1.6]}><D.Conveyor len={11.6} /></group>
 		{/* boxes ride out of the left tunnel and into the right one: each is only drawn while it is wholly
 		    inside the belt's span, and it is out of sight behind a tunnel's walls and curtain at both ends */}
@@ -516,7 +526,7 @@ const TradingFloor: SetDef['C'] = ({o, t}) => {
 		<group>
 			<Bg c={'#0d1018'} />
 			<Light k={.8} />
-			<Room wall="#1f2433" floor="#2a2e38" w={16} d={10} h={5} fk="carpet" />
+			<Room wall="#1f2433" floor="#2a2e38" w={16} d={10} h={5} front={8.3} fk="carpet" />
 			{[-2.6, 0, 2.6].map((z, row) => [-4, -2, 0, 2, 4].map((x, k) => (
 				<group key={`${row}${k}`} position={[x, 0, z - 1.2]}>
 					<D.Desk w={1.7} d={.8} h={.8} c="#3a3f4f" side={k % 2 ? 1 : -1} />
@@ -543,7 +553,7 @@ const Home: SetDef['C'] = ({o, t}) => (
 		<Bg c={'#1d1a24'} />
 		<Light warm time={o.time ?? 'night'} k={1.15} />
 		<pointLight position={[-.4, 2.9, .9]} intensity={6} distance={7} color="#ffe2b8" />   {/* (up by the ceiling: at head height it burnt out the face of whoever stood at the centre mark) */}
-		<Room wall={o.wall ?? '#b89f87'} floor="#7a5c44" o={o} decor={[1.6, -.4, -1.2, .4, -4.5]} fk="wood" />
+		<Room wall={o.wall ?? '#b89f87'} floor="#7a5c44" o={o} decor={[1.6, 2.3, -.4, -1.2, .4, -4.5]} fk="wood" />
 		<group position={[-.4, 0, -1.4]}><D.Sofa c="#5a6b8c" w={2.5} /></group>
 		<D.B s={[3.2, .01, 2.2]} p={[-.4, .006, -.2]} c="#8a5a4a" rough={1} />
 		<group position={[-.4, 0, 1.1]}><D.Table w={1.4} d={.55} h={.42} c="#3a2a1e" leg="#2a1e14" /></group>
@@ -748,7 +758,7 @@ const Courtroom: SetDef['C'] = ({o}) => (
 	<group>
 		<Bg c={'#1a1612'} />
 		<Light warm k={.9} />
-		<Room wall={o.wall ?? '#7a5a3e'} floor="#5a4330" o={o} decor={[0, -.6, .6]} fk="wood" wk="panel" />
+		<Room wall={o.wall ?? '#7a5a3e'} floor="#5a4330" o={o} decor={[0, -.6, .6, -2, 2]} fk="wood" wk="panel" />
 		<Box s={[3.4, 1.3, .9]} p={[0, .65, -2.4]} c="#4a2f1e" /><Box s={[3.6, .12, 1]} p={[0, 1.36, -2.4]} c="#3a2416" />
 		<Box s={[3.4, .45, .65]} p={[0, .225, -3.175]} c="#3a2416" /><Chair p={[0, .45, -2.95]} c="#2a1a10" />
 		<Box s={[1.1, 1.0, .8]} p={[2.6, .5, -1.6]} c="#4a2f1e" />
@@ -789,7 +799,7 @@ const Vault: SetDef['C'] = ({o, t}) => {
 		<group>
 			<Bg c={'#14161c'} />
 			<Light warm k={.85} />
-			<Room wall={o.wall ?? '#4a4e57'} floor="#3a3d45" o={o} decor={[2.8, 2, -4, -3, -2, -1]} fk="concrete" wk="concrete" />
+			<Room wall={o.wall ?? '#4a4e57'} floor="#3a3d45" o={o} decor={[2.8, 2, 3.8, -4.4, -4, -3, -2, -1]} fk="concrete" wk="concrete" />
 			<group position={[2.8, 0, -3.3]}><Cyl r={1.3} h={.3} p={[0, 1.5, 0]} c="#9aa0aa" n={40} rot={[Math.PI / 2, 0, 0]} /><Cyl r={.25} h={.4} p={[0, 1.5, .2]} c="#c9cfd8" n={24} rot={[Math.PI / 2, 0, 0]} /></group>
 			<group position={[2.8, 1.5, -3.15]}>
 				{Array.from({length: 12}, (_, i) => <D.Cy key={i} r={.07} h={.1} p={[Math.cos(i * Math.PI / 6) * 1.05, Math.sin(i * Math.PI / 6) * 1.05, .05]} rot={[Math.PI / 2, 0, 0]} c="#c9cfd8" n={14} />)}
@@ -808,7 +818,8 @@ const Vault: SetDef['C'] = ({o, t}) => {
 			{[-1, 1].map((s) => <D.Pendant key={s} p={[s * 1.2, 4.2, -.9]} drop={.9} kind="cone" c="#3a3d45" />)}
 			<Box s={[3.6, .1, 1.4]} p={[0, .76, -.9]} c="#3a241a" />
 			<Box s={[3.4, .7, 1.2]} p={[0, .38, -.9]} c="#2b1b12" />
-			{bricks.slice(0, Math.round(bricks.length * share)).map((p, i) => <Box key={i} s={[.36, .09, .18]} p={p} c={i % 2 ? '#7fae6b' : '#8fbf78'} />)}
+			{/* (a pile at a time: the bricks in the camera's way go by the pile, or the ones above are left in the air) */}
+			{Array.from({length: 32}, (_, k) => <group key={k}>{bricks.map((p, i) => i % 32 === k && i < Math.round(bricks.length * share) ? <Box key={i} s={[.36, .09, .18]} p={p} c={i % 2 ? '#7fae6b' : '#8fbf78'} /> : null)}</group>)}
 			<pointLight position={[0, 2.6, 0]} intensity={8} distance={6} color="#ffe2a8" />
 		</group>
 	);
@@ -840,7 +851,7 @@ const Restaurant: SetDef['C'] = ({o, t}) => (
 	<group>
 		<Bg c={'#1c1612'} />
 		<Light warm time={o.time ?? 'evening'} k={.9} />
-		<Room wall={o.wall ?? '#a8573a'} floor="#4a3a2a" o={o} decor={[0, -1.5, 1.5, -2.2, 2.2]} fk="wood" wk="brick" />
+		<Room wall={o.wall ?? '#a8573a'} floor="#4a3a2a" o={o} decor={[0, -1.5, 1.5, -2.2, 2.2]} stands={[-4.8, 4.8]} fk="wood" wk="brick" />
 		{[[-2.6, -1.2], [0, -1.2], [2.6, -1.2], [-1.3, .9], [1.3, .9]].map(([x, z], i) => (
 			<group key={i} position={[x, 0, z]}>
 				<Cyl r={.5} h={.05} p={[0, .745, 0]} c="#e9e4da" /><Cyl r={.05} h={.72} p={[0, .36, 0]} c="#333" /><Cyl r={.25} h={.03} p={[0, .015, 0]} c="#333" />
@@ -862,7 +873,8 @@ const Restaurant: SetDef['C'] = ({o, t}) => (
 		{[-4.8, 4.8].map((x) => <D.Plant key={x} p={[x, 0, -2.6]} s={1.6} />)}
 		<D.Frame p={[-5.9, 2.0, 2.0]} r={Math.PI / 2} w={.7} h={.9} art="#c49a3a" seed={2} />
 		<Sign text={o.sign ?? 'OPEN'} p={[0, 3.15, -3.37]} w={3} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} on={.85 + .15 * Math.sin(t * 3)} />
-		{[-2, 0, 2].map((x) => <group key={x} position={[x, 3.4, -.5]}><Cyl r={.02} h={.8} p={[0, .3, 0]} c="#333" /><mesh material={glow('#ffcf8a')}><coneGeometry args={[.25, .25, 6]} /></mesh><pointLight position={[0, -.3, 0]} intensity={3} distance={4} color="#ffcf8a" /></group>)}
+		{/* (no lamp in the middle, only its light: it hung in front of the place's own name) */}
+		{[-2, 0, 2].map((x) => <group key={x} position={[x, 3.4, -.5]}>{x ? <><Cyl r={.02} h={.8} p={[0, .3, 0]} c="#333" /><mesh material={glow('#ffcf8a')}><coneGeometry args={[.25, .25, 6]} /></mesh></> : null}<pointLight position={[0, -.3, 0]} intensity={3} distance={4} color="#ffcf8a" /></group>)}
 	</group>
 );
 
@@ -875,7 +887,7 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		{Array.from({length: 9}, (_, i) => <Box key={i} s={[.12, 3.6, .12]} p={[-8 + i * 2, 1.8, -3]} c="#5a606b" />)}
 		<mesh position={[0, 1.8, -3.05]} material={glass('#9fd0ee', .35, .1, 0)}><planeGeometry args={[16, 3.6]} /></mesh>
 		<group position={[(t * 1.5) % 30 - 15, 1.4 + Math.max(0, ((t * 1.5) % 30 - 5)) * .12, -9]} scale={1.4}><Prop p={{type: 'plane', pos: [0, 0], color: o.accent ?? '#1d4e89'}} t={t} /></group>
-		<group position={[3, 0, -6]} scale={1.2}><Prop p={{type: 'plane', pos: [0, 0], y: .6, color: o.accent ?? '#c1272d'}} t={t} /></group>
+		<group position={[3, 0, -6]} scale={1.2}><Prop p={{type: 'plane', pos: [0, 0], y: .24, color: o.accent ?? '#c1272d'}} t={t} /></group>
 		{[-4, -2.6, -1.2].map((x) => [0, 1].map((r) => <D.SideChair key={`${x}${r}`} p={[x, 0, .5 + r * 1.1]} r={Math.PI} c="#2a3a5a" />))}
 		<group position={[3.2, 0, 1]}><D.Counter w={1.8} h={.95} c="#2b3350" /></group>
 		<D.Screen p={[-4.4, 2.55, -2.6]} w={2.4} h={1.4} map={boardTex(['FLIGHT | TO | GATE | STATUS', 'UA 204 | DENVER | 12 | DELAYED', 'DL 88 | ATLANTA | 14 | BOARDING', 'AA 1430 | DALLAS | 9 | ON TIME', 'B6 615 | BOSTON | 11 | CANCELLED', 'WN 37 | CHICAGO | 15 | ON TIME'])} />
@@ -884,6 +896,7 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		<D.Stanchions a={[2.2, 2.0]} b={[4.4, 2.0]} n={4} rope="#1d3f8f" />
 		{[-6.4, 6.4].map((x) => <D.Plant key={x} p={[x, 0, -2.4]} s={1.6} />)}
 		<group position={[5.8, 0, -.6]}><D.Bin /></group>
+		{[-1, 1].map((s) => <D.Cy key={`gp${s}`} r={.03} h={2.6} p={[3.2 + s * 1.05, 1.3, .16]} c="#3a3d45" n={8} />)}
 		<Sign text={o.sign ?? 'GATE 12  DELAYED'} p={[3.2, 2.3, .2]} w={2.4} h={.6} bg="#0d1020" ink={o.signColor ?? '#ffd23f'} />
 	</group>
 );
@@ -991,7 +1004,7 @@ const Port: SetDef['C'] = ({o, t}) => {
 				<Box s={[4.4, .3, 5.4]} p={[-14, SHIP_DECK + 5.15, 0]} c="#c9ccd2" />
 				{Array.from({length: 6}, (_, i) => <mesh key={i} position={[-15.6 + i * .64, SHIP_DECK + 4.2, 2.51]} material={glow('#ffd9a0')}><planeGeometry args={[.45, .35]} /></mesh>)}
 				<D.Cy r={.7} h={2.2} p={[-11.4, SHIP_DECK + 1.1, 0]} c="#c1272d" />
-				{[-8.4, -2.9, 2.6, 8.1].map((x, i) => [-1, 1].map((r) => {
+				{[-8.4, -2.9, 2.6, 8.4].map((x, i) => [-1, 1].map((r) => {
 					// the box the crane takes stands third on the stack at the crane's line
 					const n = x === 2.6 && r === 1 ? 2 : [3, 2, 3, 1][(i + (r > 0 ? 1 : 0)) % 4];
 					return <Stack key={`${x}${r}`} p={[x + (x === 2.6 ? CX - 2.6 : 0), SHIP_DECK, r * 1.05 + (PICK_Z + 15.5 - 1.05)]} n={n} c={i * 2 + (r > 0 ? 1 : 0)} />;
@@ -1012,7 +1025,7 @@ const Port: SetDef['C'] = ({o, t}) => {
 				<group position={[0, cr.box[1], cr.box[0]]} scale={K}><D.Container c="#2a9d8f" /></group>
 			</group>
 			{/* the yard behind: stacks either side, clear of the crane and of the cast */}
-			{[[-13, -4.4, 3], [-13, -6.6, 2], [-18.4, -4.4, 1], [-18.4, -6.6, 3], [-8.2, -6.6, 1], [11.6, -4.4, 2], [11.6, -6.6, 3], [17, -4.4, 3], [17, -6.6, 1]].map(([x, z, n], i) => <Stack key={`y${i}`} p={[x, 0, z]} n={n} c={i * 3} />)}
+			{[[-13, -4.4, 3], [-13, -6.6, 2], [-18.4, -4.4, 1], [-18.4, -6.6, 3], [-7.7, -6.6, 1], [11.6, -4.4, 2], [11.6, -6.6, 3], [17, -4.4, 3], [17, -6.6, 1]].map(([x, z, n], i) => <Stack key={`y${i}`} p={[x, 0, z]} n={n} c={i * 3} />)}
 			{/* a second crane further down the quay, its boom raised */}
 			<group position={[-22, 0, 0]}>
 				{[-3.4, 3.4].map((x) => [-5.6, -11.1].map((z) => <Box key={`${x}${z}`} s={[.45, 13, .45]} p={[x, 6.5, z]} c="#c9a030" />))}

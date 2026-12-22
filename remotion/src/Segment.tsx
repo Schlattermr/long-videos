@@ -10,7 +10,7 @@ import {Prop, PropSpec, PROP_FRAME} from './lowpoly/Variety';
 import {Dof} from './lowpoly/Dof';
 import {Plan, V2, along, clearAt, heading, length as pathLength, nearestTop, route, surfaceAt} from './lowpoly/Floor';
 import FLOOR from './lowpoly/floorplan.json';
-import {Checklist, Hand, PaperCard, Stamp, Sticky} from './Paper';
+import {Checklist, Hand, PaperCard, Stamp, Sticky, measure, stampLines, stampSize, wrap} from './Paper';
 
 // One scene segment of an episode: consecutive low-poly shots, written by longform/segments.py.
 // All times are seconds from the start of the segment; Python has already turned "on this
@@ -28,6 +28,9 @@ export type PaperSpec = {
 };
 export type ShotSpec = {
 	start: number; end: number; set: string; opts?: SetOpts;
+	// the whole beat this shot is cut from: what happens in it (walks, keyframed lights, who the extras keep clear
+	// of) runs over all of it, the same in each of its angles
+	beat?: [number, number];
 	// detail: a close look at shot.props[prop]; establish: the opening look at a place
 	camera?: {preset?: string; subject?: string; other?: string; move?: string; prop?: number};
 	actors?: ActorSpec[]; paper?: PaperSpec[];
@@ -54,8 +57,9 @@ const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 // over-the-shoulder shot) never are.
 const ownerOf = (o: THREE.Object3D): string => {
 	if (o.userData.owner !== undefined) return o.userData.owner;
-	let p: THREE.Object3D | null = o, owner = '';
-	while (p) { if (p.userData.person) { owner = p.userData.person; break; } p = p.parent; }
+	let p: THREE.Object3D | null = o, prev = o, owner = '';
+	// (each of the extras is their own person: one passer-by at the lens used to hide every extra in the place)
+	while (p) { if (p.userData.person) { owner = p.userData.person === '_extras' ? `_extras ${prev.uuid}` : p.userData.person; break; } prev = p; p = p.parent; }
 	o.userData.owner = owner;
 	return owner;
 };
@@ -75,6 +79,12 @@ const unitOf = (m: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => {
 	}
 	m.userData.unit = u;
 	return u;
+};
+// part of something the shot is about as much as the speaker is (a podium with its microphones): it stands in
+// front of them in life too, so it is only hidden if the camera would be in it
+const staysPut = (o: THREE.Object3D): boolean => {
+	if (o.userData.stay === undefined) { let p: THREE.Object3D | null = o; while (p && !p.userData.stays) p = p.parent; o.userData.stay = !!p; }
+	return o.userData.stay;
 };
 // which of the story's props a mesh is part of (-1: none)
 const propOf = (o: THREE.Object3D): number => {
@@ -186,6 +196,7 @@ const Occlude: React.FC<OccCfg & {others?: OccCfg[]}> = ({others = [], ...main})
 				for (const v of views) {
 					if (blocks) break;
 					blocks = _box.distanceToPoint(v.at) < .12;   // the camera is inside it, or nearly
+					if (staysPut(m)) continue;
 					if (!blocks && small && v.frustum.intersectsBox(_box)) {
 						if (_box.distanceToPoint(v.at) < v.touch) blocks = true;
 						// someone else in front of the subject goes (whole) only when close to the lens, where they would
@@ -225,9 +236,20 @@ const Rig: React.FC<{cam: Cam}> = ({cam}) => {
 	return null;
 };
 
-const useFont = (family: string, file: string) => {
-	const [h] = React.useState(() => delayRender(family));
-	React.useEffect(() => { new FontFace(family, `url(${staticFile(file)})`).load().then((f) => { document.fonts.add(f); continueRender(h); }).catch(() => continueRender(h)); }, [family, file, h]);
+// The fonts, loaded once per page. Nothing may be drawn before they are in: a sign painted (and kept) before its
+// font arrived stayed in a fallback font on every frame that browser tab drew, and not on the next tab's.
+const FONTS: [string, string, FontFaceDescriptors?][] = [['Anton', 'fonts/Anton-Regular.ttf'], ['Inter', 'fonts/Inter-Variable.ttf', {weight: '100 900'}], ['Caveat', 'fonts/Caveat-Bold.woff2']];
+let fontsIn = false;
+let fontsLoading: Promise<void> | null = null;
+const loadFonts = () => fontsLoading ??= Promise.all(FONTS.map(([family, file, desc]) =>
+	new FontFace(family, `url(${staticFile(file)})`, desc).load().then((f) => { document.fonts.add(f); }).catch(() => undefined))).then(() => { fontsIn = true; });
+const useFonts = (): boolean => {
+	const [ready, setReady] = React.useState(fontsIn);
+	const [h] = React.useState(() => fontsIn ? null : delayRender('fonts'));
+	React.useEffect(() => { if (!ready) loadFonts().then(() => setReady(true)); }, [ready]);
+	// (let go once the scene is mounted: its canvas holds the frame itself by then)
+	React.useEffect(() => { if (ready && h !== null) continueRender(h); }, [ready, h]);
+	return ready;
 };
 
 // Where an actor stands at time t (marks, or walking between them) and which way they face.
@@ -323,7 +345,7 @@ const prepare = (shot: ShotSpec): ShotSpec => {
 		const f = b.pos ? [b.pos[0], b.pos[1]] : spotOf(set, b.mark, b, b.walk.start - .01).m, e = spotOf(set, b.walk.to, b, b.walk.end + .01).m;
 		return [[f[0], f[1]], [e[0], e[1]]];
 	};
-	const last = shot.end - .15;
+	const [from, to] = shot.beat ?? [shot.start, shot.end], last = to - .15;
 	// the walks settled one after another, in a given order
 	const settle = (order: number[]) => {
 	const out: ActorSpec[] = [...actors], done = new Set<number>();
@@ -362,17 +384,17 @@ const prepare = (shot: ShotSpec): ShotSpec => {
 			} }
 			return null;
 		})();
-		const t0 = Math.max(shot.start, w.start);
+		const t0 = Math.max(from, w.start);
 		let best: ActorSpec | null = null, bestGap = -1;
 		const tryWays = (ways: {path: V2[]; halt?: boolean}[]) => { search: for (let d = 0; d <= Math.max(0, last - t0 - .8) + .001; d += .25) for (const {path, halt} of ways) {
 			const L = pathLength(path);
 			let start = t0 + d, dur = Math.max(.8, L / PACE + RAMP);
-			if (!d && start + dur > last) start = Math.max(shot.start, last - dur);
+			if (!d && start + dur > last) start = Math.max(from, last - dur);
 			if (start + dur > last) dur = last - start;   // a long way in a short shot: a brisker walk, up to a hurry
 			if (dur < .5 || L / Math.max(.1, dur - RAMP) > PACE * 1.4) continue;
 			const c: ActorSpec = halt ? {...a, poses: (a.poses ?? []).map(([pt, ps]) => [pt, pt > start && SEATED(ps) ? 'stand' : ps] as [number, Pose]), walk: {...w, start, end: start + dur, path, halt}} : {...a, walk: {...w, start, end: start + dur, path}};
 			const trial = {...shot, actors: out.map((o, j) => j === i ? c : o)};
-			const gap = nearest(trial, i, shot.start, shot.end);   // (waiting to set off, and where they end up, as the others go by)
+			const gap = nearest(trial, i, from, to);   // (waiting to set off, and where they end up, as the others go by)
 			if (gap > bestGap + .05) { best = c; bestGap = gap; }
 			if (gap >= .7) break search;
 		} };
@@ -383,7 +405,7 @@ const prepare = (shot: ShotSpec): ShotSpec => {
 			const was = bestGap; bestGap += .1; tryWays(halts.map((path) => ({path, halt: true}))); if (bestGap === was + .1) bestGap = was;
 		}
 		if (!best) {   // no time for the whole walk: as far as they get at a brisk walk by the end of the shot
-			const start = Math.max(shot.start, Math.min(w.start, last - .8)), k = Math.max(.02, (last - start - RAMP) * PACE * 1.3);
+			const start = Math.max(from, Math.min(w.start, last - .8)), k = Math.max(.02, (last - start - RAMP) * PACE * 1.3);
 			const path = k < pathLength(direct) ? cutAt(direct, k) : direct;
 			best = {...a, poses: (a.poses ?? []).map(([pt, ps]) => [pt, pt > start && SEATED(ps) ? 'stand' : ps] as [number, Pose]), walk: {...w, start, end: last, path, halt: true}};
 		}
@@ -392,7 +414,7 @@ const prepare = (shot: ShotSpec): ShotSpec => {
 	// how close any two come, all shot long
 	const trial = {...shot, actors: out};
 	let gap = Infinity;
-	for (let tt = shot.start; tt <= shot.end; tt += .1) {
+	for (let tt = from; tt <= to; tt += .1) {
 		const ps = out.map((o) => place(trial, o, tt, null, {}));
 		for (let x = 0; x < ps.length; x++) for (let y = x + 1; y < ps.length; y++) if (out[x].walk || out[y].walk) gap = Math.min(gap, Math.hypot(ps[x].x - ps[y].x, ps[x].z - ps[y].z));
 	}
@@ -444,11 +466,19 @@ const place = (shot: ShotSpec, a: ActorSpec, t: number, cam: V3 | null, all: Rec
 	return {x, z, rot: here.seat ? m[2] : faceRot(a, x, z, m[2], cam, all), walking: false, seat: here.seat, only: !!here.only};
 };
 
-const fitAll = (base: Cam, pts: V2[]): Cam => {
+// how far to the side of where it looks a camera sees a spot on the floor (radians, + to its left)
+const aside = (cam: {pos: V3; look: V3}, p: V2): number => {
+	let a = Math.atan2(p[0] - cam.pos[0], p[1] - cam.pos[2]) - Math.atan2(cam.look[0] - cam.pos[0], cam.look[2] - cam.pos[2]);
+	while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI;
+	return a;
+};
+const halfWide = (fov: number) => Math.atan(Math.tan(fov * Math.PI / 360) * 16 / 9);
+const fitAll = (base: Cam, pts: V2[], mv?: string): Cam => {
 	if (!pts.length) return base;
 	const dx = base.look[0] - base.pos[0], dz = base.look[2] - base.pos[2], yaw = Math.atan2(dx, dz);
-	const half = Math.atan(Math.tan(base.fov * Math.PI / 360) * 16 / 9), edge = half - .14;   // ~8 degrees spare for a move
-	const ang = pts.map((p) => { let a = Math.atan2(p[0] - base.pos[0], p[1] - base.pos[2]) - yaw; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; });
+	const half = halfWide(base.fov), edge = half - .14;   // ~8 degrees spare for a move
+	// (as seen from both ends of the move: a push in put whoever stood near the edge out of the frame)
+	const ang = pts.flatMap((p) => [0, 1].map((u) => aside(move(mv, base.pos, base.look, u, base), p)));
 	// (someone behind the camera can't be helped by turning it)
 	const seen = ang.filter((a) => Math.abs(a) < Math.PI / 2);
 	if (!seen.length) return base;
@@ -510,16 +540,45 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 	}
 	// a wide shot shows everyone in it, all shot long: if the set's camera has someone at or past the edge
 	// of the frame (a mark by the side wall, a walk across the room), it turns toward them, then widens
-	if (!c.preset || c.preset === 'wide' || c.preset === 'high' || c.preset === 'establish') base = fitAll(base, everyone);
+	if (!c.preset || c.preset === 'wide' || c.preset === 'high' || c.preset === 'establish') base = fitAll(base, everyone, c.move);
+	// The room: the camera keeps this far inside it.
+	const bnd = set.bounds, room: [V3, V3] = bnd ? [[bnd[0] + .35, .4, bnd[2] + .35], [bnd[1] - .35, bnd[4] - .3, bnd[3] - .05]] : [[-Infinity, .4, -Infinity], [Infinity, Infinity, Infinity]];
+	const held = (q: V3): V3 => q.map((x, i) => Math.min(room[1][i], Math.max(room[0][i], x))) as V3;
+	// A path kept inside the room by shrinking it, the same for the whole shot, not by stopping at the wall: a
+	// move that met a wall part way stopped dead there, or ran along it with a jolt.
+	const U = [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1];
+	const inside = (f: (v: number) => V3): (v: number) => V3 => {
+		const mid = f(.5), at = held(mid), pts = U.map(f);
+		const k = [0, 1, 2].map((i) => Math.min(1, ...pts.map((q) => { const d = q[i] - mid[i]; return d > 1e-6 ? (room[1][i] - at[i]) / d : d < -1e-6 ? (at[i] - room[0][i]) / -d : 1; })));
+		return (v) => { const q = f(v); return [0, 1, 2].map((i) => at[i] + (q[i] - mid[i]) * k[i]) as V3; };
+	};
+	const round = (q: V3, o: V3, a: number): V3 => { const dx = q[0] - o[0], dz = q[2] - o[2]; return [o[0] + dx * Math.cos(a) - dz * Math.sin(a), q[1], o[2] + dx * Math.sin(a) + dz * Math.cos(a)]; };
+	// the angles to try round someone, nearest first (toward the set's own camera before away from it)
+	const swings = (q: V3, o: V3): number[] => {
+		const w = set.wide.pos, sg = Math.sign((q[2] - o[2]) * -(w[0] - o[0]) + (q[0] - o[0]) * (w[2] - o[2])) || 1;
+		return [0, ...Array.from({length: 31}, (_, k) => [sg * (k + 1) * .1, -sg * (k + 1) * .1]).flat()];
+	};
+	if (S && (c.preset === 'medium' || c.preset === 'close' || c.preset === 'low')) {
+		// someone facing a wall close by (a workbench, a mirror): held inside the room the camera was in their face,
+		// or past them. It comes round to where it has its distance: their profile.
+		const d = (q: V3) => Math.hypot(q[0] - S[0], q[2] - S[2]), want = d(base.pos) * .8;
+		const a = swings(base.pos, S).find((k) => d(held(round(base.pos, S, k))) >= want);
+		if (a) base = {...base, pos: round(base.pos, S, a)};
+	} else if (c.preset === 'two_shot' && S && other) {
+		// a place too narrow to stand back from the two of them (an aisle, between server racks, a cabin): held
+		// inside it the camera was right beside them with both out of the frame. Round to where both are in it.
+		const mid: V3 = [base.look[0], 0, base.look[2]], pair: V2[] = [[S[0], S[2]], other], half = halfWide(base.fov) - .1;
+		const both = (q: V3) => pair.every((p) => Math.abs(aside({pos: q, look: base.look}, p)) < half && Math.hypot(p[0] - q[0], p[1] - q[2]) > 2.1)
+			&& Math.abs(aside({pos: q, look: base.look}, pair[0]) - aside({pos: q, look: base.look}, pair[1])) > .12;   // (nor one behind the other)
+		const a = swings(base.pos, mid).find((k) => { const f = inside((v) => move(c.move, round(base.pos, mid, k), base.look, v, base).pos); return [0, .5, 1].every((v) => both(f(v))); });
+		if (a !== undefined) base = {...base, pos: round(base.pos, mid, a)};
+		else base = fitAll({...set.wide, look: base.look}, pair, c.move);
+	}
 	const u = ease((t - shot.start) / Math.max(.1, shot.end - shot.start));
 	const P = base.pos, L = base.look;
 	const moved = move(c.move, P, L, u, base);
-	// a slight handheld drift, and never outside the room or under the floor
-	const hx = Math.sin(t * .8) * .035 + Math.sin(t * 2.3) * .01, hy = Math.cos(t * .7) * .025;
-	let pos: V3 = [moved.pos[0] + hx, moved.pos[1] + hy, moved.pos[2]];
-	const bnd = set.bounds;
-	if (bnd) pos = [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, pos[0])), Math.min(bnd[4] - .25, Math.max(.35, pos[1])), Math.min(bnd[3], Math.max(bnd[2] + .3, pos[2]))];
-	else pos[1] = Math.max(.35, pos[1]);
+	const way = (v: number): V3 => move(c.move, P, L, v, base).pos;
+	let path = inside(way);
 	// Over the shoulder the subject must stay in view past the other's shoulder: a move (an orbit or a
 	// pan toward the line between them) or the room's walls can put the camera right behind the other,
 	// whose back then fills the frame. Swing round the subject, away from the line, until the other
@@ -531,26 +590,19 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			if (along <= 0 || along >= len) return true;   // the other is not between them
 			return Math.abs(ox * vz - oz * vx) / len >= .5;   // a shoulder's width and the subject's head
 		};
-		// (a narrow room: the walls must not push the camera onto the subject either)
-		const fit = (q: V3): V3 => bnd ? [Math.min(bnd[1] - .3, Math.max(bnd[0] + .3, q[0])), q[1], Math.min(bnd[3], Math.max(bnd[2] + .3, q[2]))] : q;
-		// The swing is worked out for the whole shot at once (the most any moment of it needs, the same
-		// way round) and held: found frame by frame, it went in steps as the camera moved, and the
-		// picture juddered (episode 7's store).
-		const turnAt = (p0: V3, a: number): V3 => { const dx = p0[0] - S[0], dz = p0[2] - S[2]; return fit([S[0] + dx * Math.cos(a) - dz * Math.sin(a), p0[1], S[2] + dx * Math.sin(a) + dz * Math.cos(a)]); };
-		const swingAt = (p0: V3, sg0: number | null): number => {
-			const okAt = (q: V3) => clear(q) && Math.hypot(q[0] - S[0], q[2] - S[2]) >= Math.hypot(p0[0] - S[0], p0[2] - S[2]) * .85;
-			if (okAt(fit(p0))) return 0;
-			const side = sg0 ?? (Math.sign((p0[0] - other[0]) * (S[2] - other[1]) - (p0[2] - other[1]) * (S[0] - other[0])) || 1);
-			for (const sg of sg0 ? [sg0] : [side, -side]) for (let k = 1; k <= 160; k++) if (okAt(turnAt(p0, sg * k * .01))) return sg * k * .01;
-			return 0;
-		};
-		let swing = 0;
-		for (const uk of [0, .2, .4, .6, .8, 1]) {
-			const mk = move(c.move, P, L, uk, base).pos, a = swingAt([mk[0], pos[1], mk[2]], swing ? Math.sign(swing) : null);
-			if (Math.abs(a) > Math.abs(swing)) swing = a;
+		// The swing is worked out for the whole shot at once (the least that every moment of it is clear with) and
+		// held: found frame by frame, it went in steps as the camera moved, and the picture juddered (episode 7's
+		// store). (A narrow room: the walls must not push the camera onto the subject either.)
+		const far = Math.min(...U.map((v) => { const q = way(v); return Math.hypot(q[0] - S[0], q[2] - S[2]); })) * .85;
+		const p0 = way(.5), side = Math.sign((p0[0] - other[0]) * (S[2] - other[1]) - (p0[2] - other[1]) * (S[0] - other[0])) || 1;
+		search: for (let k = 0; k <= 40; k++) for (const sg of k ? [side, -side] : [1]) {
+			const f = inside((v) => round(way(v), S, sg * k * .04));
+			if ([0, .2, .4, .6, .8, 1].every((v) => { const q = f(v); return clear(q) && Math.hypot(q[0] - S[0], q[2] - S[2]) >= far; })) { path = f; break search; }
 		}
-		if (swing) pos = turnAt([moved.pos[0] + hx, pos[1], moved.pos[2]], swing);
 	}
+	// a slight handheld drift
+	const hx = Math.sin(t * .8) * .035 + Math.sin(t * 2.3) * .01, hy = Math.cos(t * .7) * .025, q = path(u);
+	const pos: V3 = [q[0] + hx, q[1] + hy, q[2]];
 	return {...moved, pos, look: [moved.look[0] + hx * .6, moved.look[1] + hy * .6, moved.look[2]]};
 };
 
@@ -604,6 +656,8 @@ const move = (m: string | undefined, P: V3, L: V3, u: number, base: Cam): Cam =>
 	}
 };
 
+// the presets where someone at the lens is hidden from further off (see Occlude: 1.6 m, .55 in a wide shot)
+const CLOSE = ['medium', 'close', 'low', 'two_shot', 'over_shoulder', 'detail'];
 const PLACES: Record<string, React.CSSProperties> = {
 	top: {left: 0, right: 0, top: 60, display: 'flex', justifyContent: 'center'},
 	top_left: {left: 80, top: 60}, top_right: {right: 80, top: 60},
@@ -615,14 +669,37 @@ const fmt = (v: number, d = 0) => v.toLocaleString('en-US', {minimumFractionDigi
 // While a big number counts up, show it in round steps ($740,000,000, not $739,999,719).
 const roundTo = (v: number, target: number) => { const step = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.abs(target) || 1)) - 2)); return v === target ? v : Math.round(v / step) * step; };
 
-// About how much of the frame each kind of paper takes (px of 1920x1080), for keeping it off the people
-const PAPER_SIZE: Record<string, [number, number]> = {label: [900, 240], tag: [780, 280], counter: [780, 280], stamp: [440, 220],
-	sticky: [600, 330], checklist: [660, 420], title: [1320, 280]};
-const paperRect = (where: string, type: string): [number, number, number, number] => {
-	const [w, h] = PAPER_SIZE[type] ?? [700, 280], W = 1920, H = 1080;
+// The number on a tag or a counter
+const figure = (p: PaperSpec, v: number) => {
+	// 1.04 (billion) keeps its decimals: '$1' would be wrong
+	const to = p.value ?? 0, dec = p.decimals ?? Math.min(2, (String(to).split('.')[1] ?? '').length), n = fmt(dec ? v : roundTo(v, to), dec);
+	return (n.startsWith('-') ? '-' + (p.prefix ?? '') + n.slice(1) : (p.prefix ?? '') + n) + (p.suffix ?? '');
+};
+// How much of the frame a paper takes (px of 1920x1080), from what is written on it: to keep it off the people
+// and off the other papers, and inside the frame
+const paperSize = (p: PaperSpec): [number, number] => {
+	const hand = (text: string | undefined, size: number, width: number): [number, number] => {
+		if (!text) return [0, 0];
+		const ls = wrap(text, size, width);
+		return [Math.max(...ls.map((l) => measure(l, size))) + size * .25, ls.length * size * 1.08];
+	};
+	switch (p.type) {
+		case 'label': { const a = hand(p.text, 64, 820), b = hand(p.sub, 40, 820); return [Math.max(a[0], b[0]) + 88, a[1] + b[1] + 60]; }
+		case 'tag': case 'counter': { const b = hand(p.text, 46, 700); return [Math.max(measure(figure(p, p.value ?? 0), 110, 'Anton'), measure(figure(p, p.from ?? 0), 110, 'Anton'), b[0]) + 88, b[1] + 176]; }
+		case 'stamp': { const ls = stampLines(p.text ?? 'NO'), z = stampSize(96, ls); return [Math.max(...ls.map((l) => measure(l, z, 'Anton') + l.length * z * .06)) + z * .7, ls.length * z * 1.51 + z * .2 + 40]; }
+		case 'sticky': return [632, hand(p.text, 54, 480)[1] + (p.by ? 50 : 0) + 60];
+		case 'checklist': return [700, hand(p.text, 50, 600)[1] + (p.items ?? []).reduce((n, it) => n + Math.max(86, hand(it.text, 52, 530)[1]), 0) + 60];
+		case 'title': return [1320, 60 + 30 * Math.ceil(measure(p.kicker ?? '', 22, 'Inter') * 2.2 / 1232) + wrap((p.text ?? '').toUpperCase(), 110, 1232, 'Anton').length * 116];
+	}
+};
+// smaller, when there is more on it than the frame holds
+const paperFit = (p: PaperSpec): number => { const [w, h] = paperSize(p); return Math.min(1, 1740 / w, 940 / h); };
+const paperRect = (where: string, p: PaperSpec): [number, number, number, number] => {
+	const W = 1920, H = 1080, k = paperFit(p), [w, h] = paperSize(p).map((x) => x * k);
 	const x = ({top_left: 80, left: 80, bottom_left: 80, top_right: W - 80 - w, right: W - 80 - w, bottom_right: W - 80 - w} as Record<string, number>)[where] ?? (W - w) / 2;
 	const y = ({top: 60, top_left: 60, top_right: 60, bottom: H - 70 - h, bottom_left: H - 70 - h, bottom_right: H - 70 - h, left: 360, right: 320, center: 380} as Record<string, number>)[where] ?? 60;
-	return [x, y, x + w, y + h];
+	const y0 = Math.max(60, Math.min(y, H - 70 - h));   // (a long one beside the people starts higher up, not off the bottom)
+	return [x, y0, x + w, y0 + h];
 };
 // Where each set shows the story's own words (its sign, wall screen, ticker: centre, width, height), which a
 // paper mustn't cover either (the Delta episode's note sat over the trading floor's 'JET FUEL' screen)
@@ -645,11 +722,9 @@ const _pcam = new THREE.PerspectiveCamera(40, 16 / 9, .05, 200), _pv3 = new THRE
 // What a paper must not cover over its whole time on screen: the people and the story's props, as the camera
 // sees them (a sticky note put in a fixed corner sat on Bastian's head, and over the 'JET FUEL' sign, in the
 // Delta episode; on a figure's torso in earlier ones). Screen boxes, sampled across the paper's time.
-const _paperPlace = new Map<string, string>();
-const placePaper = (p: PaperSpec, shots: ShotSpec[], asked: string): string => {
-	const key = JSON.stringify([p, asked, shots.length, shots[0]?.start]);
-	const got = _paperPlace.get(key);
-	if (got) return got;
+// taken: where the papers already up at that time are; two never share a spot.
+type Taken = [number, number, number, number];
+const placePaper = (p: PaperSpec, shots: ShotSpec[], asked: string, taken: Taken[]): string => {
 	const end = p.until ?? p.at + 4, boxes: [number, number, number, number][] = [];
 	for (let k = 0; k <= 6; k++) {
 		const ts = p.at + .4 + (end - p.at - .4) * k / 6;
@@ -678,48 +753,64 @@ const placePaper = (p: PaperSpec, shots: ShotSpec[], asked: string): string => {
 		}
 	}
 	const covered = (where: string) => {
-		const [a0, b0, a1, b1] = paperRect(where, p.type);
-		return boxes.reduce((n, [x0, y0, x1, y1]) => n + Math.max(0, Math.min(a1, x1) - Math.max(a0, x0)) * Math.max(0, Math.min(b1, y1) - Math.max(b0, y0)), 0);
+		const [a0, b0, a1, b1] = paperRect(where, p);
+		const over = (n: number, [x0, y0, x1, y1]: Taken) => n + Math.max(0, Math.min(a1, x1) - Math.max(a0, x0)) * Math.max(0, Math.min(b1, y1) - Math.max(b0, y0));
+		return boxes.reduce(over, 0) + taken.reduce(over, 0) * 100;
 	};
 	let best = asked, least = covered(asked);
-	if (least > 0) for (const where of ['top_right', 'top_left', 'bottom_right', 'bottom_left', 'top', 'bottom']) {
+	if (least > 0) for (const where of ['top_right', 'top_left', 'bottom_right', 'bottom_left', 'top', 'bottom', 'right', 'left']) {
 		const c = covered(where);
 		if (c < least) { best = where; least = c; }
 	}
-	_paperPlace.set(key, best);
 	return best;
 };
 
-const paperWhere = (p: PaperSpec, shots: ShotSpec[], closeShot: boolean): string => {
-	// In close and medium shots the top centre is someone's head: move top-centre paper to the corner.
-	// The centre of a scene is where the people are: a stamp or card put there covers a face, so it goes to a corner.
-	const asked = p.place ?? 'top';
-	const first = asked === 'center' ? (p.type === 'stamp' ? 'top_right' : 'bottom_right') : asked === 'top' && closeShot ? 'top_right' : asked;
-	return p.type === 'title' ? first : placePaper(p, shots, first);
+// Where every paper of the segment goes and when it comes up, worked out once for the whole segment: in one place
+// from start to end (found from the angle on screen, a label at the top jumped to the corner and back at the cuts).
+type Laid = {where: string; at: number}[];
+const _laid = new Map<string, Laid>();
+const CLOSE_UP = ['close', 'medium', 'low', 'detail'];
+const layPapers = (all: PaperSpec[], shots: ShotSpec[]): Laid => {
+	const key = JSON.stringify([all, shots.map((s) => [s.start, s.end, s.set, s.camera, s.actors])]), got = _laid.get(key);
+	if (got) return got;
+	const out: Laid = [], end = (q: PaperSpec) => q.until ?? Infinity;
+	for (const i of all.map((_, k) => k).sort((a, b) => all[a].at - all[b].at || a - b)) {
+		const p = all[i];
+		// In close and medium shots the top centre is someone's head: move top-centre paper to the corner.
+		// The centre of a scene is where the people are: a stamp or card put there covers a face, so it goes to a corner.
+		const closeShot = shots.some((s) => s.start < end(p) && s.end > p.at && CLOSE_UP.includes(s.camera?.preset ?? ''));
+		const asked = p.place ?? 'top', first = asked === 'center' ? (p.type === 'stamp' ? 'top_right' : 'bottom_right') : asked === 'top' && closeShot ? 'top_right' : asked;
+		// (one that is about to go is not in the way: this one waits for it)
+		const up = all.map((q, k) => ({q, l: out[k]})).filter(({q, l}) => l && end(q) + .3 > p.at);
+		const taken = up.filter(({q}) => end(q) > p.at + .5).map(({q, l}) => paperRect(l.where, q));
+		const where = p.type === 'title' ? first : placePaper(p, shots, first, taken);
+		// a paper in the same place as one still going out waits for it (the Carnival episode's '$0' tag came up
+		// under the fading 'Miami, Florida 2020' label), unless it would never be seen: both up till the same
+		// moment, the second one never came up at all
+		const at = Math.max(p.at, ...up.filter(({q, l}) => l.where === where && end(q) + .3 < end(p) - 1).map(({q}) => end(q) + .3));
+		out[i] = {where, at};
+	}
+	_laid.set(key, out);
+	return out;
 };
 
-const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean; shots: ShotSpec[]; all: PaperSpec[]}> = ({p, t, i, closeShot, shots, all}) => {
-	const where = paperWhere(p, shots, closeShot);
-	// a paper in the same place as one still going out waits for it (the Carnival episode's '$0' tag came up
-	// under the fading 'Miami, Florida 2020' label)
-	const at = Math.max(p.at, ...all.filter((q) => q !== p && (q.at < p.at || (q.at === p.at && all.indexOf(q) < all.indexOf(p))) && q.until !== undefined && q.until + .3 > p.at
-		&& paperWhere(q, shots, closeShot) === where).map((q) => q.until! + .3));
+const Paper: React.FC<{p: PaperSpec; t: number; i: number; where: string; at: number}> = ({p, t, i, where, at}) => {
 	const u = t - at;
 	if (u < 0 || (p.until !== undefined && t > p.until + .3)) return null;
 	const out = p.until !== undefined ? clamp(1 - (t - p.until) / .3) : 1;
 	const rot = p.rot ?? [-2, 2, -1, 3, -3][i % 5];
-	const box: React.CSSProperties = {position: 'absolute', opacity: out, ...(PLACES[where] ?? PLACES.top)};
+	const py = paperRect(where, p)[1], k = paperFit(p), place = PLACES[where] ?? PLACES.top;
+	const box: React.CSSProperties = {position: 'absolute', opacity: out, ...place, ...(where === 'left' || where === 'right' ? {top: py} : {}),
+		...(k < 1 ? {transform: `scale(${k})`, transformOrigin: `${place.display ? 'center' : where.includes('right') ? 'right' : 'left'} ${where.includes('bottom') ? 'bottom' : 'top'}`} : {})};
 	let inner: React.ReactNode = null;
 	if (p.type === 'label') inner = (
 		<PaperCard u={u} rot={rot} seed={i + 3}><Hand u={u - .25} size={64} width={820}>{p.text}</Hand>{p.sub ? <Hand u={u - .7} size={40} color="#5a4a2a" width={820}>{p.sub}</Hand> : null}</PaperCard>);
 	else if (p.type === 'tag' || p.type === 'counter') {
 		const from = p.from ?? 0, to = p.value ?? 0;
-		// 1.04 (billion) keeps its decimals: '$1' would be wrong
-		const dec = p.decimals ?? Math.min(2, (String(to).split('.')[1] ?? '').length);
 		const v = from + (to - from) * ease(u / (p.type === 'counter' && p.until ? Math.max(.5, p.until - at - 1.3) : 1.8));   // (a counter runs while it's up, and stops a second before it goes)
 		inner = (
 			<PaperCard u={u} rot={rot} seed={i + 5}>
-				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{((n: string) => (n.startsWith('-') ? '-' + (p.prefix ?? '') + n.slice(1) : (p.prefix ?? '') + n) + (p.suffix ?? ''))(fmt(dec ? v : roundTo(v, to), dec))}</div>
+				<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textAlign: 'center', lineHeight: 1.05}}>{figure(p, v)}</div>
 				{p.text ? <Hand u={u - .4} size={46} width={700} style={{textAlign: 'center'}}>{p.text}</Hand> : null}
 			</PaperCard>);
 	} else if (p.type === 'stamp') inner = <Stamp u={u} size={96} rot={p.rot ?? -12} text={p.text ?? 'NO'} />;
@@ -733,6 +824,22 @@ const Paper: React.FC<{p: PaperSpec; t: number; i: number; closeShot: boolean; s
 			<div style={{fontFamily: 'Anton', fontSize: 110, color: '#1d1b19', textTransform: 'uppercase', textAlign: 'center', lineHeight: 1.05}}>{p.text}</div>
 		</PaperCard>);
 	return <div style={box}>{inner}</div>;
+};
+
+// where the cast stand and walk over a shot's whole beat, every quarter second
+const BEATS = new WeakMap<ShotSpec, V2[]>();
+const beatSpots = (shot: ShotSpec, actors: ActorSpec[]): V2[] => {
+	const hit = BEATS.get(shot);
+	if (hit) return hit;
+	const [from, to] = shot.beat ?? [shot.start, shot.end], n = Math.max(24, Math.ceil((to - from) / .25));
+	const out = actors.flatMap((a) => Array.from({length: n + 1}, (_, i) => { const q = place(shot, a, from + (to - from) * i / n, null, {}); return [q.x, q.z] as V2; }));
+	BEATS.set(shot, out);
+	return out;
+};
+// a beat's keyframed options (lights going out, cash stacking up) count from the start of the beat
+const fromBeat = (o: SetOpts, t0: number): SetOpts => {
+	const at = (v: number | [number, number][] | undefined) => Array.isArray(v) ? v.map(([s, x]) => [s + t0, x] as [number, number]) : v;
+	return o.lit === undefined && o.stacks === undefined ? o : {...o, lit: at(o.lit), stacks: at(o.stacks)};
 };
 
 // Everything about one shot that does not change from frame to frame: who stands where, the props,
@@ -750,8 +857,9 @@ const stage = (shot: ShotSpec, t: number) => {
 	// the facing the camera is set from is where someone ends up facing once settled, not where they
 	// face mid-turn: a camera set in front of someone turning would swing round with them
 	for (const a of actors) rots[a.id] = place(shot, a.face === 'camera' ? {...a, face: undefined} : a, a.walk ? Math.max(t, a.walk.end + .6) : t, null, spots).rot;
-	// everywhere the cast are over the whole shot (the extras and the big props keep clear of all
-	// of it, the same all shot)
+	// everywhere the cast are over the whole shot (for the camera), and over the whole beat (the extras and the
+	// big props keep clear of all of it, the same in each of its angles)
+	const castBeat = beatSpots(shot, actors);
 	const castAll: V2[] = actors.flatMap((a) => Array.from({length: 25}, (_, i) => { const q = place(shot, a, shot.start + (shot.end - shot.start) * i / 24, null, {}); return [q.x, q.z] as V2; }));
 	// the props, where they stand (by a mark or at a spot), and where a detail shot looks at each
 	const onTables = new Map<string, number>();
@@ -774,7 +882,7 @@ const stage = (shot: ShotSpec, t: number) => {
 		// something big on the floor (boxes, a cart, a server rack) is never where someone stands or walks:
 		// it moves aside to the nearest clear spot (not into the furniture), not into them
 		const size = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1), r = size / 2 + .3, plan = PLANS[shot.set];
-		const free = (q: V2) => castAll.every((c) => Math.hypot(c[0] - q[0], c[1] - q[1]) >= r);
+		const free = (q: V2) => castBeat.every((c) => Math.hypot(c[0] - q[0], c[1] - q[1]) >= r);
 		const inFurniture = (q: V2) => !!plan && !clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6));
 		if (!TABLETOP.has(p.type) && (!free(pos) || inFurniture(pos))) {   // (nor half inside a shelf: episode 7's box)
 			search: for (let d = .1; d <= 3; d += .1) for (let k = 0; k < 24; k++) {
@@ -793,22 +901,20 @@ const stage = (shot: ShotSpec, t: number) => {
 	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k, base: p.y ?? 0}; });
 	// where the camera goes over the whole shot (what to hide is decided once for all of it)
 	const camSamples = [...[0, .25, .5, .75, .999].map((f) => cameraFor(shot, shot.start + f * (shot.end - shot.start), spots, rots, things, castAll))];
-	return {actors, spots, rots, castAll, props, floorProps, things, camSamples};
+	return {actors, spots, rots, castAll, castBeat, props, floorProps, things, camSamples};
 };
 
 export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter = false, exit = false, look = {}, shadows = true, dof = true}) => {
 	const frame = useCurrentFrame();
 	const {fps} = useVideoConfig();
-	useFont('Anton', 'fonts/Anton-Regular.ttf');
-	useFont('Inter', 'fonts/Inter-Variable.ttf');
-	useFont('Caveat', 'fonts/Caveat-Bold.woff2');
+	const fonts = useFonts();
 	const t = frame / fps;
 	const found = shots.find((s) => t >= s.start && t < s.end) ?? shots[shots.length - 1];
-	if (!found) return null;
+	if (!found || !fonts) return null;
 	const shot = prepare(found);
 	const set = SETS[shot.set] ?? SETS.office;
 	const Scene = set.C;
-	const {actors, spots, rots, castAll, props, floorProps, things, camSamples: path} = stage(shot, t);
+	const {actors, spots, rots, castAll, castBeat, props, floorProps, things, camSamples: path} = stage(shot, t);
 	const cam = cameraFor(shot, t, spots, rots, things, castAll);
 	const camSamples = [cam, ...path];
 	// what is hidden because it blocks the camera is decided for every shot in this place together: hidden
@@ -827,16 +933,20 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	const into = (idx === 0 ? enter : (prevSet !== shot.set && !shot.cut_in) || shot.whip_in) ? clamp(1 - (t - shot.start) / W) : 0;
 	const outof = (idx === shots.length - 1 ? exit : (nextSet !== shot.set && !shots[idx + 1]?.cut_in) || shots[idx + 1]?.whip_in) ? clamp(1 - (shot.end - t) / W) : 0;
 	const whip = Math.pow(into, 2) * -1 + Math.pow(outof, 2);
+	const papers = [...paper, ...(shot.paper ?? [])], laid = layPapers(papers, shots);
 	return (
 		<AbsoluteFill style={{background: '#101420', transform: `translateX(${whip * -260}px) scale(${1 + Math.abs(whip) * .06})`, filter: [look.grade, whip ? `blur(${Math.abs(whip) * 22}px)` : ''].filter(Boolean).join(' ') || undefined}}>
 			<ThreeCanvas width={1920} height={1080} dpr={1} shadows={shadows ? "soft" : false} gl={{antialias: true, toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace}}>
 				<Rig cam={cam} />
-				<Scene o={shot.opts ?? {}} t={t - shot.start} />
+				{/* (the segment's own clock: counted from each shot, everything that moves in the place, a crane, a
+				    conveyor, a taxiing plane, jumped back to its start at every cut) */}
+				<Scene o={fromBeat(shot.opts ?? {}, (shot.beat ?? [shot.start])[0])} t={t} />
 				{look.tint ? <hemisphereLight args={[look.tint, look.tint, look.tintK ?? .25]} /> : null}
 				{props.map((p, i) => <group key={`p${i}`} userData={{propIdx: i}}><Prop p={p} t={t} /></group>)}
 				{actors.filter((a) => cast[a.id]).map((a, i) => {
 					const p = place(shot, a, t, cam.pos, spots);
-					const poses = a.poses?.length ? a.poses : [[shot.start, 'stand']] as [number, Pose][];
+					// ("walk" without going anywhere would be walking on the spot)
+					const poses = (a.poses?.length ? a.poses : [[shot.start, 'stand']] as [number, Pose][]).map(([at, ps]) => [at, ps === 'walk' ? 'stand' : ps] as [number, Pose]);
 					let k = 0; while (k + 1 < poses.length && t >= poses[k + 1][0]) k++;
 					// a walk blends in from the pose before it and out into the pose after it
 					const wk = a.walk, arrived = !!wk && !p.walking && t >= wk.end && poses[k][0] <= wk.end;
@@ -851,12 +961,12 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, since / .6))} since={since}
 						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} />{chair ? <Chair p={[p.x, groundAt(set, p.x, p.z), p.z]} r={p.rot} /> : null}</group>;
 				})}
-				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={[...castAll, ...floorProps]} plan={PLANS[shot.set]} /></group>
+				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={[...castBeat, ...floorProps]} plan={PLANS[shot.set]} lens={{at: path.map((c) => c.pos), from: shot.start, to: shot.end, near: CLOSE.includes(shot.camera?.preset ?? 'wide') ? 1.9 : .85}} /></group>
 				<Occlude cams={camSamples} {...occlusion(shot, spots, things)} others={others} />
 				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>
 			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />
-			{[...paper, ...(shot.paper ?? [])].map((p, i, all) => <Paper key={i} p={p} t={t} i={i} shots={shots} all={all} closeShot={['close', 'medium', 'low', 'detail'].includes(shot.camera?.preset ?? '')} />)}
+			{papers.map((p, i) => <Paper key={i} p={p} t={t} i={i} where={laid[i].where} at={laid[i].at} />)}
 		</AbsoluteFill>
 	);
 };

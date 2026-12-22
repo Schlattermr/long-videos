@@ -36,12 +36,12 @@ export const PaperCard: React.FC<{u: number; w?: number; rot?: number; seed?: nu
 // How wide a line of handwriting is, measured in the page itself with the real font (the fonts
 // are loaded before anything renders); a rough width per letter outside a browser.
 const widths = new Map<string, number>();
-const measure = (text: string, size: number) => {
+export const measure = (text: string, size: number, family = 'Caveat') => {
 	if (typeof document === 'undefined') return text.length * size * .45;
-	const k = `${size}|${text}`;
+	const k = `${family}|${size}|${text}`;
 	if (!widths.has(k)) {
 		const el = document.createElement('span');
-		el.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-family:Caveat;font-size:${size}px`;
+		el.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-family:${family};font-size:${size}px`;
 		el.textContent = text;
 		document.body.appendChild(el);
 		widths.set(k, el.getBoundingClientRect().width);
@@ -50,11 +50,11 @@ const measure = (text: string, size: number) => {
 	return widths.get(k)!;
 };
 // Words in lines no wider than width (a word longer than a line gets a line of its own).
-export const wrap = (text: string, size: number, width: number): string[] => {
+export const wrap = (text: string, size: number, width: number, family?: string): string[] => {
 	const lines: string[] = [];
 	for (const w of text.split(/\s+/).filter(Boolean)) {
 		const last = lines[lines.length - 1];
-		if (last !== undefined && measure(`${last} ${w}`, size) <= width) lines[lines.length - 1] = `${last} ${w}`;
+		if (last !== undefined && measure(`${last} ${w}`, size, family) <= width) lines[lines.length - 1] = `${last} ${w}`;
 		else lines.push(w);
 	}
 	return lines.length ? lines : [''];
@@ -88,12 +88,22 @@ export const Hand: React.FC<{u: number; size: number; color?: string; dur?: numb
 	return <div>{lines.map((l, i) => { const v = (u - at) / Math.max(.2, l.length * per); at += l.length * per; return line(l, v, i); })}</div>;
 };
 
-// A stamp's word: smaller when it's long, so a stamp never runs off the screen.
+// A stamp's word: smaller when it's long, so a stamp never runs off the screen; a phrase on two or three lines
+// (on one line a whole sentence came out too small to read).
+export const stampLines = (text: string): string[] => {
+	const n = text.length > 36 ? 3 : text.length > 14 && text.includes(' ') ? 2 : 1, out: string[] = [];
+	for (const w of text.split(/\s+/).filter(Boolean)) {
+		const last = out[out.length - 1];
+		if (last !== undefined && (out.length === n || last.length + w.length / 2 < text.length / n)) out[out.length - 1] = `${last} ${w}`; else out.push(w);
+	}
+	return out.length ? out : [''];
+};
+export const stampSize = (big: number, lines: string[]) => big * Math.min(1, 10 / Math.max(1, ...lines.map((l) => l.length)));
 export const Stamp: React.FC<{u: number; size: number; rot: number; text: string}> = ({u, size: big, rot, text}) => {
-	const size = big * Math.min(1, 10 / Math.max(1, text.length));
+	const lines = stampLines(text), size = stampSize(big, lines);
 	return u < 0 ? null : (
-		<div style={{fontFamily: 'Anton', fontSize: size, color: RED, border: `${size / 12}px solid ${RED}`, padding: `0 ${size / 4}px`, whiteSpace: 'nowrap',
-			letterSpacing: '.06em', opacity: clamp(u / .18) * .95, transform: `rotate(${rot}deg) scale(${2.2 - 1.2 * clamp(u / .18)})`, background: 'rgba(255,250,240,.82)'}}>{text}</div>
+		<div style={{fontFamily: 'Anton', fontSize: size, color: RED, border: `${size / 12}px solid ${RED}`, padding: `0 ${size / 4}px`, whiteSpace: 'nowrap', textAlign: 'center',
+			letterSpacing: '.06em', opacity: clamp(u / .18) * .95, transform: `rotate(${rot}deg) scale(${2.2 - 1.2 * clamp(u / .18)})`, background: 'rgba(255,250,240,.82)'}}>{lines.map((l, i) => <div key={i}>{l}</div>)}</div>
 	);
 };
 
