@@ -84,7 +84,7 @@ def draw(kind: str, label: str, level: float, text: str, accent: str, out: Path)
         d.text((176, 118), text, font=_fit(d, text, HEAD, 46 if len(text) > 7 else 74, w - 176 - 20), fill=ink)
     else:   # counter
         d.text((24, 84), text, font=_fit(d, text, HEAD, 74 if len(text) <= 8 else 46, w - 48), fill=ink)
-        n = max(1, int(round(level * 10)))
+        n = max(1, int(round(level * 10))) if level > 0 else 0   # (nothing is nothing, as on the meter and in the jar)
         for k in range(10):
             d.rectangle([24 + k * 40, 192, 24 + k * 40 + 30, 208], fill=a if k < n else (214, 207, 192, 255), outline=ink, width=2)
     img.save(out)
@@ -211,9 +211,9 @@ def _spoken(words: list) -> list:
         start, total, cur, j = i, 0.0, 0.0, i
         while j < len(w):
             x = w[j]
-            if x in _TENS and cur % 100 == 0 and (j == start or w[j - 1] in ("hundred", "and")):
+            if x in _TENS and cur % 100 == 0 and (j == start or w[j - 1] in ("hundred", "and") or w[j - 1] in _SCALE):
                 cur += _TENS[x]
-            elif x in _ONES and (cur % 10 == 0 and (j == start or w[j - 1] in _TENS or w[j - 1] in ("hundred", "and"))):
+            elif x in _ONES and (cur % 10 == 0 and (j == start or w[j - 1] in _TENS or w[j - 1] in ("hundred", "and") or w[j - 1] in _SCALE)):
                 cur += _ONES[x]
             elif x == "hundred" and cur:
                 cur *= 100

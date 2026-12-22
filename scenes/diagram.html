@@ -155,7 +155,9 @@ const slap = (u, rot) => ({ o: clamp(u * 4), s: 1 + .25 * (1 - pop(u)), r: rot -
 function counter(text) {
   const s = String(text ?? "");
   if (!/[$%]|\d\s*[KMBT]\b|million|billion|trillion/i.test(s)) return null;
-  const m = /\d[\d,]*\.?\d*/.exec(s); if (!m) return null;
+  // the amount itself, not a year or a quarter written before it ("in 2012: $180M" counted up the 2012)
+  const m = /(?<=\$\s?)\d[\d,]*\.?\d*/.exec(s) ?? /\d[\d,]*\.?\d*(?=\s*(?:%|[KMBT]\b|million|billion|trillion))/i.exec(s) ?? /\d[\d,]*\.?\d*/.exec(s);
+  if (!m) return null;
   const raw = m[0].replace(/\.$/, ""), num = parseFloat(raw.replace(/,/g, "")), dec = (raw.split(".")[1] || "").length;
   if (!isFinite(num)) return null;
   // a one-digit whole amount ($1B, 8 stores) counts in tenths, or it would sit on 0 and jump to the end
@@ -377,13 +379,15 @@ function buildFlow(b, i) {
       const lw = tag.offsetWidth, lh = tag.offsetHeight;
       // by the arrow where it's clear of the cards and the other labels; else where it covers least
       const cover = r => [...placeBoxes, ...drawn].reduce((s, o) => s + Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x) + 8) * Math.max(0, Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y) + 8), 0);
+      // (well onto a card, where its name and figure are, is worst: worse than an arrow it crosses)
+      const onText = r => placeBoxes.slice(0, all.nodes.length).reduce((s, o) => s + Math.max(0, Math.min(r.x + r.w, o.x + o.w - 24) - Math.max(r.x, o.x + 24)) * Math.max(0, Math.min(r.y + r.h, o.y + o.h - 12) - Math.max(r.y, o.y + 40)), 0);
       const lines = [...ringInk, ...chainL.flatMap(o => o !== l && o._pts || [])];
       const hits = (r, pts) => pts.filter(p => p.x > r.x - 10 && p.x < r.x + r.w + 10 && p.y > r.y - 10 && p.y < r.y + r.h + 10).length;
       let best = null, tried = 0;
       for (const u of [.5, .38, .62, .28, .72, .2, .8]) for (const dy of [-lh / 2 - wdt / 2 - 22, lh / 2 + wdt / 2 + 22, -lh / 2 - wdt / 2 - 70, lh / 2 + wdt / 2 + 70]) {
         const p = path.getPointAtLength(len * u);
         const r = { x: clamp(p.x - lw / 2, 20, W - lw - 20), y: clamp(p.y + dy - lh / 2, 20, H - lh - 20), w: lw, h: lh };
-        const c = cover(r) + 600 * hits(r, lines) + 60 * hits(r, l._pts) + 10 * tried++;   // (the first spots are the nicest)
+        const c = cover(r) + 6 * onText(r) + 600 * hits(r, lines) + 60 * hits(r, l._pts) + 10 * tried++;   // (the first spots are the nicest)
         if (!best || c < best.c) best = { ...r, c };
       }
       tag.style.left = best.x + "px"; tag.style.top = best.y + "px"; tag._rot = (rnd(k * 3 + all.head) - .5) * 9;
@@ -533,9 +537,15 @@ function runOf(i) {
   return DATA.beats.slice(a, z + 1);
 }
 // every piece the run will show (first seen wins), so a layout made from it doesn't move between beats
+// (one a later beat puts between two already there goes between them: a date added to the middle of a timeline or a
+// chart came after the last one)
 function union(i, key, id) {
   const out = [], seen = new Set();
-  for (const b of runOf(i)) for (const x of b[key] ?? []) if (!seen.has(id(x))) { seen.add(id(x)); out.push(x); }
+  for (const b of runOf(i)) (b[key] ?? []).forEach((x, k, xs) => {
+    if (seen.has(id(x))) return;
+    const next = xs.slice(k + 1).find(y => seen.has(id(y))), at = next ? out.findIndex(y => id(y) === id(next)) : -1;
+    seen.add(id(x)); out.splice(at < 0 ? out.length : at, 0, x);
+  });
   return out;
 }
 // the pieces of the run's earlier beats: one not in this beat but in an earlier one stays up; one only in a
@@ -586,14 +596,17 @@ function slapIn(e, at, rot, phase) {   // the board's slap, for any element; onc
   });
 }
 const nice = v => { const p = Math.pow(10, Math.floor(Math.log10(Math.abs(v) || 1))), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
+// the decimals a value is written with: two at most, more for one under ten cents ($0.004 a play read "$0")
+const places = v => { const a = Math.abs(v); return a >= 1000 || !a ? 0 : (String(+a.toFixed(a >= .1 ? 2 : Math.min(8, 2 - Math.floor(Math.log10(a))))).split(".")[1] ?? "").length; };
 function money(v, pre = "", suf = "", dec = null) {   // 1250000 -> 1.25M (when the unit isn't given), 9094 -> 9,094
   let s;
+  if (/^(?:[a-z]{3,}|(?:an?|per|of) )/i.test(suf)) suf = " " + suf;   // "$500 a month", "9,094 stores"
   if (!suf && Math.abs(v) >= 1e6) {
     const [k, u] = Math.abs(v) >= 1e12 ? [1e12, "T"] : Math.abs(v) >= 1e9 ? [1e9, "B"] : [1e6, "M"];
     s = +(v / k).toFixed(v / k >= 100 ? 0 : v / k >= 10 ? 1 : 2) + u;
   } else {
-    let d = dec ?? (Math.abs(v) < 1000 ? String(+Number(v).toFixed(2)).split(".")[1]?.length ?? 0 : 0);   // $34.5B stays $34.5B
-    if (dec == null && d === 1 && pre === "$" && !suf) d = 2;   // $12.50, not $12.5
+    let d = dec ?? places(v);   // $34.5B stays $34.5B
+    if (d === 1 && pre === "$" && !suf) d = 2;   // $12.50, not $12.5
     s = Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
   }
   return (String(s).startsWith("-") ? "-" + pre + String(s).slice(1) : pre + s) + suf;   // -$63M, not $-63M
@@ -689,7 +702,7 @@ function buildTimeline(b, i) {
     card.style.left = (x - CW / 2) + "px"; card.style.top = y + "px"; card.style.transformOrigin = `50% ${up ? "100%" : "0%"}`;
     lo = Math.min(lo, y); hi = Math.max(hi, y + h);
     const pin = el("div", `position:absolute;left:${x - 23}px;top:${-40}px`, pinSvg(PINS[k % PINS.length], 46), view);
-    slapIn(card, e.at, rot);
+    slapIn(card, e.at, rot, (seat(i) + k) * 1.7);
     UPDATES.push(t => { const u = clamp((t - e.at - .3) / .3); pin.style.opacity = u > 0 ? 1 : 0; pin.style.transform = `translateY(${-30 * (1 - ease(u))}px)`; });
     cards.push({ e, x, y, h, up });
   });
@@ -721,7 +734,14 @@ function buildChart(b, i) {
   const { layer, view } = graphicLayer(b, i);
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
-  const pts = union(i, "points", p => p.label + "|" + p.value), mine = new Map((b.points ?? []).map(p => [p.label + "|" + p.value, p]));
+  const pts = union(i, "points", p => p.label + "|" + p.value);
+  // where each label falls in time ("1985", "FY2018", "Q3 2020", "Nov 2019"): a line's points are spaced by it
+  const when = l => { const m = /^(?:(fy|q[1-4]|h[12]|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?)\s*)?(\d{3,4})$/i.exec(String(l).trim());
+    if (!m) return NaN;
+    const w = (m[1] ?? "fy").toLowerCase(), mon = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(w.slice(0, 3));
+    return +m[2] + (w === "fy" ? 0 : w[0] === "q" ? (w[1] - 1) / 4 : /^h\d/.test(w) ? (w[1] - 1) / 2 : mon / 12); };
+  if (pts.every(p => isFinite(when(p.label)))) pts.sort((a, z) => when(a.label) - when(z.label));
+  const mine = new Map((b.points ?? []).map(p => [p.label + "|" + p.value, p]));
   // this beat's point k, in the run's points (a building chart's earlier points are the first beat's copies)
   const runIdx = k => { const q = (b.points ?? [])[k]; return q ? pts.findIndex(p => p.label + "|" + p.value === q.label + "|" + q.value) : -1; };
   const SX = 170, SY = top + 6, SW = W - 340, SH = H - 40 - SY;
@@ -734,9 +754,12 @@ function buildChart(b, i) {
   // the scale: round steps, with zero on it (a chart with losses ran -125, 75, 275 and drew each bar up from
   // the lowest value, so the Delta episode's worst year, a $125M loss, had no bar at all)
   const vals = pts.map(p => +p.value), lo0 = Math.min(0, ...vals), step = nice((Math.max(0, ...vals) - lo0) / 4 || 1);
-  const lo = Math.floor(lo0 / step + 1e-9) * step, hiV = Math.max(step, Math.ceil(Math.max(0, ...vals) / step) * step);
-  const nums = pts.map(p => parseFloat(p.label)), numeric = pts.length > 2 && nums.every((v, k) => /^\d{3,4}$/.test(pts[k].label)) && nums[nums.length - 1] > nums[0];
+  let lo = Math.floor(lo0 / step + 1e-9) * step;
+  const hiV = Math.max(step, Math.ceil(Math.max(0, ...vals) / step) * step);
+  const nums = pts.map(p => when(p.label)), numeric = pts.length > 2 && nums.every(isFinite) && nums[nums.length - 1] > nums[0];
   const bars = b.style === "bars";
+  // the biggest loss's figure goes under its bar: room for it above the years
+  if (bars && lo0 < 0 && (lo0 - lo) / (hiV - lo) * (Y1 - Y0) < 72) lo -= step;
   const XL = X0 + 70;   // (a line starts clear of the axis, so its first value has room)
   const px = k => bars ? X0 + (k + .5) * (X1 - X0) / pts.length : XL + (numeric ? (nums[k] - nums[0]) / (nums[nums.length - 1] - nums[0]) : k / (pts.length - 1)) * (X1 - XL);
   const py = v => Y1 - (v - lo) / (hiV - lo) * (Y1 - Y0);
@@ -744,8 +767,14 @@ function buildChart(b, i) {
   // axes and the scale, in ink
   svgEl("path", { d: `M${X0},${Y0 - 20} L${X0},${Y1} L${X1 + 30},${Y1}`, fill: "none", stroke: INK, "stroke-width": 5, "stroke-linecap": "round" }, svg);
   if (lo < 0) svgEl("path", { d: `M${X0},${py(0)} L${X1 + 30},${py(0)}`, fill: "none", stroke: INK, "stroke-width": 4, "stroke-dasharray": "14 10", "stroke-linecap": "round" }, svg);
-  for (let v = lo; v <= hiV + 1e-9; v += step) {
-    const lab = el("div", `position:absolute;top:${py(v) - 26}px;font-family:Caveat;font-size:42px;color:${INK};white-space:nowrap`, esc(Math.abs(v) < 1e-9 ? "0" : fmt(v)), view);
+  const ticks = [...Array(Math.round((hiV - lo) / step) + 1)].map((_, k) => +((Math.round(lo / step) + k) * step).toPrecision(12));
+  const probe = el("div", "position:absolute;visibility:hidden;white-space:pre;font-family:Caveat;font-size:42px", "", view);
+  const axSize = f => { probe.textContent = ticks.map(v => v ? f(v) : "0").join("\n"); return clamp(42 * (X0 - 18 - SX - 12) / probe.offsetWidth, 24, 42); };
+  // the numbers stay on the sheet; a wordy unit ("a month") that would make them tiny is left to the values on the line
+  const short = v => money(v, b.prefix), axFmt = axSize(fmt) < 32 && /^[a-z]{3,}|^\w+ /i.test(b.suffix || "") && !/^(thousand|million|billion|trillion)/i.test(b.suffix) ? short : fmt, axFs = axSize(axFmt);
+  probe.remove();
+  for (const v of ticks) {
+    const lab = el("div", `position:absolute;top:${py(v) - 26 * axFs / 42}px;font-family:Caveat;font-size:${axFs}px;color:${INK};white-space:nowrap`, esc(v ? axFmt(v) : "0"), view);
     lab.style.left = (X0 - 18 - lab.offsetWidth) + "px";   // right-aligned to the axis (the view has no width for "right:")
     svgEl("path", { d: `M${X0 - 12},${py(v)} L${X0},${py(v)}`, stroke: INK, "stroke-width": 4 }, svg);
   }
@@ -754,6 +783,10 @@ function buildChart(b, i) {
   const hk = b.highlight ? runIdx(b.highlight.i) : -1;
   const xlabs = pts.map((p, k) => (k % every === 0 || k === pts.length - 1 || k === hk) && show[k] ? el("div", `position:absolute;top:${Y1 + 14}px;white-space:nowrap;
     font-family:Caveat;font-size:42px;color:${INK};opacity:0`, esc(p.label), view) : null);
+  // a bar's name wider than its place goes on two lines, smaller if it must (six of eight companies had no name)
+  const place = (X1 - X0) / pts.length - 20;
+  if (bars) xlabs.forEach(e => { if (!e || e.offsetWidth <= place) return;
+    Object.assign(e.style, { whiteSpace: "normal", width: place + "px", textAlign: "center", lineHeight: .95, top: Y1 + 10 + "px" }); fit(e, 42, 24, place, 66); });
   // each on its point, kept on the sheet; one that would run into a neighbour is left out (the first, the
   // last and the highlighted one stay)
   const xr = xlabs.map((e, k) => { if (!e) return null; const w = e.offsetWidth, x = clamp(px(k) - w / 2, SX + 24, SX + SW - 24 - w); e.style.left = x + "px"; return { x, y: Y1 + 14, w, h: e.offsetHeight }; });
@@ -801,7 +834,7 @@ function buildChart(b, i) {
       const r = svgEl("path", { fill: `url(#hatch${i})`, stroke: RED, "stroke-width": 5, "stroke-linejoin": "round" }, svg);
       UPDATES.push(t => {
         // from the zero line, up for a gain and down for a loss; the value above the one, below the other
-        const z = py(0), neg = p.value < 0, u = pop(clamp((t - at(k)) / .7)), y = z - (z - py(p.value)) * Math.max(0, u);
+        const z = py(0), neg = p.value < 0, u = t > at(k) ? pop(clamp((t - at(k)) / .7)) : 0, y = z - (z - py(p.value)) * Math.max(0, u);
         r.setAttribute("d", u > 0 ? `M${px(k) - bw / 2},${z} L${px(k) - bw / 2},${y} L${px(k) + bw / 2},${y} L${px(k) + bw / 2},${z}` : "");
         if (vlabs[k]) { vlabs[k].style.top = (neg ? y + 8 : y - 60) + "px"; vlabs[k].style.opacity = clamp((t - at(k) - .4) / .3); if (vr[k]) vr[k].y = neg ? py(p.value) + 8 : py(p.value) - 60; }
         if (xlabs[k]) xlabs[k].style.opacity = clamp((t - at(k)) / .3);
@@ -813,19 +846,18 @@ function buildChart(b, i) {
     const dots = pts.map((p, k) => show[k] ? svgEl("circle", { cx: px(k), cy: py(p.value), r: 9, fill: INK, opacity: 0 }, svg) : null);
     const tag = el("div", `position:absolute;background:#ffe066;color:${INK};font-family:Anton;font-size:40px;padding:8px 16px 10px;white-space:nowrap;
       filter:drop-shadow(0 6px 6px rgba(0,0,0,.3));opacity:0`, "", view);
-    const shownN = show.filter(Boolean).length;
+    const shownN = show.filter(Boolean).length, seq = pts.map((_, k) => k).filter(k => show[k]), dec = Math.max(...vals.map(places));
     UPDATES.push(t => {
-      let d = "", tip = null, tv = 0;
-      for (let k = 0; k < pts.length; k++) {
-        if (!(at(k) <= t)) {
-          if (k && tip) {   // part way to the next point
-            const u = clamp((t - at(k - 1)) / Math.max(.05, at(k) - at(k - 1)));
-            if (isFinite(at(k))) { tip = [lerp(px(k - 1), px(k), u), lerp(py(pts[k - 1].value), py(pts[k].value), u)]; tv = lerp(+pts[k - 1].value, +pts[k].value, u); d += `L${tip[0].toFixed(1)},${tip[1].toFixed(1)}`; }
-          }
-          break;
-        }
+      let d = "", tip = null, tv = 0, last = -1;
+      for (const k of seq) if (at(k) <= t) {   // (through this beat's points: one only another beat has is not on the line)
         tip = [px(k), py(pts[k].value)]; tv = +pts[k].value;
-        d += (k ? "L" : "M") + tip[0].toFixed(1) + "," + tip[1].toFixed(1);
+        d += (last < 0 ? "M" : "L") + tip[0].toFixed(1) + "," + tip[1].toFixed(1); last = k;
+      }
+      const next = seq[seq.indexOf(last) + 1];
+      if (last >= 0 && next !== undefined) {   // part way to the next point (from the start of the beat, if this end was already drawn)
+        const from = Math.max(at(last), b.cut ? b.start : -Infinity), u = clamp((t - from) / Math.max(.05, at(next) - from));
+        tip = [lerp(px(last), px(next), u), lerp(py(pts[last].value), py(pts[next].value), u)]; tv = lerp(+pts[last].value, +pts[next].value, u);
+        d += `L${tip[0].toFixed(1)},${tip[1].toFixed(1)}`;
       }
       line.setAttribute("d", d);
       dots.forEach((c, k) => c && c.setAttribute("opacity", at(k) <= t ? 1 : 0));
@@ -835,9 +867,9 @@ function buildChart(b, i) {
       vlabs.forEach((e, k) => { if (!e) return;
         e.style.opacity = at(k) === lastAt && shownN > 1 ? clamp((t - lastAt - .7) / .3) : clamp((t - at(k) - .2) / .3) * (shownN > 1 && tip && Math.abs(tip[0] - px(k)) < 160 && t < lastAt + .6 ? 0 : 1); });
       if (tip && shownN > 1) {
-        tag.textContent = money(tv, b.prefix, b.suffix, vals.some(v => v % 1) ? 1 : 0);
+        tag.textContent = money(tv, b.prefix, b.suffix, dec);
         tag.style.left = (tip[0] + 18) + "px"; tag.style.top = (tip[1] - 74) + "px";
-        tag.style.opacity = clamp((t - at(0)) / .3) * (1 - clamp((t - lastAt - .6) / .4));
+        tag.style.opacity = clamp((t - Math.max(at(seq[0]), b.cut ? b.start : -Infinity)) / .3) * (1 - clamp((t - lastAt - .6) / .4));
       } else tag.style.opacity = 0;
     });
   }
@@ -896,9 +928,9 @@ function buildChart(b, i) {
   if (b.highlight) {
     const p = runIdx(b.highlight.i);
     if (p >= 0) {   // round the point and its value together (a ring round the point alone crossed the value)
-      const y = bars ? py(pts[p].value) + (pts[p].value < 0 ? 30 : -30) : py(pts[p].value), r = !bars && vr[p];
+      const y = bars ? py(pts[p].value) + (pts[p].value < 0 ? 30 : -30) : py(pts[p].value), r = !bars && vr[p], half = bars && vr[p] ? vr[p].w / 2 + 34 : 0;
       const cx = r ? (px(p) + r.x + r.w / 2) / 2 : px(p), cy = r ? (y + r.y + r.h / 2) / 2 : y;
-      const rx = r ? Math.max(70, Math.abs(px(p) - (r.x + r.w / 2)) / 2 + r.w / 2 + 34) : 70, ry = r ? Math.max(58, Math.abs(y - (r.y + r.h / 2)) / 2 + r.h / 2 + 26) : 58;
+      const rx = r ? Math.max(70, Math.abs(px(p) - (r.x + r.w / 2)) / 2 + r.w / 2 + 34) : Math.max(70, half), ry = r ? Math.max(58, Math.abs(y - (r.y + r.h / 2)) / 2 + r.h / 2 + 26) : 58;
       const ring = svgEl("path", { d: ringPath(cx, cy, rx, ry), fill: "none", stroke: MARK, "stroke-width": 8, "stroke-linecap": "round" }, nsvg);
       drawOn(ring, b.highlight.at, .55);
       fadeOff(ring, true);
@@ -998,7 +1030,7 @@ function buildWeb(b, i) {
     Object.assign(c, { x, y, pin: [x - 3, y - h / 2 - 12] });
     if (c.later) return;
     c.card.style.left = (x - w / 2) + "px"; c.card.style.top = (y - h / 2) + "px";
-    slapIn(c.card, c.at, c.rot);
+    slapIn(c.card, c.at, c.rot, (seat(i) + ids.indexOf(id)) * 1.7);
     const pin = el("div", `position:absolute;left:${x - 23}px;top:${y - h / 2 - 34}px`, pinSvg(RED, 46), tagLayer);
     UPDATES.push(t => { const u = clamp((t - c.at - .3) / .3); pin.style.opacity = u > 0 ? 1 : 0; pin.style.transform = `translateY(${-30 * (1 - ease(u))}px)`; });
   });
@@ -1049,7 +1081,7 @@ function buildWeb(b, i) {
       const [qx, qy] = best.q;
       tg.push([qx, qy, tw, th]);
       tag.style.left = (qx - tw / 2) + "px"; tag.style.top = (qy - th / 2) + "px";
-      slapIn(tag, s.at + .6, (rnd(k + 4) - .5) * 10);
+      slapIn(tag, s.at + .6, (rnd(k + 4) - .5) * 10, (seat(i) + k) * 1.7 + 50);
     }
   });
   const EV = (b.nodes ?? []).map(n => [n.at, pos[n.id][0], pos[n.id][1], 1.15]);
@@ -1115,10 +1147,12 @@ function buildStack(b, i) {
   });
   // how many times bigger, written in marker between the smallest and the biggest
   const real = piles.filter(Boolean);
-  if (real.length >= 2 && vmax / vmin >= 2) {
+  if (real.length >= 2 && Math.max(...real.map(p => +p.s.value)) / Math.min(...real.map(p => +p.s.value)) >= 2) {
     const a = real.reduce((p, q) => (+q.s.value < +p.s.value ? q : p)), z = real.reduce((p, q) => (+q.s.value > +p.s.value ? q : p));
-    const r = vmax / vmin, rt = r >= 10 ? Number(r.toPrecision(2)).toLocaleString("en-US") : r.toFixed(1).replace(/\.0$/, "");
-    const at = Math.max(Math.min(Math.max(...real.map(p => p.s.at)) + 1.5, b.end - 1.4), b.start + .3);   // written and arrowed before the cut
+    const r = z.s.value / a.s.value, rt = r >= 10 ? Number(r.toPrecision(3)).toLocaleString("en-US", { maximumFractionDigits: 0 }) : r.toFixed(1).replace(/\.0$/, "");
+    const was = b.cut ? (DATA.beats[i - 1].stacks ?? []).map(s => +s.value) : [];   // written in the beat before between the same two: it stays
+    const at = was.length > 1 && Math.max(...was) === +z.s.value && Math.min(...was) === +a.s.value ? b.start - 5
+      : Math.max(Math.min(Math.max(...real.map(p => p.s.at)) + 1.5, b.end - 1.4), b.start + .3);   // written and arrowed before the cut
     const ax = a.x + (SWD + DEP) / 2, zx = z.x + (SWD + DEP) / 2;
     const note = el("div", `position:absolute;font-family:Caveat;font-size:96px;line-height:1;color:${MARK};white-space:nowrap;opacity:0`, `${esc(rt)}× more`, view);
     // in the open air above the smaller pile, never over the bigger one
@@ -1167,7 +1201,7 @@ function buildDocument(b, i) {
            <div class="ta" style="font-family:Anton;font-size:${Math.min(rcpt ? 110 : 132, Math.floor((rcpt ? 470 : 900) / (b.total.amount.length * .5)))}px;line-height:1;white-space:nowrap;padding:0 14px;
              background:linear-gradient(transparent 58%, ${HL} 58%, ${HL} 94%, transparent 94%) no-repeat;background-size:0% 100%">${esc(b.total.amount)}</div></div></div>` : ""}
        <div style="font:500 22px Inter;color:#7a7266;margin-top:30px">Reconstruction for illustration: not the original document</div></div>`, view);
-  slapIn(page, b.cut ? b.start - 5 : b.start + .05, (rnd(i + 2) - .5) * 1.4);
+  slapIn(page, b.cut ? b.start - 5 : b.start + .05, (rnd(seat(i) + 2) - .5) * 1.4, seat(i) * 1.7 + 100);
   const PH = page.offsetHeight;
   // each line types itself in (the rest of it held in place, invisible, so nothing reflows)
   const lines = [...page.querySelectorAll(".ln")].map(e => {
@@ -1252,7 +1286,7 @@ function buildSplit(b, i) {
          <div style="display:flex;font:700 46px ${FONT}"><div style="flex:1">${esc(b.total.label)}</div><div>${esc(b.total.amount)}</div></div></div>` : ""}
        <div style="font:500 20px Inter;color:#8a8275;margin-top:26px;text-align:center">Example shop, for illustration</div></div>`, view);
   const RH = rc.offsetHeight;
-  slapIn(rc, b.cut ? b.start - 5 : b.start + .05, (rnd(i + 4) - .5) * 2);
+  slapIn(rc, b.cut ? b.start - 5 : b.start + .05, (rnd(seat(i) + 4) - .5) * 2, seat(i) * 1.7 + 100);
   const ris = [...rc.querySelectorAll(".ri")], rt = rc.querySelector(".rt");
   // the paper feeds out of the printer: only what has printed shows, the rest is still inside
   const printed = t => { let y = 150; ris.forEach((r, k) => { if (t >= b.items[k].at) y = r.offsetTop + r.offsetHeight + 46; }); if (rt && t >= b.total.at) y = RH; return y; };
@@ -1271,7 +1305,8 @@ function buildSplit(b, i) {
     const bill = el("div", `position:absolute;left:${SX}px;top:${BY}px;width:${SW}px;height:${BH}px;box-sizing:border-box;border-radius:10px;background:#d7e6c8;border:6px solid #6d8f5a;overflow:hidden;
       box-shadow:0 12px 24px rgba(0,0,0,.35);opacity:0`, `<div style="position:absolute;inset:14px;border:3px solid rgba(80,110,64,.5);border-radius:6px"></div>
       <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:900 110px Inter;color:rgba(80,110,64,.35)">$1</div>`, view);
-    const sum = b.split.parts.reduce((a, p) => a + p.value, 0) || 1;
+    // cents of a dollar or percents that don't make up the whole leave the rest of the bill bare (28¢ and 20¢ filled it)
+    const tot = b.split.parts.reduce((a, p) => a + p.value, 0) || 1, sum = tot < 99 && b.split.parts.every(p => /[¢%]/.test(p.text)) ? 100 : tot;
     let acc = 0;
     const segs = b.split.parts.map((p, k) => {
       const x0 = acc / sum * (SW - 12), w = p.value / sum * (SW - 12); acc += p.value;
@@ -1385,18 +1420,18 @@ function buildHeadlines(b, i) {
     had = earlier(i, "items", x => x.outlet + "|" + x.text);
   const n = all.length, cols = n <= 2 ? n : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols);
   const CW = Math.min(820, (W - 160) / cols + 60), AH = H - top - 40, RH_ = AH / rows;
-  const EV = [], placed = [];
+  const EV = [], placed = [], S = seat(i);   // (each clipping hangs where the run's first beat put it)
   all.forEach((x0, k) => {
     const x = mine.get(x0.outlet + "|" + x0.text), at = x ? x.at : had.has(x0.outlet + "|" + x0.text) ? b.start - 5 : 1e9;
     const c = k % cols, r = Math.floor(k / cols);
-    const cx = 80 + (W - 160) * (c + .5) / cols + (rnd(i * 31 + k) - .5) * 60, cy = top + RH_ * (r + .5) + (rnd(i * 17 + k) - .5) * 40;
+    const cx = 80 + (W - 160) * (c + .5) / cols + (rnd(S * 31 + k) - .5) * 60, cy = top + RH_ * (r + .5) + (rnd(S * 17 + k) - .5) * 40;
     const e = paper(`width:${CW}px;padding:26px 34px 30px`, `<div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid ${INK};padding-bottom:8px;margin-bottom:14px">
         <div style="font:900 30px ${SERIF};letter-spacing:.04em;color:${INK};text-transform:uppercase">${esc(x0.outlet)}</div><div style="font:600 24px Inter;color:#6b6457">${esc(x0.date)}</div></div>
-        <div class="hl" style="font:700 52px ${SERIF};line-height:1.08;color:${INK}">${esc(x0.text)}</div>`, view, i * 11 + k * 5);
+        <div class="hl" style="font:700 52px ${SERIF};line-height:1.08;color:${INK}">${esc(x0.text)}</div>`, view, S * 11 + k * 5);
     fit(e.querySelector(".hl"), 52, 30, CW - 68, Math.min(250, RH_ - 120));
     const w = e.offsetWidth, h = e.offsetHeight;
     e.style.left = (cx - w / 2) + "px"; e.style.top = Math.max(top - 10, cy - h / 2) + "px"; e.style.zIndex = k + 1;
-    slapIn(e, at, (rnd(i * 7 + k) - .5) * 7);
+    slapIn(e, at, (rnd(S * 7 + k) - .5) * 7, (S + k) * 1.7);
     placed.push([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
     if (x) EV.push([at + .05, cx, cy, 1.18]);
   });
@@ -1484,7 +1519,7 @@ function buildVersus(b, i) {
     const pane = paper(`left:${x0}px;top:${PY}px;width:${PW}px;height:${PH}px;padding:30px 44px`,
       `<div style="font-family:Anton;font-size:60px;line-height:1.05;color:${INK};text-align:center;padding-bottom:16px;border-bottom:5px solid ${s ? "#2a6b4f" : RED}" class="vh">${esc(b[side])}</div>` +
       items.map((x, k) => `<div class="vp" data-k="${k}" style="display:flex;gap:18px;margin-top:30px;font:700 42px Inter;line-height:1.18;color:${INK}"><div style="flex:none;width:22px;height:22px;margin-top:14px;border-radius:50%;background:${s ? "#2a6b4f" : RED}"></div><div class="vt">${esc(x.text)}</div></div>`).join(""),
-      view, i * 9 + s * 4);
+      view, seat(i) * 9 + s * 4);
     fit(pane.querySelector(".vh"), 60, 34, PW - 88, 140);
     // one size for the whole side, as big as leaves the list clear of the verdict stamped along the bottom
     const vts = [...pane.querySelectorAll(".vt")], end = PH - (b.verdict ? 270 : 50);
@@ -1492,7 +1527,7 @@ function buildVersus(b, i) {
       vts.forEach(e => e.style.fontSize = s + "px");
       const z = vts[vts.length - 1]; if (!z || z.parentNode.offsetTop + z.parentNode.offsetHeight <= end) break;
     }
-    slapIn(pane, b.cut ? b.start - 5 : b.start + s * .15, (s ? 1 : -1) * 1.2);
+    slapIn(pane, b.cut ? b.start - 5 : b.start + s * .15, (s ? 1 : -1) * 1.2, seat(i) * 1.7 + 100 + s);
     pane.querySelectorAll(".vp").forEach((e, k) => {
       const x = mine.get(side + "|" + items[k].text), at = x ? x.at : had.has(side + "|" + items[k].text) ? b.start - 5 : 1e9;
       UPDATES.push(t => { const u = clamp((t - at) / .35); e.style.opacity = u; e.style.transform = `translateX(${(1 - pop(u)) * (s ? 40 : -40)}px)`; });
@@ -1501,7 +1536,7 @@ function buildVersus(b, i) {
   });
   // VS between them
   const vs = el("div", `position:absolute;left:${W / 2 - 70}px;top:${PY + 30}px;width:140px;height:140px;border-radius:50%;background:${INK};color:#fff;font-family:Anton;font-size:64px;line-height:140px;text-align:center;box-shadow:0 10px 20px rgba(0,0,0,.4)`, "VS", view);
-  slapIn(vs, b.cut ? b.start - 5 : b.start + .3, 0);
+  slapIn(vs, b.cut ? b.start - 5 : b.start + .3, 0, seat(i) * 1.7 + 104);
   if (b.verdict) {
     const sp = el("div", `position:absolute;font-family:Anton;font-size:104px;color:${RED};border:10px solid ${RED};padding:0 34px;letter-spacing:.06em;white-space:nowrap;background:rgba(251,250,246,.82);opacity:0`, esc(b.verdict.text), view);
     const sw = sp.offsetWidth, sh = sp.offsetHeight;
@@ -2041,7 +2076,7 @@ DATA.beats.forEach((b, i) => {
 DATA.beats.forEach((b, i) => (b.punches ?? []).forEach((p, k) => {
   const wrap = el("div", "position:absolute;inset:0;pointer-events:none;visibility:hidden");
   const dim = el("div", "position:absolute;inset:0;background:radial-gradient(ellipse at center, rgba(8,10,12,.78), rgba(0,0,0,.92));backdrop-filter:blur(7px)", "", wrap);
-  const box = el("div", `position:absolute;left:50%;top:50%;max-width:1500px;text-align:center;font-family:Anton;font-size:150px;line-height:1.02;color:#fff;
+  const box = el("div", `position:absolute;left:50%;top:50%;width:max-content;max-width:1500px;text-align:center;font-family:Anton;font-size:150px;line-height:1.02;color:#fff;
     text-transform:uppercase;letter-spacing:.01em;text-shadow:0 8px 30px rgba(0,0,0,.6)`, "", wrap);
   const words = p.text.replace(/[.!?]+$/, "").split(/\s+/);
   box.innerHTML = words.map(w => `<span style="display:inline-block;margin:0 .14em;opacity:0">${esc(w)}</span>`).join(" ");

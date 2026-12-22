@@ -859,6 +859,13 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
         order = _ordered(shot)
         for i, piece in enumerate(order):
             piece["_at"] = clk.at(piece, i, len(order))
+        if shot.get("kind") in ("flow", "web"):   # an arrow timed to its word doesn't wait for a card the script didn't time
+            ends = {n["id"]: n for n in shot.get("nodes") or []}
+            for x in shot.get("links") or []:
+                if x.get("on") is not None and clk.word(x["on"]) is not None:
+                    for n in (ends.get(x.get("from")), ends.get(x.get("to"))):
+                        if n and n.get("at") is None and (n.get("on") is None or clk.word(n["on"]) is None):
+                            n["_at"] = round(max(clk.start, min(n["_at"], x["_at"] - .4)), 3)
         _no_long_waits(order, "_at", clk.start)
         # every piece has time to finish drawing before the beat ends (a late "on" word or "at": 1 would cut it off)
         late = lambda at, need: round(min(at, max(clk.start, clk.end - need)), 3)   # noqa: E731
@@ -870,6 +877,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             nodes = [{"id": n["id"], "label": n.get("label", ""), "value": str(n.get("value") or ""),
                       "icon": n.get("icon", ""), "at": late(n["_at"], 1.2)} for n in shot.get("nodes") or []]
             when = {n["id"]: n["at"] for n in nodes}
+            if prev and prev.get("kind") == "flow":   # an arrow doesn't wait for a card that is already up
+                when.update({n["id"]: round(clk.start - 5, 3) for n in prev["nodes"] if any(x["id"] == n["id"] and x["label"] == n["label"] for x in nodes)})
             links = [{"from": x["from"], "to": x["to"], "amount": num_or_none(x.get("amount")), "label": str(x.get("label") or ""),
                       # a link never starts before both of its ends are on screen
                       "at": late(max(x["_at"], when.get(x["from"], 0) + .35, when.get(x["to"], 0) + .35), 1.6)}
@@ -932,6 +941,11 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
                 for c in countries:
                     if c["name"] in lit:
                         c["at"] = round(clk.start - 5, 3)
+                spot = lambda ps, r: tuple((ps[r[e]]["lat"], ps[r[e]]["lon"]) for e in ("from", "to"))   # noqa: E731
+                drawn = {spot(prev["places"], r) for r in prev["routes"]}
+                for r in routes:
+                    if spot(places, r) in drawn:
+                        r["at"] = round(clk.start - 5, 3)
             b.update(places=places, routes=routes, countries=countries)
         if prev and prev.get("kind") == b["kind"] and prev["title"] and prev["title"] == b["title"]:
             b["title_at"] = round(clk.start - 5, 3)   # the same caption stays up
@@ -1032,6 +1046,41 @@ def _carry(b: dict, prev: dict | None, key: str, ident, start: float) -> None:
         b["cut"] = True
 
 
+def _up(prev: dict | None, key: str, ident) -> set:
+    """What the beat before already had on screen (by ident)."""
+    return {ident(x) for x in (prev or {}).get(key) or []}
+
+
+def _in_turn(pieces: list, clk, gaps: list, needs: list, first: float, up: list | None = None) -> list:
+    """When each piece lands, for pieces that come one after another: on its own time, at least its gap after the one
+    ahead of it, and all of them with time left in the beat to be seen (needs: the seconds each wants before its end).
+    Pieces already up (True in `up`) are not in the queue: counted, they held a new row back long after its word. A
+    piece with no time of its own makes way for a timed one behind it, and a queue too long for the beat closes up
+    (the last ones used to land after the beat was over: never seen)."""
+    live = [i for i in range(len(pieces)) if not (up and up[i])]
+    out = [round(clk.start - 5, 3)] * len(pieces)
+    if not live:
+        return out
+    timed = lambda p: (p.get("on") is not None and clk.word(p["on"]) is not None) or p.get("at") is not None   # noqa: E731
+    at = {i: pieces[i].get("_at", clk.start) for i in live}
+    for i, nxt in reversed(list(zip(live, live[1:]))):
+        if not timed(pieces[i]):
+            at[i] = min(at[i], at[nxt] - gaps[nxt])
+    room, want = clk.end - needs[live[-1]] - clk.start - first, sum(gaps[i] for i in live[1:])
+    k = min(1.0, max(.05, room / want)) if want > 0 else 1.0
+    last = None
+    for i in live:
+        at[i] = last = max(at[i], clk.start + first if last is None else last + gaps[i] * k)
+    cap = None
+    for i in reversed(live):
+        lim = clk.end - needs[i]
+        cap = lim if cap is None else min(lim, cap)
+        at[i] = max(clk.start + min(first, .1), min(at[i], cap))
+        cap = at[i] - gaps[i] * k
+        out[i] = round(at[i], 3)
+    return out
+
+
 def _timeline_data(ep, bid, shot, b, clk, late, prev, files):
     b["events"] = [{"date": e["date"], "text": e["text"], "value": str(e.get("value") or ""), "at": late(e["_at"], 1.2)}
                    for e in shot.get("events") or []]
@@ -1039,6 +1088,10 @@ def _timeline_data(ep, bid, shot, b, clk, late, prev, files):
     f = shot.get("focus")
     if isinstance(f, int) and 0 <= f < len(b["events"]):
         b["focus"] = {"i": f, "at": late(max(clk.at({"at": .7}), b["events"][f]["at"] + .8), .8)}
+        if b.get("cut") and prev.get("focus"):   # the ring already round this card stays round it
+            was = prev["events"][prev["focus"]["i"]]
+            if (was["date"], was["text"]) == (b["events"][f]["date"], b["events"][f]["text"]):
+                b["focus"]["at"] = round(clk.start - 5, 3)
 
 
 RATIO = re.compile(r"^\s*(about|nearly|almost|over|roughly|around|up|down|~)?\s*(\d+(?:\.\d+)?)\s*(?:x|×|times)\s*"
@@ -1079,15 +1132,16 @@ def ratio_note(text: str, k: int, pts: list) -> str:
 
 
 def _chart_data(ep, bid, shot, b, clk, late, prev, files):
-    pts, last = [], None
-    for p in shot.get("points") or []:
-        at = late(p["_at"], 1.0)
-        if last is not None and shot.get("style") != "bars":   # bars land on their own words, in any order
-            at = max(at, round(last + .12, 3))   # the line runs left to right
-        pts.append({"label": p["label"], "value": p["value"], "at": at})
-        last = at
+    src = shot.get("points") or []
+    ident = lambda p: (p["label"], p["value"])   # noqa: E731
+    if shot.get("style") == "bars":   # bars land on their own words, in any order
+        ats = [late(p["_at"], 1.0) for p in src]
+    else:   # the line runs left to right
+        was = _up(prev, "points", ident)
+        ats = _in_turn(src, clk, [.12] * len(src), [1.0] * len(src), 0.0, [ident(p) in was for p in src])
+    pts = [{"label": p["label"], "value": p["value"], "at": at} for p, at in zip(src, ats)]
     b.update(style=shot.get("style", "line"), prefix=str(shot.get("prefix") or ""), suffix=str(shot.get("suffix") or ""), points=pts)
-    _carry(b, prev, "points", lambda p: (p["label"], p["value"]), clk.start)
+    _carry(b, prev, "points", ident, clk.start)
     b["notes"] = [{"point": n["point"], "text": ratio_note(n["text"], n["point"], pts), "at": late(max(n["_at"], pts[n["point"]]["at"] + .4), 1.0)}
                   for n in shot.get("notes") or [] if n.get("point", 99) < len(pts)]
     hl = shot.get("highlight")
@@ -1110,7 +1164,8 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
             if m.get("needs_credit"):
                 node["credit"] = m["credit"][:90]
         nodes.append(node)
-    when = {n["id"]: n["at"] for n in nodes}
+    was = _up(prev, "nodes", lambda n: (n["id"], n["label"]))   # a string doesn't wait for a card that is already up
+    when = {n["id"]: clk.start - 5 if (n["id"], n["label"]) in was else n["at"] for n in nodes}
     b["nodes"] = nodes
     b["strings"] = [{"from": x["from"], "to": x["to"], "label": str(x.get("label") or ""),
                      "at": late(max(x["_at"], when.get(x["from"], 0) + .4, when.get(x["to"], 0) + .4), 1.4)}
@@ -1138,9 +1193,12 @@ def _document_data(ep, bid, shot, b, clk, late, prev, files):
     tot = shot.get("total") if isinstance(shot.get("total"), dict) else None
     keep = 1.7 if tot else 0.0   # the end of the beat kept for the total to land in
     dur = [min(1.3, .3 + len(ln["text"]) * .022) for ln in lines]
+    was = _up(prev, "lines", lambda x: x["text"]) if prev and prev.get("heading") == str(shot.get("heading") or "") else set()
+    old = [ln["text"] in was for ln in lines]   # typed in the beat before: not typed again, nor waited for
+    dur = [0.0 if o else d for o, d in zip(old, dur)]
     ats, t = [], clk.start + .5
-    for ln, d in zip(lines, dur):
-        t = max(t, ln["_at"])
+    for ln, d, o in zip(lines, dur, old):
+        t = t if o else max(t, ln["_at"])
         ats.append(t)
         t += d
     room = max(.5, clk.end - .9 - keep - (clk.start + .5))
@@ -1150,9 +1208,9 @@ def _document_data(ep, bid, shot, b, clk, late, prev, files):
         t, ats, dur = clk.start + .5, [], [d * k for d in dur]
         for d in dur:
             ats.append(round(t, 3))
-            t += d + (room - sum(dur)) / max(1, len(dur))
+            t += d + ((room - sum(dur)) / max(1, sum(1 for x in dur if x)) if d else 0)
     b.update(style=shot.get("style", "memo"), heading=str(shot.get("heading") or ""), meta=shot.get("meta") or [],
-             lines=[{"text": ln["text"], "amount": str(ln.get("amount") or ""), "mark": ln.get("mark", ""), "at": round(a, 3), "dur": round(d, 3)}
+             lines=[{"text": ln["text"], "amount": str(ln.get("amount") or ""), "mark": ln.get("mark", ""), "at": round(a, 3), "dur": round(d or .3, 3)}
                     for ln, a, d in zip(lines, ats, dur)])
     if prev and prev.get("heading") == b["heading"]:
         _carry(b, prev, "lines", lambda x: x["text"], clk.start)
@@ -1160,9 +1218,13 @@ def _document_data(ep, bid, shot, b, clk, late, prev, files):
         end = max([x["at"] + x["dur"] for x in b["lines"]] or [clk.start])
         w = clk.at(tot) if (tot.get("on") or tot.get("at") is not None) else end + .4
         b["total"] = {"label": str(tot.get("label") or "TOTAL"), "amount": str(tot["amount"]), "at": late(max(end + .35, w), 1.4)}
+        if b.get("cut") and (prev.get("total") or {}).get("amount") == b["total"]["amount"]:   # it landed in the beat before
+            b["total"]["at"] = round(clk.start - 5, 3)
     if shot.get("stamp"):
         end = max([x["at"] + x["dur"] for x in b["lines"]] + ([b["total"]["at"] + 1.1] if b.get("total") else []) or [clk.start])
         b["stamp"] = {"text": shot["stamp"], "at": late(max(end + .3, clk.at({"at": .8})), .8)}
+        if b.get("cut") and (prev.get("stamp") or {}).get("text") == shot["stamp"]:
+            b["stamp"]["at"] = round(clk.start - 5, 3)
 
 
 def _heading_key(text: str) -> str:
@@ -1181,23 +1243,26 @@ def same_receipt(prev: dict, b: dict) -> bool:
 def _split_data(ep, bid, shot, b, clk, late, prev, files):
     items = shot.get("items") or []
     b["heading"] = str(shot.get("heading") or "")
-    b["items"], last = [], clk.start + .3
-    for x in items:   # printed one after another, never two at once
-        last = max(last + .35, late(x["_at"], 1.0))
-        b["items"].append({"text": x["text"], "amount": x["amount"], "at": round(last, 3)})
+    b["items"] = [{"text": x["text"], "amount": x["amount"], "at": clk.start} for x in items]
     tot = shot.get("total") if isinstance(shot.get("total"), dict) else None
+    parts = (shot.get("split") or {}).get("parts") or []
+    same = bool(prev) and same_receipt(prev, b)
+    was = _up(prev, "items", lambda x: (x["text"], x["amount"])) if same else set()
+    had = {(x["label"], x["value"]) for x in ((prev.get("split") or {}).get("parts") or [])} if same else set()
+    up = [(x["text"], x["amount"]) in was for x in items] \
+        + ([same and (prev.get("total") or {}).get("amount") == tot["amount"]] if tot else []) + [(x["label"], x["value"]) in had for x in parts]
+    # printed one after another, never two at once; then the total; then where it goes
+    ats = _in_turn(items + ([tot] if tot else []) + parts, clk,
+                   [.35] * len(items) + ([.6] if tot else []) + [.8 if k == 0 else .45 for k in range(len(parts))],
+                   [1.0] * len(items) + ([1.2] if tot else []) + [1.1] * len(parts), .65 if items else .1, up)
+    for x, at in zip(b["items"], ats):
+        x["at"] = at
     if tot:
-        last = max(last + .6, late(tot["_at"], 1.2))
-        b["total"] = {"label": tot["label"], "amount": tot["amount"], "at": round(last, 3)}
-    sp = shot.get("split") or {}
-    if sp.get("parts"):
-        start = last + .8
-        parts = []
-        for x in sp["parts"]:
-            start = max(start, late(x["_at"], 1.1))
-            parts.append({"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": round(start, 3)})
-            start += .45
-        b["split"] = {"title": sp.get("title", ""), "at": round(max(last + .5, parts[0]["at"] - .5), 3), "parts": parts}
+        b["total"] = {"label": tot["label"], "amount": tot["amount"], "at": ats[len(items)]}
+    if parts:
+        pats = ats[-len(parts):]
+        b["split"] = {"title": shot["split"].get("title", ""), "at": round(max(clk.start + .1, min(pats) - .5), 3),
+                      "parts": [{"label": x["label"], "value": x["value"], "text": str(x.get("text") or ""), "at": at} for x, at in zip(parts, pats)]}
     if prev and same_receipt(prev, b):   # the same receipt, a line further on: what's printed stays printed
         b["heading"] = prev.get("heading") or b["heading"]   # (a heading the next line words a little differently)
         ident = lambda x: (x["text"], x["amount"])
@@ -1217,21 +1282,22 @@ def _split_data(ep, bid, shot, b, clk, late, prev, files):
 
 
 def _sheet_data(ep, bid, shot, b, clk, late, prev, files):
-    rows, last = [], clk.start + .2
-    for x in shot.get("rows") or []:
-        need = 1.9 if x.get("formula") else 1.0   # a formula is typed in the bar first
-        last = max(last + (1.0 if x.get("formula") else .45), late(x["_at"], need))
-        rows.append({"label": x["label"], "value": x["value"], "formula": x.get("formula", ""), "mark": x.get("mark", ""), "at": round(last, 3)})
-    b["rows"] = rows
+    src = shot.get("rows") or []
+    was = _up(prev, "rows", lambda r: (r["label"], r["value"]))
+    # a formula is typed in the bar first
+    ats = _in_turn(src, clk, [1.0 if x.get("formula") else .45 for x in src], [1.9 if x.get("formula") else 1.0 for x in src],
+                   1.2 if src and src[0].get("formula") else .65, [(x["label"], x["value"]) in was for x in src])
+    b["rows"] = [{"label": x["label"], "value": x["value"], "formula": x.get("formula", ""), "mark": x.get("mark", ""), "at": at} for x, at in zip(src, ats)]
     _carry(b, prev, "rows", lambda r: (r["label"], r["value"]), clk.start)
 
 
 def _headlines_data(ep, bid, shot, b, clk, late, prev, files):
-    b["items"], last = [], clk.start - 1
-    for k, x in enumerate(shot.get("items") or []):
-        # the first clipping is up as the beat begins (an empty wall waiting for its name looks frozen)
-        last = clk.start + .25 if k == 0 and not prev else max(last + .5, late(x["_at"], 1.0))
-        b["items"].append({"outlet": x["outlet"], "text": x["text"], "date": str(x.get("date") or ""), "at": round(last, 3)})
+    src = shot.get("items") or []
+    was = _up(prev, "items", lambda x: (x["outlet"], x["text"]))
+    if src and not prev:   # the first clipping is up as the beat begins (an empty wall waiting for its name looks frozen)
+        src[0].update(_at=clk.start + .25, at=0)
+    ats = _in_turn(src, clk, [.5] * len(src), [1.0] * len(src), .25, [(x["outlet"], x["text"]) in was for x in src])
+    b["items"] = [{"outlet": x["outlet"], "text": x["text"], "date": str(x.get("date") or ""), "at": at} for x, at in zip(src, ats)]
     _carry(b, prev, "items", lambda x: (x["outlet"], x["text"]), clk.start)
 
 
@@ -1247,15 +1313,22 @@ def _fineprint_data(ep, bid, shot, b, clk, late, prev, files):
 
 def _versus_data(ep, bid, shot, b, clk, late, prev, files):
     b.update(left=shot.get("left", ""), right=shot.get("right", ""))
-    pts, last = [], clk.start + .1
-    for x in shot.get("points") or []:
-        last = max(last + .4, late(x["_at"], .9))
-        pts.append({"side": x["side"], "text": x["text"], "at": round(last, 3)})
-    b["points"] = pts
-    _carry(b, prev, "points", lambda x: (x["side"], x["text"]), clk.start)
+    src = shot.get("points") or []
+    said, last = [], -1e9   # as they are said, whichever side is listed first (one with no word follows the one before it)
+    for x in src:
+        last = x["_at"] if x.get("on") is not None or x.get("at") is not None else last
+        said.append(last)
+    src = [src[i] for i in sorted(range(len(src)), key=lambda i: said[i])]
     v = shot.get("verdict") if isinstance(shot.get("verdict"), dict) else None
+    was = _up(prev, "points", lambda x: (x["side"], x["text"]))
+    ats = _in_turn(src + ([v] if v else []), clk, [.4] * len(src) + [.7], [.9] * len(src) + [1.0], .5,
+                   [(x["side"], x["text"]) in was for x in src] + [False])
+    b["points"] = [{"side": x["side"], "text": x["text"], "at": at} for x, at in zip(src, ats)]
+    _carry(b, prev, "points", lambda x: (x["side"], x["text"]), clk.start)
     if v:
-        b["verdict"] = {"text": v["text"], "at": late(max(last + .7, v["_at"]), 1.0)}
+        b["verdict"] = {"text": v["text"], "at": ats[-1]}
+        if b.get("cut") and (prev.get("verdict") or {}).get("text") == v["text"]:   # stamped in the beat before
+            b["verdict"]["at"] = round(clk.start - 5, 3)
 
 
 # The scale ladder: cash in $100 bills, each rung the one before many times over. A $100 bill is
@@ -1283,28 +1356,31 @@ def _scale_data(ep, bid, shot, b, clk, late, prev, files):
 
 
 def _blueprint_data(ep, bid, shot, b, clk, late, prev, files):
-    zones, last = [], clk.start - .3
-    for z in shot.get("zones") or []:
-        last = max(last + .35, late(z["_at"], 1.0))
-        zones.append({k: z[k] for k in ("id", "label", "x", "y", "w", "h")} | {"at": round(last, 3)})
+    src = shot.get("zones") or []
+    was = _up(prev, "zones", lambda z: z["id"])
+    ats = _in_turn(src, clk, [.35] * len(src), [1.0] * len(src), .05, [z["id"] in was for z in src])
+    zones = [{k: z[k] for k in ("id", "label", "x", "y", "w", "h")} | {"at": at} for z, at in zip(src, ats)]
     when = {z["id"]: z["at"] for z in zones}
     b["zones"] = zones
     b["arrows"] = [{"from": a["from"], "to": a["to"], "label": a.get("label", ""), "at": late(max(a["_at"], when[a["from"]] + .6, when[a["to"]] + .6), 1.2)}
                    for a in shot.get("arrows") or [] if a["from"] in when and a["to"] in when]
     b["notes"] = [{"zone": n["zone"], "text": n["text"], "at": late(max(n["_at"], when[n["zone"]] + .6), 1.0)} for n in shot.get("notes") or [] if n["zone"] in when]
     _carry(b, prev, "zones", lambda z: z["id"], clk.start)
+    if b.get("cut"):   # and the arrows and notes already drawn on them
+        _carry(b, prev, "arrows", lambda a: (a["from"], a["to"]), clk.start)
+        _carry(b, prev, "notes", lambda n: (n["zone"], n["text"]), clk.start)
     if shot.get("highlight") in when:
         end = max([z["at"] for z in zones] + [a["at"] for a in b["arrows"]] or [clk.start])
         b["highlight"] = {"id": shot["highlight"], "at": late(max(clk.at({"at": .7}), end + .8), .9)}
+        if b.get("cut") and (prev.get("highlight") or {}).get("id") == shot["highlight"]:
+            b["highlight"]["at"] = round(clk.start - 5, 3)
 
 
-def _timed(items: list, shot_items: list, clk, late, need: float, first: float = .5) -> None:
+def _timed(items: list, shot_items: list, clk, need: float, first: float = .5) -> None:
     """Each piece's time: the script's own, but never before the one ahead of it (they arrive in order), and with
     time left in the beat to be seen."""
-    last = clk.start + first - .6
-    for x, src in zip(items, shot_items):
-        x["at"] = round(late(max(last + .6, src.get("_at", clk.start)), need), 3)
-        last = x["at"]
+    for x, at in zip(items, _in_turn(shot_items, clk, [.6] * len(items), [need] * len(items), first)):
+        x["at"] = at
 
 
 def _carry_media(b: dict, prev: dict | None, key: str, start: float, ident) -> None:
@@ -1323,7 +1399,7 @@ def _thread_data(ep, bid, shot, b, clk, late, prev, files):
     msgs = [dict(m) for m in shot.get("messages") or []]
     b.update(contact=str(shot.get("contact") or ""), messages=[{"from": m.get("from", ""), "me": bool(m.get("me")),
                                                                    "text": m["text"]} for m in msgs])
-    _timed(b["messages"], msgs, clk, late, 1.4)
+    _timed(b["messages"], msgs, clk, 1.4)
     if prev and (not b["contact"] or not prev.get("contact") or prev["contact"] == b["contact"]):   # the same phone
         b["contact"] = b["contact"] or prev.get("contact", "")
         _carry_media(b, prev, "messages", clk.start, lambda m: (m["from"], m["me"], m["text"]))   # (old ones scroll up)
@@ -1333,7 +1409,7 @@ def _broadcast_data(ep, bid, shot, b, clk, late, prev, files):
     lines = [dict(x) for x in shot.get("lines") or []]
     b.update(channel=str(shot.get("channel") or "NEWS"), anchor=str(shot.get("anchor") or ""), ticker=list(shot.get("ticker") or []),
              headline=str(shot.get("headline") or ""), lines=[{"text": x["text"]} for x in lines])
-    _timed(b["lines"], lines, clk, late, 1.6, first=.3)
+    _timed(b["lines"], lines, clk, 1.6, first=.3)
     if prev:   # the same broadcast goes on: its channel, anchor, ticker and headline stay unless this line changes them,
         # and the chyron keeps the last line until the next one lands (it dropped out and slid back in at every cut)
         b["channel"] = prev.get("channel") or b["channel"]
@@ -1349,7 +1425,7 @@ def _desktop_data(ep, bid, shot, b, clk, late, prev, files):
     wins = [dict(w) for w in shot.get("windows") or []]
     b.update(os=str(shot.get("os") or "win98"), windows=[{"title": w["title"], "lines": w.get("lines") or [],
                                                            "button": w.get("button", "")} for w in wins])
-    _timed(b["windows"], wins, clk, late, 1.6, first=.4)
+    _timed(b["windows"], wins, clk, 1.6, first=.4)
     # a screen holds four windows; a beat that would go past that opens on a clean desktop (they piled up and shrank)
     if prev and len(prev.get("windows") or []) + len(b["windows"]) <= 4:
         _carry_media(b, prev, "windows", clk.start, lambda w: (w["title"], tuple(w["lines"])))
@@ -1358,7 +1434,7 @@ def _desktop_data(ep, bid, shot, b, clk, late, prev, files):
 def _comic_data(ep, bid, shot, b, clk, late, prev, files):
     panels = [dict(x) for x in shot.get("panels") or []]
     b.update(panels=[{"caption": x.get("caption", ""), "balloon": x.get("balloon", ""), "icon": x.get("icon", "")} for x in panels])
-    _timed(b["panels"], panels, clk, late, 1.5, first=.4)
+    _timed(b["panels"], panels, clk, 1.5, first=.4)
     # the page fills up to four panels; a beat that would go past that turns to a new page (a fade, not a blink)
     if prev and len(prev.get("panels") or []) + len(b["panels"]) <= 4:
         _carry_media(b, prev, "panels", clk.start, lambda x: (x["caption"], x["balloon"]))

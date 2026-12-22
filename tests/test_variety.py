@@ -227,7 +227,7 @@ def test_badge_text_is_never_cut_mid_word():
 def test_media_beats_keep_what_is_on_screen():
     from types import SimpleNamespace
     from longform import segments as sg
-    clk = SimpleNamespace(start=10.0)
+    clk = SimpleNamespace(start=10.0, end=18.0, word=lambda w: None)
     late = lambda t, need: t
     prev = {"kind": "thread", "contact": "Ed", "messages": [{"from": "CFO", "me": False, "text": "one", "at": 5.0}]}
     b = {"kind": "thread"}
@@ -264,7 +264,7 @@ def test_device_stop_for_a_missing_chapter_never_overlaps():
 def test_desktop_screen_holds_four_windows_then_starts_clean():
     from types import SimpleNamespace
     from longform import segments as sg
-    clk, late = SimpleNamespace(start=10.0), (lambda t, need: t)
+    clk, late = SimpleNamespace(start=10.0, end=20.0, word=lambda w: None), (lambda t, need: t)
     win = lambda n: {"title": f"W{n}", "lines": ["x"]}
     prev = {"kind": "desktop", "windows": [dict(win(k), button="", at=1) for k in range(3)]}
     b = {}
@@ -293,9 +293,9 @@ def test_the_receipt_is_not_printed_again_on_the_next_line():
             "total": {"label": "TOTAL", "amount": "$100", "_at": 0}, "split": {"title": "Where", "parts": [{"label": "Fare", "value": 65, "_at": 0}]}}
     late = lambda at, need: at
     first = {}
-    segments._split_data(None, "a", shot, first, SimpleNamespace(start=0.0), late, None, None)
+    segments._split_data(None, "a", shot, first, SimpleNamespace(start=0.0, end=10.0, word=lambda w: None), late, None, None)
     second = {}
-    segments._split_data(None, "b", shot, second, SimpleNamespace(start=10.0), late, dict(first, kind="split"), None)
+    segments._split_data(None, "b", shot, second, SimpleNamespace(start=10.0, end=20.0, word=lambda w: None), late, dict(first, kind="split"), None)
     assert second.get("cut") and all(x["at"] < 10 for x in second["items"])
     assert second["total"]["at"] < 10 and second["split"]["at"] < 10 and second["split"]["parts"][0]["at"] < 10
 

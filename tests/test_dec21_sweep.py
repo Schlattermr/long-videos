@@ -51,7 +51,7 @@ def test_what_a_graphic_draws_is_fact_checked():
 def test_bars_do_not_wait_for_the_bar_on_their_left():
     clk = segments.Clock(0, 12, [], 0)
     late = lambda at, need: at   # noqa: E731
-    pts = [{"label": "a", "value": 1, "_at": 9.0}, {"label": "b", "value": 2, "_at": 1.5}]
+    pts = [{"label": "a", "value": 1, "at": .75, "_at": 9.0}, {"label": "b", "value": 2, "at": .125, "_at": 1.5}]
     for style, want in (("bars", [9.0, 1.5]), ("line", [9.0, 9.12])):
         b = {}
         segments._chart_data(None, "x", {"style": style, "points": [dict(p) for p in pts]}, b, clk, late, None, {})
@@ -60,7 +60,7 @@ def test_bars_do_not_wait_for_the_bar_on_their_left():
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_chart_labels_keep_their_decimals():
-    src = re.search(r"^function money\(.*?^}", (ROOT / "scenes/diagram.html").read_text(), re.M | re.S).group(0)
+    src = re.search(r"^const places = .*?^function money\(.*?^}", (ROOT / "scenes/diagram.html").read_text(), re.M | re.S).group(0)
     calls = '[money(34.5,"$","B"),money(106.8,"","%"),money(126.85,"$"),money(12.5,"$"),money(150,"$"),money(9094),money(1250000,"$"),money(0.1+0.2,"","%"),money(-4.2,"$","B")]'
     out = subprocess.run(["node", "-e", f"{src}\nconsole.log(JSON.stringify({calls}))"], capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == ["$34.5B", "106.8%", "$126.85", "$12.50", "$150", "9,094", "$1.25M", "0.3%", "-$4.2B"]

@@ -26,11 +26,30 @@ COUNTRY_ALIASES = {
     "taiwan": "Taiwan", "hong kong": "Hong Kong", "macau": "Macao", "vatican": "Vatican",
     "burma": "Myanmar", "swaziland": "eSwatini", "eswatini": "eSwatini", "east timor": "Timor-Leste",
     "turkey": "Turkey", "turkiye": "Turkey", "persia": "Iran", "west germany": "Germany", "east germany": "Germany",
-    "soviet union": "Russia", "ussr": "Russia",
+    "soviet union": "Russia", "ussr": "Russia", "northern ireland": "United Kingdom", "republic of ireland": "Ireland",
+    "prc": "China", "people's republic of china": "China", "viet nam": "Vietnam", "vatican city": "Vatican", "trinidad": "Trinidad and Tobago",
+    "democratic republic of congo": "Dem. Rep. Congo", "dr congo": "Dem. Rep. Congo", "north macedonia": "Macedonia",
+    "bvi": "British Virgin Is.", "us virgin islands": "U.S. Virgin Is.", "turks and caicos": "Turks and Caicos Is.",
+    # and as places.json (the same Natural Earth, another table) spells them
+    "congo kinshasa": "Dem. Rep. Congo", "congo brazzaville": "Congo", "guinea bissau": "Guinea-Bissau",
+    "hong kong sar": "Hong Kong", "macau sar": "Macao", "cape verde": "Cabo Verde", "antigua and barbuda": "Antigua and Barb.",
+    "cayman islands": "Cayman Is.", "british virgin islands": "British Virgin Is.", "united states virgin islands": "U.S. Virgin Is.",
+    "turks and caicos islands": "Turks and Caicos Is.", "cook islands": "Cook Is.", "falkland islands": "Falkland Is.",
+    "faroe islands": "Faeroe Is.", "federated states of micronesia": "Micronesia", "french polynesia": "Fr. Polynesia",
+    "marshall islands": "Marshall Is.", "necw zealand": "New Zealand", "northern cyprus": "N. Cyprus",
+    "northern mariana islands": "N. Mariana Is.", "western sahara": "W. Sahara", "st vincent and the grenadines": "St. Vin. and Gren.",
 }
-# Natural Earth's country names in places.json, where they differ from world-atlas's
-PLACE_COUNTRY = {"United States of America": ["united states of america", "united states"],
-                 "United Kingdom": ["united kingdom"]}
+PART_OF = {"Hong Kong": "China", "Macao": "China", "Puerto Rico": "United States of America"}   # "Hong Kong" in "China"
+# Names people use for a city that the atlas has under another, and the short forms of states and provinces
+CITY_ALIASES = {"washington": "washington dc", "new york city": "new york", "nyc": "new york", "peking": "beijing",
+                "saigon": "ho chi minh city", "quebec city": "quebec", "macao": "macau"}
+STATES = dict(x.split(":") for x in (
+    "al:alabama ak:alaska az:arizona ar:arkansas ca:california co:colorado ct:connecticut de:delaware dc:district_of_columbia "
+    "fl:florida ga:georgia hi:hawaii id:idaho il:illinois in:indiana ia:iowa ks:kansas ky:kentucky la:louisiana me:maine "
+    "md:maryland ma:massachusetts mi:michigan mn:minnesota ms:mississippi mo:missouri mt:montana ne:nebraska nv:nevada "
+    "nh:new_hampshire nj:new_jersey nm:new_mexico ny:new_york nc:north_carolina nd:north_dakota oh:ohio ok:oklahoma or:oregon "
+    "pa:pennsylvania ri:rhode_island sc:south_carolina sd:south_dakota tn:tennessee tx:texas ut:utah vt:vermont va:virginia "
+    "wa:washington wv:west_virginia wi:wisconsin wy:wyoming on:ontario qc:quebec bc:british_columbia ab:alberta").split())
 
 
 def norm(s: str) -> str:
@@ -58,7 +77,7 @@ def _places() -> dict:
 
 def country(name: str) -> str | None:
     """The map's own name for a country, or None."""
-    n = norm(name).removeprefix("the ")
+    n = norm(str(name or "").replace("&", " and ")).removeprefix("the ")
     if not n:
         return None
     by = {norm(k): k for k in countries()}
@@ -80,11 +99,13 @@ def place(name: str, within: str = "") -> dict | None:
     if not within and country(name):
         k = country(name)
         return {"lat": countries()[k]["lat"], "lon": countries()[k]["lon"], "country": k}
+    if n not in _places():
+        n = CITY_ALIASES.get(n, n)
     hits = [h for h in _places().get(n, []) if h[0] != "Antarctica" or "antarctic" in norm(within)]
     def inside(hits, area):
-        w = {norm(area), norm(country(area) or "")} - {""}
-        w |= {norm(x) for x in PLACE_COUNTRY.get(country(area) or "", [])}
-        return [h for h in hits if norm(h[0]) in w or norm(h[1]) in w]
+        w = {norm(area), STATES.get(norm(area), "").replace("_", " ")} - {""}
+        land = country(area)
+        return [h for h in hits if norm(h[0]) in w or norm(h[1]) in w or (land and land in (country(h[0]), PART_OF.get(country(h[0]))))]
     if within:
         found = inside(hits, within)
         if not found and "," in str(within):   # "Florida, USA": in every one of them
