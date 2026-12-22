@@ -488,8 +488,10 @@ def script_md(ep: Episode) -> str:
     sc = ep.load("script.json")
     starts = {t["id"]: t["start"] for t in (ep.load("timeline.json") or [])}
     lines = [f"# {sc['title']}", ""]
-    if sc.get("hook"):
-        lines += [f"**Hook (first five seconds):** {sc['hook']}", ""]
+    # the line as it is spoken: the later passes may have reworded the outline's hook
+    hook = next((str(b["say"]).strip() for c in sc["chapters"] for b in c["beats"] if str(b.get("say") or "").strip()), sc.get("hook"))
+    if hook:
+        lines += [f"**Hook (first five seconds):** {hook}", ""]
     for ci, ch in enumerate(sc["chapters"]):
         lines += [f"## {ci}. {ch.get('title') or ('Intro' if ci == 0 else f'Part {ci}')}", ""]
         for bi, beat in enumerate(ch["beats"]):
