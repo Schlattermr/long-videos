@@ -282,8 +282,9 @@ def main() -> int:
 
     # Zernio is asked first whether it already has this episode: the record beside it can be lost (a run that stopped after
     # Zernio took the post), and an Idempotency-Key is only remembered for a day and only for the very same request.
-    ident = lambda: "longform-" + hashlib.sha256(  # noqa: E731
-        f"{meta['title']}|{meta.get('seconds')}{f'|retry {failed}' if failed else ''}".encode()).hexdigest()[:32]
+    # The episode's own name tells it apart: a redo of an earlier episode has the same title and length and may be posted.
+    name = meta.get("episode") or f"{meta['title']}|{meta.get('seconds')}"
+    ident = lambda: "longform-" + hashlib.sha256(f"{name}{f'|retry {failed}' if failed else ''}".encode()).hexdigest()[:32]  # noqa: E731
     while (post := already_there(key, ident())):
         if post.get("status") not in ("failed", "cancelled"):
             record_path.write_text(json.dumps({"postId": post.get("id"), "scheduledFor": post.get("scheduledFor") or "now",
@@ -301,7 +302,7 @@ def main() -> int:
         urls["captions"] = upload(folder / "captions.srt", "application/x-subrip", key)
     desc_file = folder / "description.txt"
     description = desc_file.read_text() if desc_file.exists() else meta.get("description", "")
-    idem = hashlib.sha256(f"longform|{meta['title']}|{meta.get('seconds')}{f'|retry {failed}' if failed else ''}".encode()).hexdigest()[:32]
+    idem = hashlib.sha256(f"longform|{name}{f'|retry {failed}' if failed else ''}".encode()).hexdigest()[:32]
     post_id, job = create_post(key, lambda captions: build_post(meta, description, urls, account["id"], at, tz,
                                                                   opts, captions) | {"externalId": ident()}, idem)
     record = {"postId": post_id, "scheduledFor": at.isoformat() if at else "now",

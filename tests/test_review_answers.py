@@ -51,7 +51,8 @@ def test_a_render_machine_that_never_reported_holds(ep):
 # ---- posting once
 
 def post(tmp_path, monkeypatch, there):
-    (tmp_path / "meta.json").write_text(json.dumps({"title": "T", "seconds": 1}))
+    if not (tmp_path / "meta.json").exists():
+        (tmp_path / "meta.json").write_text(json.dumps({"title": "T", "seconds": 1}))
     (tmp_path / "episode.mp4").write_bytes(b"v")
     for k, v in {"ZERNIO_API_KEY": "k", "EPISODE_DIR": str(tmp_path), "POST_AT": "now"}.items():
         monkeypatch.setenv(k, v)
@@ -81,6 +82,16 @@ def REUSED(external, sent):
 def test_an_episode_zernio_already_has_is_not_posted_again(tmp_path, monkeypatch):
     post_id, _, sent = post(tmp_path, monkeypatch, lambda x, sent: [{"id": "old", "status": "scheduled", "externalId": x}])
     assert post_id == "old" and not sent
+
+
+def test_a_redo_of_a_posted_episode_is_an_episode_of_its_own(tmp_path, monkeypatch):
+    ids = []
+    for slug in ("one", "two", "two"):
+        d = tmp_path / f"{len(ids)}"
+        d.mkdir()
+        (d / "meta.json").write_text(json.dumps({"episode": slug, "title": "T", "seconds": 1}))
+        ids.append(post(d, monkeypatch, lambda x, sent: [])[1][0])
+    assert ids[0] != ids[1] == ids[2]
 
 
 def test_a_post_that_failed_at_zernio_is_a_new_try(tmp_path, monkeypatch):
@@ -126,6 +137,14 @@ def test_sums_that_add_up_or_cannot_be_judged_are_left_alone(shot):
     {"kind": "document", "style": "receipt", "lines": [{"text": "a", "amount": "$8B"}, {"text": "b", "amount": "$15B"}], "total": {"amount": "$33B"}}])
 def test_sums_that_do_not_add_up_are_found(shot):
     assert sums.faults(shot)
+
+
+def test_a_graphic_of_an_odd_shape_never_stops_the_episode():
+    for amount in ({}, [], None, True, 5, "1/0", {"a": 1}):
+        for kind in ("split", "sheet", "document"):
+            sums.faults({"kind": kind, "style": "receipt", "items": [{"text": "a", "amount": amount}, amount], "lines": [amount],
+                         "rows": [{"label": "a", "value": amount, "formula": amount}, amount], "total": {"amount": amount},
+                         "split": {"parts": [{"label": "p", "value": amount, "text": amount}, amount]}})
 
 
 def test_a_receipt_printed_over_two_lines_of_narration_is_one_receipt():

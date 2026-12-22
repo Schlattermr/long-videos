@@ -138,6 +138,15 @@ def _shares(split: dict, total: dict) -> list:
 
 
 def faults(shot: dict, before: list = ()) -> list:
+    """_faults, for a shot of any shape: one too odd to be read is left alone, never a reason to stop the episode."""
+    try:
+        return _faults(shot, before)
+    except Exception as e:
+        print(f"  sums check: a graphic could not be read ({type(e).__name__}); left as it is", flush=True)
+        return []
+
+
+def _faults(shot: dict, before: list = ()) -> list:
     """What doesn't add up in a shot ([] when it all does, or can't be worked out). before: the receipt's lines already
     printed by the beats before it, which stay on the paper."""
     shot = shot if isinstance(shot, dict) else {}
@@ -207,7 +216,10 @@ def check(ep: Episode) -> list:
     for ci, bi, b, _ in bad:
         new = fixed.get(beat_id(ci, bi, b))
         if new and new.get("kind", b["shot"]["kind"]) == b["shot"]["kind"]:
-            b["shot"] = shots.fix_shot(dict(new, kind=b["shot"]["kind"]), cast, titles, ci)[0]
+            try:
+                b["shot"] = shots.fix_shot(dict(new, kind=b["shot"]["kind"]), cast, titles, ci)[0]
+            except Exception as e:   # (its old sum is still wrong, so it is dropped below)
+                print(f"  sums check: the correction could not be used ({str(e)[:120]})", flush=True)
     still = {id(b): why for _, _, b, why in wrong(sc)}
     for ci, bi, b, why in bad:
         if id(b) in still or shots.empty(b["shot"]):

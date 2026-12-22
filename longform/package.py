@@ -526,7 +526,7 @@ def package(ep: Episode, theme: dict, built: dict) -> dict:
     script_md(ep)
     pk = sc.get("packaging") or {}
     others = [t for t in (pk.get("titles") or sc.get("title_options") or []) if isinstance(t, str) and t.strip() and t != sc["title"]][:9]
-    meta = {"title": sc["title"], "title_format": sc.get("title_format", ""), "title_format_from": sc.get("title_format_from", ""),
+    meta = {"episode": ep.slug, "title": sc["title"], "title_format": sc.get("title_format", ""), "title_format_from": sc.get("title_format_from", ""),
             "title_options": others,
             "thumbnail_options": [f"{t.get('number', '')} {t.get('text', '')}".strip() for t in (pk.get("thumbnails") or [])[MAX_RENDERED:10] if isinstance(t, dict)],
             "tags": [str(t) for t in (sc.get("tags") or []) if isinstance(t, (str, int, float))],
