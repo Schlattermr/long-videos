@@ -126,12 +126,19 @@ def _signed(v) -> str:
     return re.sub(r"^(\D*?)(?<!\w)[-−–]([$£€]?)(?=[\d.])", r"\1\2-", str(v or ""))
 
 
+# a model, code or quarter with a number in it ("F-150", "COVID-19", "A380", "Q3 2024"): a name, never an amount to count up to
+_NAME = re.compile(r"\s*(?:[A-Za-z][A-Za-z ]*-\d|(?![xX]\d)[A-Za-z]\d)")
+_YEARISH = re.compile(r"\s*(?:pre|post|early|mid|late)-\d{4}(?!\d)", re.I)
+
+
 def _number(q: dict, key: str = "value") -> bool:
     """A number given as text ("$225,000", "6.1B", "about 40%") split into prefix, value and suffix.
     False if there is no number in it."""
     v = q.get(key)
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return True
+    if key == "value" and _NAME.match(str(v or "")) and not _YEARISH.match(str(v)):
+        return False
     # (a hyphen right after a letter joins two words, "mid-2010s", "COVID-19": it is not a minus)
     m = re.match(r"\s*((?:[^\d\-.]|(?<=[A-Za-z])-)*)\s*(-?[\d,]*\.?\d+)\s*(.*)", _signed(v))
     if not m:
@@ -169,8 +176,9 @@ def _year(q: dict) -> str:
     v, pre, suf = q.get("value"), str(q.get("prefix") or ""), str(q.get("suffix") or "").strip()
     if type(v) is not int or not 1700 <= v <= 2099 or suf not in ("", "s", "'s", "’s"):
         return ""
-    when = re.fullmatch(r"(?:in|by|since|until|from|early|mid|late|circa|c\.)[\s-]*", pre.strip(), re.I)
-    if not (suf or when or not (pre.strip() or str(q.get("label") or q.get("text") or "").strip())) or (pre.strip() and not when):
+    when = re.fullmatch(r"(?:in|by|since|until|from|pre|post|early|mid|late|circa|c\.)[\s-]*", pre.strip(), re.I)
+    named = re.match(r"(?:the\s+)?year\b|the\s+(?!last|past|next|previous)\w+\s+year\b", str(q.get("label") or q.get("text") or "").strip(), re.I)   # "the year it sank"
+    if not (suf or when or named or not (pre.strip() or str(q.get("label") or q.get("text") or "").strip())) or (pre.strip() and not when):
         return ""
     return f"{pre}{v}{suf}"
 
@@ -226,7 +234,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         notes.append(f"item type {t!r} -> {it['type']!r}")
         t = it["type"]
     if t == "number" and not _number(it):
-        notes.append(f"number {it.get('value')!r} has no digits: shown as a note")
+        notes.append(f"number {it.get('value')!r} is not an amount: shown as a note")
         it = {"type": "note", "text": _worded(it, it.get("label"))}
     elif t == "number" and _year(it):
         notes.append(f"number {_year(it)!r} is a year: shown as a note")
@@ -912,7 +920,8 @@ def as_board(shot: dict, say: str) -> dict:
         elif t == "checklist" and _list(p.get("items")):
             items.append({"type": "list", "title": p.get("text", ""), "items": p["items"], **timing})
         elif _text_of(p):
-            items.append({"type": "note", "text": _short(_text_of(p), 60), **timing})
+            text = _worded(p, p.get("text") or p.get("label")) if t in ("tag", "counter") else _text_of(p)
+            items.append({"type": "note", "text": _short(text, 60), **timing})
     return {"kind": "board", "items": items[:MAX_ITEMS]} if items else fallback({"kind": "board"}, say, {})
 
 

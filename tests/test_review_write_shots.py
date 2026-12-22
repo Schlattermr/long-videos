@@ -36,8 +36,6 @@ def test_a_blank_prefix_or_suffix_does_not_cost_a_number_its_size():
 
 
 def test_a_hyphen_in_a_word_is_not_a_minus():
-    n = item(type="number", value="COVID-19", label="hits")
-    assert (n["prefix"], n["value"]) == ("COVID-", 19)
     assert item(type="number", value="-$125M")["value"] == -125
 
 
@@ -46,6 +44,20 @@ def test_a_year_is_not_counted_up_with_a_comma():
     assert item(type="number", value=1995)["text"] == "1995"
     for n in ({"value": 1984, "label": "stores"}, {"value": 2000, "prefix": "$"}, {"value": "1,990", "label": "jobs"}, {"value": 2000, "suffix": "x"}):
         assert item(type="number", **n)["type"] == "number", n
+
+
+def test_a_year_its_label_names_is_a_year():
+    assert item(type="number", value=2008, label="the year it sank") == {"type": "note", "text": "2008: the year it sank"}
+    for label in ("stores last year", "jobs cut in the year", "the last year"):
+        assert item(type="number", value=2008, label=label)["type"] == "number", label
+
+
+def test_a_model_name_is_not_an_amount():
+    for name in ("F-150", "COVID-19", "A380", "Q3 2024"):
+        assert item(type="number", value=name, label="sold")["text"] == f"{name} sold"
+    for amount in ("x10", "$5-10B", "USD500", "-$125M", "about 40%"):
+        assert item(type="number", value=amount, label="sold")["type"] == "number", amount
+    assert shots.as_board({"paper": [{"type": "tag", "value": "F-150", "text": "best seller"}]}, "x")["items"][0]["text"] == "F-150 best seller"
 
 
 def test_a_number_in_words_keeps_its_value():
