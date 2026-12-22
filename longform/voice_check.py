@@ -9,6 +9,8 @@ the release notes summarise it. Without Cloudflare credentials this does nothing
 """
 import base64
 import difflib
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -20,7 +22,12 @@ MIN_COVERAGE = 0.6   # a beat with fewer of its words heard than this is a probl
 MIN_WORDS = 5        # shorter beats are too short to judge
 NUMBER_WORDS = set(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
                     "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
-                    "thousand million billion trillion point percent and").split())
+                    "thousand million billion trillion point percent and "
+                    # the rest of what Whisper folds into a figure: "$5", "1990s", "20th", "1905", "$3.50"
+                    "dollar dollars cent cents hundreds thousands millions billions trillions oh "
+                    "twenties thirties forties fifties sixties seventies eighties nineties "
+                    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth "
+                    "fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth hundredth").split())
 
 
 def available() -> bool:
@@ -31,7 +38,7 @@ def available() -> bool:
 def _words(text: str) -> list:
     """Lower-case words, without numbers (the script spells them out; Whisper writes digits)."""
     out = []
-    for w in re.findall(r"[a-z0-9']+", str(text).lower()):
+    for w in re.findall(r"[a-z0-9']+", str(text).lower().replace("’", "'")):
         w = w.strip("'")
         if w and not any(c.isdigit() for c in w) and w not in NUMBER_WORDS:
             out.append(w)
@@ -47,7 +54,10 @@ def transcribe(audio_path) -> str:
     reply = r.json()
     if not reply.get("success", r.ok):
         raise RuntimeError(f"Workers AI: {reply.get('errors')}")
-    return (reply.get("result") or {}).get("text") or ""
+    text = (reply.get("result") or {}).get("text") or ""
+    if not text.strip():   # silent beats were caught when the take was cut: this is the transcriber's failure, not the voice's
+        raise RuntimeError("Whisper returned no words")
+    return text
 
 
 def _chapter_audio(ep: Episode, wavs: list) -> str:
@@ -79,6 +89,35 @@ def _score(beats: list, heard: str) -> list:
     return out
 
 
+def _stamp(ep: Episode) -> str:
+    """Which narration a report is about: each beat's text, take and length."""
+    timing = ep.load("audio/timing.json") if ep.has("audio/timing.json") else {}
+    return hashlib.sha1(json.dumps({b: [t.get("text"), t.get("take"), t.get("seconds")] for b, t in timing.items()},
+                                   sort_keys=True).encode()).hexdigest()[:12]
+
+
+def _voice_again(ep: Episode, ci: int, beats: list) -> bool:
+    """Voice a chapter afresh. When the voice service fails, its old narration is put back (it exists, and may only have
+    been misheard) and False is returned."""
+    from . import voice
+    timing = ep.load("audio/timing.json")
+    # the beats, and the kept raw take, or it would only be cut again
+    files = [ep.path("audio", b + ".wav") for b, _ in beats] + [ep.path("audio", f"take-{ci:02d}.raw.{x}") for x in ("mp3", "json")]
+    old = {f: f.read_bytes() for f in files if f.exists()}
+    for f in old:
+        f.unlink()
+    ep.save("audio/timing.json", {b: t for b, t in timing.items() if b not in {b for b, _ in beats}})
+    try:
+        voice.voice_episode(ep)
+        return True
+    except Exception as e:
+        print(f"  chapter {ci} could not be voiced again ({str(e)[:160]}); keeping its first take", flush=True)
+        for f, data in old.items():
+            f.write_bytes(data)
+        ep.save("audio/timing.json", timing)
+        return False
+
+
 def check(ep: Episode, revoice: bool | None = None) -> dict:
     """revoice: voice a chapter again when its beats aren't heard as written. Default: yes for the free Edge voice, no
     for ElevenLabs (a second take is billed; set VOICE_CHECK_REVOICE=1 to allow it): it reports instead."""
@@ -87,8 +126,9 @@ def check(ep: Episode, revoice: bool | None = None) -> dict:
         revoice = TTS_PROVIDER != "elevenlabs" or os.getenv("VOICE_CHECK_REVOICE") == "1"
     if os.getenv("VOICE_NO_NEW") == "1":   # an episode redone from its saved takes: report, never voice again
         revoice = False
-    if not available() or ep.has("audio/voice-check.json"):
-        return ep.load("audio/voice-check.json") if ep.has("audio/voice-check.json") else {}
+    done = ep.load("audio/voice-check.json") if ep.has("audio/voice-check.json") else {}
+    if not available() or (done and done.get("of", _stamp(ep)) == _stamp(ep)):   # (narration changed since: checked again)
+        return done
     chapters = {}
     for ci, bi, beat in ep.beats():
         text = beat.get("say", "").strip()
@@ -113,15 +153,9 @@ def check(ep: Episode, revoice: bool | None = None) -> dict:
         if res["problems"] and revoice:
             print(f"  narration check: chapter {ci} has {len(res['problems'])} beat(s) not heard as written; voicing it again",
                   flush=True)
-            from . import voice
-            timing = ep.load("audio/timing.json")
-            for b, _ in beats:   # forget the take, so the chapter is voiced afresh
-                timing.pop(b, None)
-                ep.path("audio", b + ".wav").unlink(missing_ok=True)
-            for f in (f"take-{ci:02d}.raw.mp3", f"take-{ci:02d}.raw.json"):   # and the kept raw take, or it is only cut again
-                ep.path("audio", f).unlink(missing_ok=True)
-            ep.save("audio/timing.json", timing)
-            voice.voice_episode(ep)
+            if not _voice_again(ep, ci, beats):
+                report["chapters"].append(res)
+                continue
             report["revoiced"].append(ci)
             try:
                 res = run(ci, beats) | {"after_revoice": True}
@@ -132,12 +166,12 @@ def check(ep: Episode, revoice: bool | None = None) -> dict:
               + (f", {len(res['problems'])} beat(s) still off" if res["problems"] else ""), flush=True)
     for f in ("check-list.txt", "check-chapter.mp3"):
         ep.path("audio", f).unlink(missing_ok=True)
-    ep.save("audio/voice-check.json", report)
     bad = [c["chapter"] for c in report["chapters"] if c["match"] < 0.4]
     if report["chapters"] and len(bad) * 2 >= len(report["chapters"]):
         # Most chapters don't sound like the script: stop here, before the render hours and the Blender bill.
         raise RuntimeError(f"the narration doesn't match the script in chapter(s) {bad} (under 40%): stopping before the render. "
                            "The voice takes are kept, so cutting them again costs no credits.")
+    ep.save("audio/voice-check.json", report | {"of": _stamp(ep)})   # (only now: a run started again must not skip a failed check)
     return report
 
 

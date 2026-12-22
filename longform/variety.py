@@ -102,7 +102,7 @@ MEDIA_KINDS = tuple(MEDIA)
 
 # How the one narrator reads it. Pace is Edge's rate, so the words per minute of the script are scaled to match
 # and the video's length stays the same. "register" is what the writer is told about how it should read.
-BASE_RATE = 15   # percent: the narrator's default pace (config.RATE)
+BASE_RATE = 15   # percent: the default pace the rates below are written against (config.RATE moves them all, see base_rate)
 DELIVERY = {
     "steady": {"rate": 15, "pitch": 0, "pause": 0.42,
                "register": "calm and sharp: concrete, a little wry, even rhythm"},
@@ -254,6 +254,13 @@ def chapter_brief(script: dict) -> str:
 
 # ---------------------------------------------------------------- length-neutral pace
 
+def base_rate() -> int:
+    """config.RATE (TTS_RATE) as a number: the pace WORDS_PER_MINUTE is for, which each delivery is a little off."""
+    from . import config
+    m = re.fullmatch(r"\s*([+-]?\d+)\s*%\s*", str(config.RATE))
+    return int(m[1]) if m else BASE_RATE
+
+
 def rate_of(script: dict, chapter: int = 0) -> tuple:
     """(rate percent, pitch Hz, longest pause seconds) the narrator reads a chapter with."""
     d = DELIVERY.get(script.get("delivery") or "")
@@ -261,12 +268,12 @@ def rate_of(script: dict, chapter: int = 0) -> tuple:
         return None
     chs = script.get("chapters") or []
     step = PACE_STEP.get(str((chs[chapter] if chapter < len(chs) else {}).get("pace") or "steady").lower(), 0)
-    return d["rate"] + step, d["pitch"], d["pause"]
+    return base_rate() + d["rate"] - BASE_RATE + step, d["pitch"], d["pause"]
 
 
 def speed_factor(rate: int) -> float:
     """How much faster than the default pace a rate reads: the words a chapter needs to fill the same time."""
-    return (100 + rate) / (100 + BASE_RATE)
+    return (100 + rate) / (100 + base_rate())
 
 
 def compensate(script: dict) -> None:

@@ -7,7 +7,8 @@ Two providers (TTS_PROVIDER):
 
 edge (the default) is Microsoft's free read-aloud voices: no key needed.
 
-elevenlabs (ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID) is the realistic voice. It is paid by the character (the Starter plan includes 75,000 a month), so it is used
+elevenlabs (ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID) is the realistic voice. It is paid by the character (eleven_v4
+measured 0.35 to 0.40 credits each; see ELEVENLABS_CREDITS_PER_CHAR), so it is used
 sparingly: each chapter is one request, a beat that is already voiced is never voiced again, the
 characters left are checked before an episode starts, and there is no fallback to another voice
 (a different voice halfway through an episode is worse than stopping). It returns when each word
@@ -15,6 +16,7 @@ is spoken, so pictures still land on words exactly as with Edge.
 """
 import asyncio
 import base64
+import bisect
 import hashlib
 import json
 import os
@@ -39,12 +41,12 @@ def duration(path) -> float:
     return float(out or 0)
 
 
-def _edge(text: str, out: Path, voice: str, rate: str):
+def _edge(text: str, out: Path, voice: str, rate: str, pitch: str = "+0Hz"):
     import edge_tts
 
     async def go():
         proxy = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy") or None
-        await edge_tts.Communicate(text, voice, rate=rate, proxy=proxy).save(str(out))
+        await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, proxy=proxy).save(str(out))
     asyncio.run(go())
 
 
@@ -111,7 +113,7 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
     body = {"text": text, "model_id": ELEVENLABS_MODEL,
             "voice_settings": {"stability": ELEVENLABS_STABILITY, "speed": ELEVENLABS_SPEED}}
     context = {k: v for k, v in (("previous_text", previous_text), ("next_text", next_text)) if v}
-    last = ""
+    last, unanswered = "", 0
     for attempt in range(4):
         wait = 3 * (attempt + 1) ** 2
         try:
@@ -120,6 +122,13 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
                               json=body | context, timeout=300)
         except requests.RequestException as e:
             last = str(e)[:160]
+            # The request got there and the audio was probably made (and billed), but the reply was lost: one more try,
+            # then stop, rather than pay for the same words again and again (and then once more beat by beat).
+            if (isinstance(e, (requests.ReadTimeout, requests.exceptions.ChunkedEncodingError))
+                    or "Read timed out" in str(e)):
+                unanswered += 1
+                if unanswered > 1:
+                    raise TTSFatal(f"ElevenLabs' reply was lost twice ({last}): not sending these words a third time")
         else:
             if r.ok:
                 data = r.json()
@@ -177,9 +186,10 @@ def check_provider(provider: str = TTS_PROVIDER):
         raise RuntimeError(f"TTS_PROVIDER={provider!r} is not a voice provider: use edge or elevenlabs")
 
 
-def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE, rate: str = RATE) -> Path:
+def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE, rate: str = RATE,
+          pitch: str = "+0Hz") -> Path:
     """One piece of narration with the provider, retried on failure; never another voice (a different
-    voice partway through an episode is worse than stopping)."""
+    voice partway through an episode is worse than stopping). rate and pitch are Edge's."""
     check_provider(provider)
     if provider == "elevenlabs" and os.getenv("VOICE_NO_NEW") == "1":
         raise TTSFatal("this run may not voice anything new (VOICE_NO_NEW=1: an episode redone from its saved takes)")
@@ -188,7 +198,7 @@ def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE
     for attempt in range(4):
         try:
             tmp = out.with_suffix(".tmp.mp3")
-            PROVIDERS[name](text, tmp, voice, rate)
+            PROVIDERS[name](text, tmp, voice, rate, **({"pitch": pitch} if name == "edge" else {}))
             if tmp.stat().st_size < 1000:
                 raise RuntimeError("empty audio")
             # Trim the silence the services add at both ends; the pipeline adds its own gaps.
@@ -208,6 +218,16 @@ def speak(text: str, out: Path, provider: str = TTS_PROVIDER, voice: str = VOICE
     raise RuntimeError("; ".join(errors[-4:]))
 
 
+def _split_boundary(text: str, start: float, seconds: float) -> list:
+    """One of Edge's word boundaries as the script's own words: it times "$1.4 billion" or "in 1999" as one word, which
+    then matched none of the script's. Each word starts in proportion to the letters before it."""
+    parts, out, done = text.split(), [], 0
+    for w in parts:
+        out.append((w, round(start + seconds * done / sum(map(len, parts)), 6)))
+        done += len(w)
+    return out
+
+
 def _edge_words(text: str, out: Path, voice: str, rate: str, pitch: str = "+0Hz") -> list:
     """One take with Edge, returning each spoken word's start in seconds: [(word, start)]."""
     import edge_tts
@@ -222,7 +242,7 @@ def _edge_words(text: str, out: Path, voice: str, rate: str, pitch: str = "+0Hz"
                 if ch["type"] == "audio":
                     f.write(ch["data"])
                 elif ch["type"] == "WordBoundary":
-                    words.append((ch["text"], ch["offset"] / 1e7))
+                    words.extend(_split_boundary(ch["text"], ch["offset"] / 1e7, ch.get("duration", 0) / 1e7))
     asyncio.run(go())
     return words
 
@@ -251,12 +271,22 @@ def _beat_starts(beat_texts: list, words: list) -> list:
     import difflib
 
     script, owner = [], []
+    spoken = [_norm(w) for w, _ in words]
+    letters = [_norm(t) for t in beat_texts]
+    # The usual case: the same letters in the same order, though not always split into the same words (Edge times
+    # "well" and "known" apart where the script has "well-known"). Each beat starts at the word its first letter is in.
+    if "".join(letters) == "".join(spoken) and all(letters):
+        ends, total = [], 0
+        for w in spoken:
+            total += len(w)
+            ends.append(total)
+        firsts = [sum(map(len, letters[:i])) for i in range(len(letters))]
+        return [0.0] + [words[bisect.bisect_right(ends, f)][1] for f in firsts[1:]]
     for i, t in enumerate(beat_texts):
         for w in t.split():
             if _norm(w):
                 script.append(_norm(w))
                 owner.append(i)
-    spoken = [_norm(w) for w, _ in words]
     pos = {}
     for a, b, n in difflib.SequenceMatcher(None, script, spoken, autojunk=False).get_matching_blocks():
         for k in range(n):
@@ -349,14 +379,15 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
     return wav, [(w, round(moved(t), 3)) for w, t in words]
 
 
-def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0, pause: float = 0.12) -> list:
+def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0, pause: float = 0.12, words: list = ()) -> list:
     """Each beat's cut moved back to where its first word really starts. ElevenLabs' character times
     can run late (in the Las Vegas episode "So" was timed 0.3 s after its "S" began), and a cut at that
     time left the start of the word on the end of the beat before: "so-o", with a gap in the middle.
     From the aligned time, look back (at most `back` seconds) for the pause before the word: the latest quiet
     stretch of at least `pause` seconds, else the longest quiet stretch there is; the cut goes where it ends.
     (Stopping at the first quiet moment cut "Still" between its "s" and its "t": the "s" stayed on the end
-    of the line before, and the Delta episode said "s... still".) A start already in a pause stays where it is."""
+    of the line before, and the Delta episode said "s... still".) A start already in a pause stays where it is. words: the take's words and their times: the look back stops at the
+    word before, whose own pause is not this beat's (a short last word run into the next beat was cut off with it)."""
     import wave
 
     import numpy as np
@@ -376,6 +407,12 @@ def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0,
             continue
         k = min(n - 1, int(out[i] * 100))
         lo = max(0, k - int(back * 100), int((out[i - 1] or 0) * 100) + 1)
+        prev = max((t for _, t in words if t < starts[i] - 1e-6), default=None)
+        if prev is not None and int(prev * 100) >= lo:
+            lo = int(prev * 100)
+            for _ in range(10):   # (its time can be a moment early, inside the pause before it)
+                if lo < k and not loud[lo]:
+                    lo += 1
         if not loud[k]:   # in a quiet moment: a real pause, or only the gap inside a word (between "s" and "till")
             q0, q1 = k, k
             while q0 > lo and not loud[q0 - 1]:
@@ -402,10 +439,12 @@ def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0,
     return out
 
 
-def _said(text: str) -> list:
-    """The words of a line as compared with a take: no audio tags, no punctuation, no case."""
-    out = (re.sub(r"[^a-z0-9]", "", w.lower()) for w in re.sub(r"\[[^\]]*\]", " ", str(text)).split())
-    return [w for w in out if w]
+def _said(text: str) -> str:
+    """What a line says, as compared with a take: no audio tags, no punctuation, no case, and no spaces (Edge splits
+    some words its own way). What changes a number stays: its currency or percent sign and its decimal point ("$1.5"
+    is not "15%")."""
+    text = re.sub(r"\[[^\]]*\]", " ", str(text)).lower()
+    return re.sub(r"((?<=\d)[.:/](?=\d)|[$£€¥%])|[^a-z0-9]", lambda m: m[1] or "", text)
 
 
 def _voice_settings(voice: str, extra: str = "") -> str:
@@ -479,7 +518,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     take, words = tighten(mp3, words, pause)   # Edge's long gaps between sentences, cut down
     mp3.unlink(missing_ok=True)
     total = duration(take)
-    starts = _onsets(take, _beat_starts(texts, words)) + [total]
+    starts = _onsets(take, _beat_starts(texts, words), words=words) + [total]
     beat_words = [[(w, round(t - starts[i] + (0.06 if i else 0), 3)) for w, t in words if starts[i] <= t + 1e-6 < starts[i + 1]]
                   for i in range(len(wavs))]
     lead = 0.06  # cut just before the word so its attack isn't clipped
@@ -571,7 +610,8 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     tag = (f"eleven {voice} {ELEVENLABS_MODEL} speed{ELEVENLABS_SPEED} stability{ELEVENLABS_STABILITY} take pause{MAX_PAUSE}"
            + (" tags" if tags_on else "")
            if eleven else f"{voice} {RATE} take pause{MAX_PAUSE}")
-    beat_tag = f"eleven {voice} {ELEVENLABS_MODEL}" if eleven else f"{voice} {RATE}"
+    beat_tag = (f"eleven {voice} {ELEVENLABS_MODEL} speed{ELEVENLABS_SPEED} stability{ELEVENLABS_STABILITY}" if eleven
+                else f"{voice} {RATE}")
     chapter_tag = {} if eleven else {ci: variety.tag_for(script, ci) for ci in range(len(script.get("chapters") or []))}   # the narrator's delivery per chapter
     chapters = {}
     for ci, bi, beat in ep.beats():
@@ -618,8 +658,13 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
                 return ci, items, key, None
             print(f"  chapter {ci}: one-take voicing failed ({str(e)[:160]}); voicing it beat by beat", flush=True)
             return ci, items, key, None
+    def done(ci, b, t, stamps):   # is this beat voiced as it should be, by a way of voicing in stamps?
+        return (timing.get(b, {}).get("text") == t and ep.path("audio", b + ".wav").exists()
+                and timing[b].get("voice") in [s + chapter_tag.get(ci, "") for s in stamps])
     jobs = []
     for ci, items in chapters.items():
+        if eleven and all(done(ci, b, t, [beat_tag]) for b, t in items):
+            continue   # its one take failed and it was voiced (and paid for) beat by beat: not paid for again
         key = hashlib.sha1(json.dumps([tag + chapter_tag.get(ci, ""), items, [tagged.get(b) for b, _ in items]]
                                       + ([f"end{END_TEMPO}"] if ci == order[-1] else [])).encode()).hexdigest()[:12]
         if not all(timing.get(b, {}).get("take") == key and ep.path("audio", b + ".wav").exists() for b, _ in items):
@@ -650,15 +695,14 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     if fatal:   # what was voiced is saved; stop before the beat-by-beat path spends more
         _report_usage(ep, eleven)
         raise fatal[0]
-    ok_tags = {tag, beat_tag} | {tag + v for v in chapter_tag.values()}
-    todo = [(b, t, ep.path("audio", b + ".wav")) for items in chapters.values() for b, t in items
-            if not (timing.get(b, {}).get("text") == t and timing[b].get("voice") in ok_tags
-                    and ep.path("audio", b + ".wav").exists())]
+    todo = [(ci, b, t, ep.path("audio", b + ".wav")) for ci, items in chapters.items() for b, t in items
+            if not done(ci, b, t, [tag, beat_tag])]
 
     def one(job):
-        bid, text, wav = job
-        speak(text, wav, voice=voice)
-        return bid, {"seconds": round(duration(wav), 3) + BEAT_GAP, "text": text, "voice": beat_tag}
+        ci, bid, text, wav = job
+        dv = None if eleven else variety.rate_of(script, ci)   # read as its chapter is, not at the default pace and pitch
+        speak(text, wav, voice=voice, **({"rate": edge_rate(dv[0]), "pitch": edge_pitch(dv[1])} if dv else {}))
+        return bid, {"seconds": round(duration(wav) + BEAT_GAP, 3), "text": text, "voice": beat_tag + chapter_tag.get(ci, "")}
 
     if todo:
         print(f"Voicing {len(todo)} beats one by one with {voice}", flush=True)

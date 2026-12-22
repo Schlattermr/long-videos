@@ -84,7 +84,9 @@ CLOSING_TAGS = "[pause] [slowly] [softly]"
 def closing(text: str) -> str:
     """The episode's last line, delivered as the end: a beat of quiet, then the final sentence slow and soft, so it
     falls and comes to rest (no tag of Claude's own in that sentence, which the tags here would only fight)."""
-    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    # (not after "Dr.", "U.S." or an initial: that put the pause in the middle of the last sentence)
+    sentences = re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)]))(?<!\b[A-Z]\.)(?<!\b(?:Mr|Ms|Dr|St|Jr|Sr|vs)\.)"
+                         r"(?<!\b(?:Mrs|Inc|Ltd)\.)(?<!\b(?:Corp|Prof)\.)\s+(?![a-z])", text.strip())
     last = TAG.sub(" ", sentences[-1]).strip()
     return " ".join(sentences[:-1] + [f"{CLOSING_TAGS} {last}"]).strip()
 
