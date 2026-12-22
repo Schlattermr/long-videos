@@ -223,6 +223,13 @@ def material(name: str, colour=(0.8, 0.8, 0.8), rough: float = 0.5, metal: float
     return m
 
 
+def _matt(mat):
+    """No sheen at all: the lamps' reflection turned a black card, or dark ink, mid-grey, and its words unreadable."""
+    b = mat.node_tree.nodes["Principled BSDF"]
+    b.inputs["Specular IOR Level"].default_value, b.inputs["Roughness"].default_value = 0, 1
+    return mat
+
+
 PAPER = dict(colour=(0.86, 0.83, 0.76), rough=0.85, bump=0.05, bump_scale=300)
 OLD_PAPER = dict(colour=(0.78, 0.70, 0.55), rough=0.9, bump=0.08, bump_scale=250)
 WOOD = dict(colour=(0.16, 0.08, 0.035), rough=0.45, bump=0.2, bump_scale=8)
@@ -324,7 +331,7 @@ def text(body: str, size: float = 0.1, at=(0, 0, 0), rot=(90, 0, 0), font: str =
     o = bpy.data.objects.new(name, c)
     bpy.context.scene.collection.objects.link(o)
     o.location, o.rotation_euler = at, [math.radians(r) for r in rot]
-    o.data.materials.append(material(name + "_ink", colour, rough=0.5, emit=emit))
+    o.data.materials.append(_matt(material(name + "_ink", colour, emit=emit)))
     _labels.append(o)
     _texts.append({"body": str(body), "font": Path(str(FONTS.get(font, font))).name, "object": o.name})
     return o
@@ -366,7 +373,7 @@ def callout(point, label_at, title: str, sub: str = "", frame: int = 1, size: fl
     bpy.context.view_layer.update()   # the texts' widths
     w = max(t.dimensions.x for t in (t1, t2) if t) + size * .8
     top, low = size * 1.2, -size * (1.1 if sub else .2)
-    card = box((w, top - low, size * .04), mat=material("callout_card", (.8, .8, .78) if dark else (.02, .022, .028), rough=.8),
+    card = box((w, top - low, size * .04), mat=_matt(material("callout_card", (.8, .8, .78) if dark else (.02, .022, .028))),
                name="callout_card")
     card.location = (w / 2, (top + low) / 2, -size * .06)
     for o in (card, t1, t2):
@@ -1152,7 +1159,7 @@ def back_texts(names) -> None:
     them (the pipeline adds this line before kit.done when Claude's fixes left them unreadable: better than losing
     the words)."""
     bpy.context.view_layer.update()
-    card = material("text_back", (.012, .013, .016), rough=1)
+    card = _matt(material("text_back", (.012, .013, .016)))
     ink = material("text_ink", (.95, .95, .93), emit=1.2)
     for name in names:
         o = bpy.data.objects.get(name)

@@ -1534,8 +1534,8 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
         pass
     why = []
     for start, secs in f["blank"]:
-        a = int(start * FPS) + 1
-        why.append(f"frames {a}-{a + int(secs * FPS) - 1} show nothing: one flat colour, nothing in focus or in view")
+        a = round(start * FPS) + 1   # (seconds kept to two decimals: cut down to a whole number they lost a frame)
+        why.append(f"frames {a}-{a + round(secs * FPS) - 1} show nothing: one flat colour, nothing in focus or in view")
     if f["flicker"] > FLICKER:
         why.append(f"flicker: a patch of the picture jumps bright and straight back, again and again, in frames "
                    f"{_runs(f['flicks'])[:300]}{f['where']} (surfaces at the same depth fighting, a light or emission changing frame "
@@ -1902,7 +1902,7 @@ def _remake(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage, wait: bool
     again. A flashing shot keeps its smoothed clip unless the new one is better. True: there is a clip to use."""
     faults = json.loads((shot_dir / "render_faults.json").read_text())
     blank = bool(faults["blank"])
-    why = "\n".join(f"frames {int(t * FPS) + 1}-{int((t + d) * FPS)} ({d:.1f} s) show nothing: one flat colour"
+    why = "\n".join(f"frames {round(t * FPS) + 1}-{round((t + d) * FPS)} ({d:.1f} s) show nothing: one flat colour"
                     for t, d in faults["blank"])
     if not blank:
         why = (f"flicker: a patch of the picture jumps bright and straight back, again and again, in {faults['flicker']:.0%} "

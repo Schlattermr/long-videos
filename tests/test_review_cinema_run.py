@@ -304,3 +304,12 @@ def test_glass_can_be_seen_through(tmp_path):
 got = [bpy.context.scene.eevee.use_raytracing]; b = kit.box(mat=kit.GLASS); got += [bpy.context.scene.eevee.use_raytracing, b.active_material.use_raytrace_refraction]
 ''')
     assert got == [False, True, True]
+
+
+def test_a_dark_card_and_dark_ink_have_no_sheen(tmp_path):
+    """The key light's reflection turned the callout's black card mid-grey: 3.2:1 with its own words, now 5.4:1."""
+    got = _kit(tmp_path, '''
+kit.camera(); kit.callout((0, 0, 1), (1, 0, 2), "A", "b"); kit.text("dark", colour=(.05, .05, .05), name="t"); kit.back_texts(["t"])
+got = {m.name: m.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value for m in bpy.data.materials if m.users}
+''')
+    assert got["callout_card"] == got["text_ink"] == got["text_back"] == 0 and got["dot"] > 0
