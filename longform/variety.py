@@ -119,7 +119,7 @@ PACE_STEP = {"slow": -3, "steady": 0, "brisk": 3}   # a chapter's pace, in point
 
 HOOKS = {
     "claim_promise": "the plain claim, then the promise: 'X did Y, and I'm going to show you why.'",
-    "number_lead": "lead with the one number, then the claim it proves: '$16 billion a year. And almost none of it is gambling.'",
+    "number_lead": "lead with the one number, then the claim it proves: 'Sixteen billion dollars a year. And almost none of it is gambling.'",
     "contrast": "what everyone believes, then the record: 'Everyone says X. The filings say Y.'",
     "direct_question": "ask the title's question in plain words, then give the short answer and promise the proof",
     "verdict": "the blunt verdict in under ten words, then 'Here's the proof.'",

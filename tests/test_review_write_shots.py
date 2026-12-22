@@ -404,3 +404,25 @@ def test_the_device_rotates_like_the_other_choices(tmp_path, monkeypatch):
     said = variety.outline_brief("c")
     said = said[said.index("Choose a kind: "):said.index("Give it a label")]
     assert "meter" in said and "clock" in said and "counter (" not in said and "jar (" not in said
+
+
+@pytest.mark.parametrize("raw,name", [
+    ("Acme 10-K (8-K, 2022 comparatives) (secondary)", "Acme 10-K (8-K, 2022 comparatives)"),
+    ("The Paper (via search summary; page returned 403)", "The Paper"), ("The Paper (June 2020; read via search summary)", "The Paper (June 2020)"),
+    ("The Paper; via search summary", "The Paper"), ("The Paper (not independently opened), 2019", "The Paper, 2019"),
+    ("The Paper (Associated Press)", "The Paper (Associated Press)"), ("Market Research Quarterly - May 2020", "Market Research Quarterly - May 2020"),
+    ("Acme 8-K (June 18, 2020) via search summary; The Paper", "Acme 8-K (June 18, 2020); The Paper"),
+    ("Acme 10-Q Q2; search summary of 10-Q Q1", "Acme 10-Q Q2; 10-Q Q1"), ("The Paper - The store that opened in 1950", "The Paper - The store that opened in 1950"),
+    ("Prospectus (secondary offering)", "Prospectus (secondary offering)")])
+def test_a_sources_working_notes_stay_out_of_its_name(raw, name):
+    assert write.clean_source(raw)[0] == name
+
+
+def test_an_older_fact_sheet_is_cleaned_and_keeps_the_note(tmp_path, monkeypatch):
+    ep = _episode(tmp_path, monkeypatch, {}, {"facts": [{"id": "f1", "source": "The Paper (secondary)"}, {"id": "f2"}], "quotes": None})
+    write.research(ep)
+    assert ep.load("research.json")["facts"][0] == {"id": "f1", "source": "The Paper", "source_note": "secondary"}
+
+
+def test_the_hook_examples_are_spelled_out():
+    assert not any(re.search(r"\d", v) for v in variety.HOOKS.values())

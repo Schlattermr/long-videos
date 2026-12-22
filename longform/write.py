@@ -490,7 +490,10 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
 def research(ep: Episode) -> dict:
     llm.STAGE["name"] = "research"
     if ep.has("research.json"):
-        return ep.load("research.json")
+        sheet = ep.load("research.json")
+        if clean_sources(sheet):   # one written before the clean-up
+            ep.save("research.json", sheet)
+        return sheet
     topic = ep.load("topic.json")
     system = ("You are a documentary researcher. You only record facts you found in a source during this "
               "research, with that source's URL. Prefer primary sources (company filings, court records, "
@@ -507,10 +510,60 @@ def research(ep: Episode) -> dict:
             '"quotes":[{"text":"word for word","who":"...","year":"...","source":"...","url":"..."}],'
             '"timeline":[["year","event"]],"photo_ideas":["one subject each, a few words: a person\'s name, a building, a place, a product (no posters, logos, cover art or film stills, which are copyrighted; no \'X or Y\')"],'
             '"open_questions":["what you could not confirm"]}  Aim for 40-70 facts.\n'
+            'Every "source" is only the outlet or document\'s name (with its form, period or date): it is published in the '
+            'video\'s description. A note about how you read it ("secondary", "via search summary", "page returned 403") '
+            'goes in that entry\'s own "source_note", never in "source".\n'
             + competition.brief(ep, for_research=True))
     sheet = llm.ask_json(system, user, max_tokens=32000, web=True)
+    clean_sources(sheet)
     ep.save("research.json", sheet)
     return sheet
+
+
+# A researcher's note about how a source was read, not part of its name.
+_SOURCE_NOTE = re.compile(r"\bsecondary\b(?! (?:market|offering|school))|\bsearch (?:summar|result|snippet|engine)|\bvia (?:web )?search\b|\bfetched\b|"
+                          r"\bnot (?:\w+ )?opened\b|\breturned (?:an? )?(?:error|[45]\d\d)\b|\b(?:http|error) ?[45]\d\d\b|\b(?:excerpt|fragment|snippet|paywall(?:ed)?)\b|"
+                          r"\bas (?:extracted|summari[sz]ed)\b|\b(?:un|not )(?:verified|confirmed)\b|\bcould ?n[o'’]t\b|\bon page$", re.I)
+
+
+_SEARCHED = re.compile(r"(?:\b(?:read )?via (?:web )?search(?:[- ]results?)?(?: summar(?:y|ies))?(?: of the \w+)?|"
+                       r"\bsearch(?:[- ]results?)? summary of(?: coverage (?:of|around))?)(?=\W|$)", re.I)
+
+
+def clean_source(name: str) -> tuple:
+    """(the source's name as published, the working notes taken out of it): "10-K (FY2023; via search summary)" is
+    "10-K (FY2023)" and "via search summary"."""
+    notes = []
+
+    def keep(text):
+        parts = [p.strip() for p in text.split(";")]
+        notes.extend(p for p in parts if _SOURCE_NOTE.search(p))
+        return "; ".join(p for p in parts if p and not _SOURCE_NOTE.search(p))
+
+    def bracket(m):
+        inner = keep(m.group(2))
+        return f"{m.group(1)}{inner}{m.group(3)}" if inner else ""
+    name = _SEARCHED.sub(lambda m: notes.append(m.group(0)) or "", str(name))   # (what it is a summary of stays)
+    out = re.sub(r"([(\[])([^()\[\]]*)([)\]])", bracket, name)
+    first, *rest = re.split(r"(\s*;\s+|\s+[-–—]\s+)", out)   # "The Paper; via search summary": the name itself always stays
+    for sep, part in zip(rest[::2], rest[1::2]):
+        if _SOURCE_NOTE.search(part):
+            notes.append(part.strip())
+        else:
+            first += sep + part
+    return re.sub(r"\s+([,;.)])", r"\1", " ".join(first.split())).strip(" ,;"), "; ".join(notes)
+
+
+def clean_sources(sheet) -> bool:
+    """The fact sheet's source names without working notes (kept beside them as "source_note"). Whether any changed."""
+    changed = False
+    for key in ("facts", "quotes", "series"):
+        for x in _part(sheet, key):
+            if isinstance(x, dict) and isinstance(x.get("source"), str):
+                name, note = clean_source(x["source"])
+                if note and name:
+                    x["source"], x["source_note"], changed = name, "; ".join(n for n in (x.get("source_note"), note) if n), True
+    return changed
 
 
 SCRIPT_SYSTEM = ("You are an expert faceless YouTube scriptwriter. You write complete scripts for a faceless documentary "
@@ -732,7 +785,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         if ci == 0 and spoken and len(spoken[0]["say"].split()) > 16:
             # the hook must be speakable in about five seconds
             short = llm.ask(SCRIPT_SYSTEM, "Rewrite this opening line of a YouTube documentary as a hook spoken in about five "
-                            f"seconds, at most 14 words, keeping its most surprising fact:\n{spoken[0]['say']}\n"
+                            f"seconds, at most 16 words, keeping its most surprising fact:\n{spoken[0]['say']}\n"
                             "Reply with the line only.", max_tokens=2000).strip().strip('"')
             if short and len(short.split()) <= 16:
                 spoken[0]["say"] = short
