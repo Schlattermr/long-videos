@@ -674,7 +674,8 @@ def _images_used(ep: Episode) -> int:
 # ---------------------------------------------------------------- build (the PC)
 
 # kit functions Claude isn't shown: the ones the pipeline adds, the checks kit.done runs, and flicker (the rules forbid it)
-PIPELINE_ONLY = {"drop_texts", "back_texts", "cover_pops", "drop_objects", "check_frame", "text_report", "check_camera", "check_pops", "flicker"}
+PIPELINE_ONLY = {"drop_texts", "back_texts", "cover_pops", "drop_objects", "check_frame", "text_report", "check_camera", "check_pops", "flicker",
+                 "image_plane"}   # a shot has no image files to load
 
 
 def _kit_api() -> str:
@@ -684,7 +685,7 @@ def _kit_api() -> str:
     lines = []
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and not node.name.startswith("_") and node.name not in PIPELINE_ONLY:
-            args = ast.unparse(node.args)
+            args = ast.unparse(node.args).replace(", image=None", "")   # (no image files: see PIPELINE_ONLY)
             doc = (ast.get_docstring(node) or "").replace("\n", " ").split(". ")[0].rstrip(".")   # lean: one sentence
             lines.append(f"kit.{node.name}({args})  # {doc}")
         elif (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.isupper()

@@ -351,3 +351,9 @@ kit.camera(); kit.callout((0, 0, 1), (1, 0, 2), "A", "b"); kit.text("dark", colo
 got = {m.name: m.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value for m in bpy.data.materials if m.users}
 ''')
     assert got["callout_card"] == got["text_ink"] == got["text_back"] == 0 and got["dot"] > 0
+
+
+def test_the_kit_claude_sees_offers_no_image_loading():
+    from longform import cinema
+    api = cinema._kit_api()
+    assert "image_plane" not in api and "image=" not in api and "kit.sheet(" in api
