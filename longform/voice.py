@@ -55,7 +55,7 @@ class TTSFatal(RuntimeError):
     model). The run stops at once: no retries to spend, and no other voice stepped in."""
 
 
-ELEVEN_API = os.getenv("ELEVENLABS_API_URL", "https://api.elevenlabs.io")
+ELEVEN_API = os.getenv("ELEVENLABS_API_URL") or "https://api.elevenlabs.io"
 ELEVEN_MAX_TEXT = {"eleven_v4": 100000, "eleven_v3": 5000, "eleven_multilingual_v2": 10000}   # characters a request
 _used = {"characters": 0}   # sent to ElevenLabs by this run (what the plan bills)
 _used_lock = threading.Lock()
@@ -686,7 +686,7 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
                                "billing, or wait for the reset")
             print(f"  that is about {cost - left[0]:,} over the plan: the extra is billed as usage", flush=True)
     # Chapters are independent takes: CHAPTER_WORKERS at once (the same audio, a few minutes sooner).
-    with ThreadPoolExecutor(max_workers=max(1, int(os.getenv("CHAPTER_WORKERS", "3")))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, int(os.getenv("CHAPTER_WORKERS") or 3))) as pool:
         for ci, items, key, secs in pool.map(take, jobs):
             if secs:
                 for (b, t), (sec, ws) in zip(items, secs):

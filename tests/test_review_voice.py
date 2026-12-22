@@ -1,4 +1,7 @@
 """Faults found reviewing the narrator: cuts at the wrong word, stale takes, paying twice, the narration check."""
+import os
+import subprocess
+import sys
 import wave
 from unittest import mock
 
@@ -169,3 +172,18 @@ def test_an_empty_transcript_is_the_transcribers_failure(tmp_path, monkeypatch):
     reply = mock.Mock(ok=True, json=lambda: {"success": True, "result": {"text": ""}})
     with mock.patch("requests.post", return_value=reply), pytest.raises(RuntimeError, match="no words"):
         voice_check.transcribe(tmp_path / "a.mp3")
+
+
+# ---- settings
+
+def test_blank_settings_count_as_unset(tmp_path, monkeypatch):
+    # an unset repository variable reaches the run as an empty string
+    env = os.environ | {"ELEVENLABS_API_URL": "", "CF_WHISPER_MODEL": "", "END_TEMPO": "", "ELEVENLABS_CREDITS_PER_CHAR": ""}
+    out = subprocess.run([sys.executable, "-c", "from longform import voice, voice_check; print(voice.ELEVEN_API, voice_check.MODEL)"],
+                         env=env, cwd=config.ROOT, capture_output=True, text=True, check=True).stdout
+    assert out.split() == ["https://api.elevenlabs.io", "@cf/openai/whisper-large-v3-turbo"]
+    ep = episode(tmp_path, monkeypatch, [["One two three."]])
+    monkeypatch.setenv("CHAPTER_WORKERS", "")
+    monkeypatch.setattr(voice, "TTS_PROVIDER", "edge")
+    monkeypatch.setattr(voice, "voice_chapter", lambda *a, **kw: [(1.0, [])])
+    assert voice.voice_episode(ep)["c00b000"]["seconds"] == 1.0

@@ -17,7 +17,7 @@ import subprocess
 
 from .episode import Episode, beat_id
 
-MODEL = os.getenv("CF_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo")
+MODEL = os.getenv("CF_WHISPER_MODEL") or "@cf/openai/whisper-large-v3-turbo"
 MIN_COVERAGE = 0.6   # a beat with fewer of its words heard than this is a problem
 MIN_WORDS = 5        # shorter beats are too short to judge
 NUMBER_WORDS = set(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
