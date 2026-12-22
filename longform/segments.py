@@ -1415,7 +1415,7 @@ def last_frame(mp4: Path, png: Path) -> Path:
 
 # Which effect each overlay or board item makes (sound.py plays the recordings in assets/sfx/<effect>/;
 # an effect with no recordings is silent).
-SCENE_SFX = {"tag": "cash", "counter": "slap", "label": "click", "sticky": "click", "checklist": "click", "title": "impact",
+SCENE_SFX = {"tag": "slap", "counter": "slap", "label": "click", "sticky": "click", "checklist": "click", "title": "impact",
              "stamp": "stamp"}
 BOARD_SFX = {"photo": "pin", "number": "slap", "dots": "slap", "chart": "slap", "timeline": "typewriter", "list": "slap",
              "compare": "slap", "chapter": "impact", "title": "impact", "sticky": "click", "quote": "click", "stamp": "stamp",
@@ -1444,11 +1444,25 @@ def _thin(ev: list) -> list:
     return sorted(kept)
 
 
-def sound_events(ep: Episode) -> list:
-    """[(seconds from the episode start, effect)] for the slaps, stamps, scribbles and whips worth hearing."""
+def _board_whip(data: dict, k: int, printed: bool) -> float | None:
+    """When the camera whips to board beat k (as board.html times it: held until just before the beat's first item),
+    or None when there is nothing to whip from: a board's first beat, unless it opens on the scene's print."""
+    b = data["beats"][k]
+    if not b.get("whip") or not (k or printed):
+        return None
+    first = min((it["at"] for it in b["items"] if it.get("at") is not None), default=b["end"])
+    return min(max(b["start"], first - .6, .9 if not k else 0), max(b["start"], b["end"] - 1))
+
+
+def sound_events(ep: Episode, covered: list = ()) -> list:
+    """[(seconds from the episode start, effect)] for the slaps, stamps, scribbles and whips worth hearing. Nothing in
+    `covered` ([(start, end)]: a 3D shot is on screen there), left out before the thinning: a stamp nobody sees or hears
+    used to silence the one that landed just after the shot."""
     ev = []
+    before = None
     for seg in plan_segments(ep):
         t0 = seg["start"]
+        printed, before = before == "scene" and print_style(seg) != "none", seg["kind"]
         for bid, beat, t in seg["beats"]:   # a tape rewinding
             if (beat.get("edit") or {}).get("transition") == "rewind":
                 ev.append((t["start"], "whoosh"))
@@ -1457,12 +1471,12 @@ def sound_events(ep: Episode) -> list:
             props = scene_props(ep, seg)
             for p in props["paper"]:
                 kind = SCENE_SFX.get(p.get("type"), "slap")
-                ev.append((t0 + p["at"], "cash" if p.get("type") == "counter" and _money(p) else kind))
+                ev.append((t0 + p["at"], "cash" if p.get("type") in ("tag", "counter") and _money(p) else kind))
                 for it in p.get("items", []) or []:
                     if isinstance(it, dict) and it.get("at") is not None:
                         ev.append((t0 + it["at"], "scratch"))
-            for b in props["shots"][1:]:
-                if b.get("whip_in"):   # a plain cut makes no sound; a whip pan whooshes
+            for a, b in zip(props["shots"], props["shots"][1:]):
+                if b.get("whip_in") or a["set"] != b["set"]:   # a plain cut makes no sound; a whip pan (always between places) whooshes
                     ev.append((t0 + b["start"] - .2, "whoosh"))
             if props["enter"]:
                 ev.append((t0 - .2, "whoosh"))
@@ -1531,16 +1545,17 @@ def sound_events(ep: Episode) -> list:
                 ev[mark:] = [e for e in ev[mark:] if e[0] >= t0 + b["start"] - .05]
         else:
             data, _ = board_data(ep, seg, None)
-            for b in data["beats"]:
-                if b.get("whip"):
-                    ev.append((t0 + b["start"] - .15, "whoosh"))
+            for k, b in enumerate(data["beats"]):
+                whip = _board_whip(data, k, printed) if seg["kind"] == "board" else None   # (footage only cuts)
+                if whip is not None:
+                    ev.append((t0 + whip - .15, "whoosh"))
                 for it in b["items"]:
                     kind = "flash" if it.get("flash") else BOARD_SFX.get(it.get("type"), "slap")
                     ev.append((t0 + it["at"], "cash" if it.get("type") == "number" and _money(it) else kind))
                     for row in it.get("items", []) if it.get("type") == "list" else []:
                         if isinstance(row, dict) and row.get("at") is not None:
                             ev.append((t0 + row["at"], "scratch"))
-    return _thin(ev)
+    return _thin([e for e in ev if not any(a <= e[0] < b for a, b in covered)])
 
 
 FADE_IN, FADE_OUT = 1.0, 2.5   # seconds: the episode fades up from black and, after the outro, down to it

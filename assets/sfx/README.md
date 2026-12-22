@@ -1,6 +1,6 @@
 # Sound effects
 
-Every sound effect in the videos comes from here (nothing is synthesized). One folder per effect; put one or more files in it (wav, mp3, ogg or flac). Several files take turns, so a sound doesn't repeat. Each is cut to 2.5 seconds and levelled automatically. An effect whose folder is empty or missing plays nothing.
+Every sound effect in the videos comes from here (nothing is synthesized). One folder per effect; put one or more files in it (wav, mp3, ogg or flac). Several files take turns, so a sound doesn't repeat. Each is cut to 2.5 seconds (a camera flash to 0.45) and levelled automatically. An effect whose folder is empty or missing plays nothing.
 
 Effects are accents: the pipeline keeps them apart (each kind has a minimum gap, and no two play within 0.8 s), so a video has roughly one every 5 seconds.
 
@@ -9,10 +9,10 @@ Effects are accents: the pipeline keeps them apart (each kind has a minimum gap,
 | `whoosh/` | A whip pan (at most one every 12 seconds) |
 | `impact/` | A chapter card or the title card lands (a low boom or hit) |
 | `pin/` | A photo is pinned to the board (a thumbtack in cork) |
-| `slap/` | A note, number, chart or list lands on the board (paper on a surface) |
+| `slap/` | A number, chart, clipping, tag or list lands on the board (paper on a surface) |
 | `stamp/` | A rubber stamp ("BANKRUPT", "FRAUD") |
 | `scratch/` | Handwriting appears (pen or marker on paper) |
-| `typewriter/` | A timeline appears (a few typewriter keys) |
+| `typewriter/` | A timeline appears, or a document's lines are typed (a few typewriter keys) |
 | `cash/` | A dollar figure lands (a till or coin) |
 | `click/` | A sticky note, quote, label or checklist pops up |
 | `flash/` | A photo flashes onto the board (with a white camera flash on screen) |

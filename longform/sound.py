@@ -8,6 +8,8 @@ And the chain that makes the free voice sound like a narrator (presence EQ, comp
 The events come from segments.sound_events (timed to the frame, and thinned out so the effects
 stay occasional accents), so the sounds land exactly on what you see.
 """
+import functools
+import re
 import wave
 from pathlib import Path
 
@@ -53,12 +55,36 @@ def _recorded() -> dict:
     return out
 
 
+MUSIC_LUFS = -20.0   # every track is brought to this loudness before MUSIC_VOLUME (it is the library's median)
+
+
+@functools.lru_cache(maxsize=None)
+def track_span(track: Path) -> tuple:
+    """(start, end, gain in dB) of a music track: where the music itself starts and ends in the file (seconds), and what
+    brings it to MUSIC_LUFS. Tracks open with up to 2.6 s of silence and end with up to 20 s of it, heard as a hole
+    at the episode's opening, at a change of track and at every loop; and they were mastered 22 LU apart, so at one
+    MUSIC_VOLUME some were loud and some could not be heard at all. (0, 0, 0) when it can't be read."""
+    import subprocess
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(track), "-vn", "-af", "ebur128", "-ac", "1", "-ar", "8000",
+                        "-f", "f32le", "-"], capture_output=True)
+    x = np.frombuffer(r.stdout, dtype="<f4").astype(np.float64)
+    hop = 400   # 50 ms
+    n = len(x) // hop
+    if r.returncode or not n or not np.any(x):
+        return 0.0, 0.0, 0.0
+    rms = np.sqrt((x[:n * hop].reshape(n, hop) ** 2).mean(axis=1))
+    heard = np.flatnonzero(rms > np.sqrt((x ** 2).mean()) * 10 ** (-30 / 20))   # within 30 dB of the track's own level
+    loud = re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr.decode(errors="replace"))
+    gain = MUSIC_LUFS - float(loud[-1]) if loud and float(loud[-1]) > -60 else 0.0
+    return max(0.0, (int(heard[0]) - 1) * .05), min(len(x) / 8000, (int(heard[-1]) + 2) * .05), round(gain, 2)
+
+
 _BEATS: dict = {}
 
 
 def beat_times(track: Path) -> tuple:
-    """(beat times in seconds into the track, track length) from librosa's beat tracker. The track is decoded with
-    ffmpeg (no other decoder needed). ((), 0.0) when librosa is missing or the track can't be read."""
+    """(beat times in seconds into the music, its length) from librosa's beat tracker, both over the part of the track
+    that plays (track_span). The track is decoded with ffmpeg (no other decoder needed). ((), 0.0) when librosa is missing or the track can't be read."""
     import subprocess
     key = str(track)
     if key in _BEATS:
@@ -67,8 +93,9 @@ def beat_times(track: Path) -> tuple:
     try:
         import librosa
         sr = 22050
-        # the whole track (up to 15 min): its length is the loop period, so a cut-short decode put beats where there are none
-        r = subprocess.run(["ffmpeg", "-v", "error", "-i", key, "-t", "900", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+        a, b, _ = track_span(track)
+        # all of it (up to 15 min): its length is the loop period, so a cut-short decode put beats where there are none
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", key, "-ss", f"{a:.3f}", "-t", f"{min(900.0, b - a):.3f}", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
                            capture_output=True, timeout=120)
         y = np.frombuffer(r.stdout, dtype="<f4")
         if not r.returncode and len(y) > sr * 5:
