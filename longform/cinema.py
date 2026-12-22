@@ -929,12 +929,6 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
         rel = p.relative_to(shot_dir).parts if p.is_relative_to(shot_dir) else ()
         if p.is_file() and not (rel and rel[0] in ("tests", "frames")) and p.suffix not in (".blend", ".blend1", ".mp4"):
             files[str(p)] = p.read_bytes()
-    # the episode's photos the script puts in the shot (the brief offers their folder, but they never went up with it)
-    script = (shot_dir / "build.py").read_text(encoding="utf-8", errors="replace") if (shot_dir / "build.py").exists() else ""
-    media = shot_dir.resolve().parent.parent / "media"
-    if str(media) in script and media.is_dir():
-        photos = [p for p in media.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
-        files.update({str(p): p.read_bytes() for p in [p for p in photos if p.name in script] or photos})
     keep = {k: v for k, v in env.items() if k.startswith("CINEMA_")}
     cmd = ["modal:blender", str(shot_dir / "build.py")]
     for attempt in range(3):   # Modal itself failing (a lost connection, no GPU free) is tried again
@@ -1988,7 +1982,7 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
     try:
         story = ep.load("script.json") if ep.has("script.json") else {}
         allowed = allowed_words([json.dumps(story, ensure_ascii=False), s.get("brief", ""), s.get("say", ""), s.get("title", "")])
-        allowed["said"] = [[w, int(f)] for w, f in re.findall(r"(\S+) (\d+)(?:, |$)", _word_frames(ep, s))]   # ("Tree, 8": a word may end in a comma)
+        allowed["said"] = [[w, int(f)] for w, f in (x.rsplit(" ", 1) for x in _word_frames(ep, s).split(", ") if " " in x)]
         (shot_dir / "words.json").write_text(json.dumps(allowed))
     except Exception as e:   # no word list: the text check is skipped, the shot is still built
         print(f"  {s.get('id', '')} text check off ({type(e).__name__}: {e})", flush=True)

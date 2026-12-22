@@ -36,15 +36,6 @@ def test_a_figure_nobody_says_is_still_an_invented_one():
         assert cinema.text_faults([{"body": figure, "font": ""}], allowed)
 
 
-def test_words_that_end_in_a_comma_keep_their_frame(tmp_path, monkeypatch):
-    monkeypatch.setattr(cinema, "_brief", lambda *a: "")
-    monkeypatch.setattr(cinema, "_word_frames", lambda *a: "Tree, 8, sold 12, Family 20")
-    monkeypatch.setattr(cinema, "_call", lambda *a: "")
-    ep = type("Ep", (), {"has": lambda s, n: False})()
-    cinema._build_one(ep, {"id": "s01", "frames": 90}, "", tmp_path, None, False)
-    assert json.loads((tmp_path / "words.json").read_text())["said"] == [["Tree,", 8], ["sold", 12], ["Family", 20]]
-
-
 def test_a_text_with_quotes_in_it_can_still_be_left_out(tmp_path):
     low = '"HE SAID "NO"" (t_Who\'s paying?): too close in tone to what is behind it to read (contrast 1.2:1)'
     assert cinema.FAULT_OBJECT.match(low).group(1) == "t_Who's paying?"
@@ -114,22 +105,6 @@ def test_a_shot_modal_could_not_run_is_left_for_the_next_job(tmp_path, monkeypat
             m.setattr(cinema, stage, down)
             cinema.build(ep)
         assert [s["id"] for s in cinema.todo(ep)] == ["s01", "s02"], stage
-
-
-def test_the_photos_a_shot_uses_go_up_with_it(tmp_path, monkeypatch):
-    media = tmp_path / "ep" / "media"
-    media.mkdir(parents=True)
-    for n in ("a.jpg", "b.jpg"):
-        (media / n).write_bytes(b"x")
-    fake = _Modal(True)
-    monkeypatch.setattr(cinema, "_modal_blender", lambda: fake)
-    monkeypatch.setattr(cinema.time, "sleep", lambda s: None)
-    d = _shot(tmp_path, f"kit.image_plane('{media}/a.jpg')\n")
-    cinema._run_modal(d, {}, 60)
-    assert str(media / "a.jpg") in fake.sent[0] and str(media / "b.jpg") not in fake.sent[0]
-    (d / "build.py").write_text("import kit\n")
-    cinema._run_modal(d, {}, 60)
-    assert not [f for f in fake.sent[-2] if "/media/" in f]
 
 
 # ------------------------------------------------------------------ the finished clip

@@ -90,7 +90,7 @@ It needs `claude`, ffmpeg, `pip install modal` with `modal setup` done, and the 
 ## Text that can't be read never airs
 
 Every text in a shot (any FONT object, made with `kit.text` or plain bpy) is checked every third frame while it
-is shown: wholly inside the frame, facing the camera (35 degrees at most), letters at least 38 px high (Claude is told 40), and
+is shown: wholly inside the frame, facing the camera (35 degrees at most), letters at least 38 px high, and
 nothing in front of it (`kit.text_report`, written to `text_report.json`). Its contrast against what is right
 behind it is measured in the rendered pixels (at least 3:1). Claude is shown every fault in its tests; a shot
 with any fault left is not rendered, and a render with one is not used (its beats get their normal graphic).
