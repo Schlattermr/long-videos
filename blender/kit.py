@@ -95,9 +95,6 @@ def start(samples: int | None = None) -> bpy.types.Scene:
     s.eevee.use_volumetric_shadows = True
     s.eevee.volumetric_tile_size = "8"   # world()/haze_box() refine this when there is haze
     s.eevee.volumetric_samples = 64
-    # the steps spread over the set, not over the camera's whole 1000 m: without this a beam in kit.world's haze
-    # never showed in EEVEE at all (Cycles drew it), and the picture came out darker
-    s.eevee.use_volume_custom_range, s.eevee.volumetric_start, s.eevee.volumetric_end = True, 0.1, 100
     s.eevee.use_shadows = True
     s.view_settings.view_transform = "AgX"
     s.view_settings.look = "AgX - Medium High Contrast"
@@ -121,14 +118,37 @@ def world(colour=(0.02, 0.022, 0.026), strength: float = 1.0, haze: float = 0.0,
     bg.inputs["Color"].default_value = (*colour, 1)
     bg.inputs["Strength"].default_value = strength
     nt.links.new(bg.outputs[0], out.inputs["Surface"])
+    # The haze fills a box round the whole set (sized by done()), not the world: a world's volume has no end, so it
+    # swallowed all light from a sun or the sky (the picture went black), and in EEVEE no beam showed in it at all.
+    for o in [o for o in s.objects if o.name.startswith("haze_world")]:   # (called again: the last call counts)
+        bpy.data.objects.remove(o, do_unlink=True)
     if haze > 0:
-        _clean_haze()
-        v = nt.nodes.new("ShaderNodeVolumePrincipled")
-        v.inputs["Density"].default_value = haze
-        v.inputs["Color"].default_value = (*haze_colour, 1)
-        v.inputs["Anisotropy"].default_value = 0.3   # light scatters forward: beams read
-        nt.links.new(v.outputs[0], out.inputs["Volume"])
+        haze_box((100, 100, 100), (0, 0, 0), haze, colour=haze_colour).name = "haze_world"
     return w
+
+
+def _fit_haze():
+    """kit.world's haze box round everything in the set: the objects, the lamps, and the camera all along its move."""
+    s = bpy.context.scene
+    box = next((o for o in s.objects if o.name.startswith("haze_world")), None)
+    if box is None:
+        return
+    pts = []
+    for f in sorted({max(1, round(1 + k * (FRAMES - 1) / 6)) for k in range(7)}):
+        s.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+        for o in s.objects:
+            if o.name.startswith("haze") or o.hide_render:
+                continue
+            m = o.evaluated_get(dg).matrix_world
+            if o.type in ("MESH", "CURVE", "FONT", "SURFACE", "META"):
+                pts += [m @ Vector(c) for c in o.evaluated_get(dg).bound_box]
+            elif o.type == "CAMERA" or (o.type == "LIGHT" and o.data.type != "SUN"):
+                pts.append(m.translation.copy())
+    s.frame_set(1)
+    lo, hi = Vector(map(min, *pts)), Vector(map(max, *pts))
+    pad = max(hi - lo) * .02 + .2   # (clear of the walls and the floor: never in the same plane)
+    box.location, box.scale = (lo + hi) / 2, hi - lo + Vector((pad, pad, pad)) * 2
 
 
 def _clean_haze():
@@ -138,7 +158,8 @@ def _clean_haze():
     e.taa_render_samples = max(e.taa_render_samples, 64)
 
 
-def haze_box(size=(10, 10, 4), at=(0, 0, 2), density: float = 0.02, floor_heavy: bool = False):
+def haze_box(size=(10, 10, 4), at=(0, 0, 2), density: float = 0.02, floor_heavy: bool = False,
+             colour=(1, 1, 1)):
     """Haze in a box only (mist over a floor or a model, light shafts in one place). With
     floor_heavy, densest at the bottom and gone at the top, for mist lying on a surface."""
     _clean_haze()
@@ -150,7 +171,8 @@ def haze_box(size=(10, 10, 4), at=(0, 0, 2), density: float = 0.02, floor_heavy:
     nt = m.node_tree
     nt.nodes.remove(nt.nodes["Principled BSDF"])
     v = nt.nodes.new("ShaderNodeVolumePrincipled")
-    v.inputs["Anisotropy"].default_value = 0.3
+    v.inputs["Color"].default_value = (*colour[:3], 1)
+    v.inputs["Anisotropy"].default_value = 0.3   # light scatters forward: beams read
     if floor_heavy:   # density falls with height inside the box
         tc, sep = nt.nodes.new("ShaderNodeTexCoord"), nt.nodes.new("ShaderNodeSeparateXYZ")
         ramp = nt.nodes.new("ShaderNodeMapRange")
@@ -1230,7 +1252,7 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
     film grain 0-0.06 and keep it low, vignette 0-1, warmth -1 cool to +1 warm), runs the
     in-frame check, saves the .blend and renders what CINEMA_MODE asks for."""
     (SHOT_DIR / "finish.json").write_text(json.dumps(
-        {"bloom": bloom, "grain": min(grain, 0.06), "vignette": vignette, "warmth": warmth}))
+        {"bloom": float(bloom), "grain": min(grain, 0.06), "vignette": float(vignette), "warmth": float(warmth)}))
     # The shot is silent; what pops in is written down so the episode's sound design can put an effect on it
     # (longform/cinema.py sound_events, snapped to the music's beat there). Several at once play as one.
     (SHOT_DIR / "sound.json").write_text(json.dumps(sorted({(f, k) for f, k, n in _cues if n in bpy.data.objects})))   # not a text or thing dropped since (drop_texts, cover_pops)
@@ -1238,6 +1260,11 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
         _fit_camera()
     except Exception as e:   # the shot is rendered with the camera as written
         print(f"camera not fitted ({type(e).__name__}: {e})", flush=True)
+        bpy.context.scene.frame_set(1)
+    try:
+        _fit_haze()
+    except Exception as e:   # the haze keeps its first, large box
+        print(f"haze not fitted ({type(e).__name__}: {e})", flush=True)
         bpy.context.scene.frame_set(1)
     try:
         _place_callouts()

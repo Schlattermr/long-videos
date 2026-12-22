@@ -29,6 +29,9 @@ jobs:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       STATE_DIR: ${{ github.workspace }}/private/state
+      CINEMA_HERO_ENGINE: ${{ vars.CINEMA_HERO_ENGINE || 'cycles' }}   # the final render of the intro's shots and the outro
+      CINEMA_HERO_SAMPLES: ${{ vars.CINEMA_HERO_SAMPLES || '48' }}
+      CINEMA_SAMPLES: ${{ vars.CINEMA_SAMPLES || '32' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

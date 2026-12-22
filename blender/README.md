@@ -9,11 +9,12 @@ prepare (cloud)     one Claude call picks the stretches of narration that get a 
                     briefs; Cloudflare paints a reference frame for each  → cinema/plan.json
 blender (cloud)     a few shots at once: one short Claude call writes build.py with kit.py; the code
                     renders test frames; another short call checks them against the reference and
-                    answers OK or small edits (at most 3 rounds); then Blender renders it in EEVEE,
-                    every run on its own GPU at Modal → cinema/<shot>/clip.mp4
-render (cloud)      the 12 machines render every beat as before, the shots' beats included
-finish (cloud)      each delivered shot replaces its beats' picture; a missing or failed shot simply
-                    leaves the normal visuals
+                    answers OK or small edits (at most 3 rounds); then Blender renders it (the intro's
+                    shots and the outro in Cycles, the rest in EEVEE), every run on its own GPU at
+                    Modal → cinema/<shot>/clip.mp4
+render (cloud)      the 12 machines render every beat but the planned shots' own, which they leave empty
+finish (cloud)      each delivered shot is laid over its beats; the beats of a missing or failed shot are
+                    rendered here with their normal visuals
 ```
 
 The code: `longform/cinema.py` (planning, the build sessions, rendering, splicing),
@@ -41,7 +42,7 @@ ffmpeg stay on GitHub's machine. Measured: 1.1 s a 1080p frame (the old PC's RX 
 
 GitHub stops a job at 6 hours, so each blender job has a 320-minute budget: no shot is started in its
 last 45 minutes, and a Claude usage limit is not waited out past it. Shots it couldn't fit are set
-aside, and a second job (then a third) carries on where it stopped, waiting the limit out first:
+aside (as is a shot that Modal could not run at all: an outage, or its spending limit), and a second job (then a third) carries on where it stopped, waiting the limit out first:
 about 18 hours in all. The finish waits for them. Shots still not built keep the beats' normal visuals.
 
 ## Settings
@@ -89,7 +90,7 @@ It needs `claude`, ffmpeg, `pip install modal` with `modal setup` done, and the 
 ## Text that can't be read never airs
 
 Every text in a shot (any FONT object, made with `kit.text` or plain bpy) is checked every third frame while it
-is shown: wholly inside the frame, facing the camera (35 degrees at most), letters at least 38 px high, and
+is shown: wholly inside the frame, facing the camera (35 degrees at most), letters at least 38 px high (Claude is told 40), and
 nothing in front of it (`kit.text_report`, written to `text_report.json`). Its contrast against what is right
 behind it is measured in the rendered pixels (at least 3:1). Claude is shown every fault in its tests; a shot
 with any fault left is not rendered, and a render with one is not used (its beats get their normal graphic).
@@ -102,7 +103,7 @@ build, the test frames, the preview) stays in EEVEE, so the look is agreed there
 `kit.start()` switches on `CINEMA_ENGINE=CYCLES`, set by `longform/cinema.py` for those renders alone: OptiX, else
 CUDA, 48 samples, adaptive, denoised, in 30-frame chunks (a chunk per GPU, so one stays inside Modal's hour).
 
-If Cycles does not deliver (no usable GPU kind at Modal, a timeout, a damaged frame, a blank or unreadable result)
+If Cycles does not deliver (no usable GPU kind at Modal, a timeout, a damaged frame, a blank, unreadable or far too dark result)
 the same shot is rendered again in EEVEE, and the log says so ("the Cycles render did not deliver"), so the worst
 case is the old result plus the minutes the failed attempt took. `CINEMA_HERO_ENGINE=eevee` turns it off. Check the
 first run's log for `CYCLES on OPTIX` and the seconds per frame.

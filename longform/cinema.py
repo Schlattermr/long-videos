@@ -907,6 +907,10 @@ class _OutOfTime(Exception):
     """A usage limit that would outlast the time budget: the shot is set aside for the next job."""
 
 
+class _ModalDown(_OutOfTime):
+    """Modal can't run anything now (an outage, its spending limit): nothing wrong with the shot, so it waits too."""
+
+
 def _past(margin_min: float = 0) -> bool:
     """Whether the time budget (CINEMA_MINUTES) is used up, keeping margin_min minutes in hand."""
     return bool(BUDGET) and time.time() - STARTED > (BUDGET - margin_min) * 60
@@ -925,6 +929,12 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
         rel = p.relative_to(shot_dir).parts if p.is_relative_to(shot_dir) else ()
         if p.is_file() and not (rel and rel[0] in ("tests", "frames")) and p.suffix not in (".blend", ".blend1", ".mp4"):
             files[str(p)] = p.read_bytes()
+    # the episode's photos the script puts in the shot (the brief offers their folder, but they never went up with it)
+    script = (shot_dir / "build.py").read_text(encoding="utf-8", errors="replace") if (shot_dir / "build.py").exists() else ""
+    media = shot_dir.resolve().parent.parent / "media"
+    if str(media) in script and media.is_dir():
+        photos = [p for p in media.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
+        files.update({str(p): p.read_bytes() for p in [p for p in photos if p.name in script] or photos})
     keep = {k: v for k, v in env.items() if k.startswith("CINEMA_")}
     cmd = ["modal:blender", str(shot_dir / "build.py")]
     for attempt in range(3):   # Modal itself failing (a lost connection, no GPU free) is tried again
@@ -936,7 +946,17 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
             print(f"  Modal error ({err[:200]}); {'trying again in a minute' if attempt < 2 else 'giving up'}", flush=True)
             time.sleep(60 if attempt < 2 else 0)
     else:
-        return subprocess.CompletedProcess(cmd, 1, "", f"Modal error: {err}")
+        # Modal itself, or this scene (too heavy for the machine's memory, say)? A run of nothing tells: Claude can't
+        # fix an outage, and one shot too big for the machine must not set the others aside.
+        try:
+            hello = shot_dir / "hello.py"
+            alive = _modal_blender().remote({str(hello): b"print('hello')"}, str(hello), str(shot_dir), {}, 60)["returncode"] == 0
+        except Exception:
+            alive = False
+        if not alive:
+            raise _ModalDown(f"Modal is not answering: {err[:200]}")
+        return subprocess.CompletedProcess(cmd, 1, "", f"Error: Blender was stopped before it finished, three times ({err}): "
+                                                       "the scene is probably too heavy for its machine (8 GB of memory)")
     if res["timeout"]:
         raise subprocess.TimeoutExpired(cmd, timeout, res["stdout"], res["stderr"])
     for path, data in res["outputs"].items():
@@ -998,20 +1018,64 @@ def _num(tok: str) -> str:
     return t.rstrip("0").rstrip(".") if "." in t else t.lstrip("0") or "0"
 
 
+_SCALES = {"thousand": 10 ** 3, "million": 10 ** 6, "billion": 10 ** 9, "trillion": 10 ** 12}
+
+
+def _spoken(toks: list) -> set:
+    """The figures the narration spells out, as bare digits: "three hundred" 300, "two thousand twelve" 2012,
+    "nineteen ninety four" 1994, "six fifty" 650, "one point four billion" 1.4 (and 1400000000)."""
+    nums, total, cur, last, k = set(), 0, 0, None, 0   # last: the number under 100 just read, if nothing came after it
+
+    def add(v):
+        nums.add(_num(f"{v:.4f}"))
+    while k < len(toks):
+        w, nxt = toks[k], toks[k + 1] if k + 1 < len(toks) else ""
+        k += 1
+        if w in _ONES or w in _TENS:
+            v = _ONES.index(w) if w in _ONES else _TENS[w]
+            if w in _TENS and nxt in _ONES[1:10]:
+                add(v)
+                v, k = v + _ONES.index(nxt), k + 1
+            add(v)
+            if last is not None:   # two in a row: a year or a price ("nineteen ninety four", "six fifty"), or a new number
+                if v >= 10:
+                    add(last * 100 + v)
+                total = cur = 0
+            elif cur % 100:
+                total = cur = 0
+            cur, last = cur + v, v
+            add(total + cur)
+        elif w == "hundred":
+            cur, last = max(cur, 1) * 100, None
+            add(total + cur)
+        elif w in _SCALES:
+            add(total + cur)
+            total, cur, last = (total + (cur or (0 if total else 1))) * _SCALES[w], 0, None
+            add(total)
+        elif w == "point" and (total or cur) and nxt in _ONES + list(_TENS) + ["oh"]:
+            digits = ""
+            while k < len(toks) and (toks[k] in _ONES or toks[k] in _TENS or toks[k] == "oh"):
+                v = 0 if toks[k] == "oh" else _ONES.index(toks[k]) if toks[k] in _ONES else _TENS[toks[k]]
+                if toks[k] in _TENS and k + 1 < len(toks) and toks[k + 1] in _ONES[1:10]:
+                    v, k = v + _ONES.index(toks[k + 1]), k + 1
+                digits, k = digits + str(v), k + 1
+            cur, last = float(f"{int(total + cur)}.{digits}"), None
+            total = 0
+            add(cur)
+        elif w != "and" or not (total or cur >= 100):
+            total, cur, last = 0, 0, None
+        else:
+            last = None
+    return nums
+
+
 def allowed_words(texts: list) -> dict:
     """What on-screen text may say: every word and figure in these texts (the episode's script, the shot's
-    brief and narration), with spoken numbers up to 99 ("thirty", "twenty five") as figures too."""
+    brief and narration), with the numbers the narration spells out ("thirty", "two thousand twelve") as figures too."""
     blob = " ".join(texts)
     words = {w.lower().strip("'’-") for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", blob)}
     nums = {_num(n) for n in re.findall(r"\d[\d,.]*", blob)}
-    toks = re.findall(r"[a-z]+", blob.lower())
-    for k, w in enumerate(toks):
-        if w in _ONES:
-            nums.add(str(_ONES.index(w)))
-        elif w in _TENS:
-            nxt = toks[k + 1] if k + 1 < len(toks) else ""
-            nums.add(str(_TENS[w] + (_ONES.index(nxt) if nxt in _ONES[1:10] else 0)))
-            nums.add(str(_TENS[w]))
+    nums |= _spoken(re.findall(r"[a-z]+", blob.lower()))
     return {"words": sorted(words), "numbers": sorted(nums)}
 
 
@@ -1226,7 +1290,8 @@ def _preview_text(shot_dir: Path) -> list:
     import hashlib
     if got.get("hash") != hashlib.sha1(_ADDED.sub("", script).encode()).hexdigest()[:16]:
         return []
-    gone = set(re.findall(r"['\"]([^'\"]+)['\"]", " ".join(re.findall(r"kit\.drop_texts\((.*)\)", script))))
+    import ast
+    gone = {n for names in re.findall(r"kit\.drop_texts\((\[.*\])\)", script) for n in ast.literal_eval(names)}
     return [t for t in got.get("text") or [] if not ((m := FAULT_OBJECT.match(t)) and m.group(1) in gone)]
 
 
@@ -1271,7 +1336,7 @@ def cover_pops(shot_dir: Path, frames: int, pops: list) -> list:
     return []
 
 
-FAULT_OBJECT = re.compile(r'^"(?:[^"\\]|\\.)*" \(([^()]+)\)(?:, frames|:)', re.S)
+FAULT_OBJECT = re.compile(r'^".*?" \(([^()]+)\)(?:, frames|:)', re.S)   # (the text itself may have quotes in it)
 
 
 def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
@@ -1313,7 +1378,7 @@ def leave_out_texts(shot_dir: Path, frames: int, bad: list, tries: int = 2) -> t
         got = [FAULT_OBJECT.match(b) for b in bad]
         if not got or not all(got):
             break
-        names += [m.group(1) for m in got if m.group(1) not in names]
+        names = list(dict.fromkeys(names + [m.group(1) for m in got]))
         new = _before_done(script, f"kit.drop_texts({names!r})")
         if not new:
             break
@@ -1335,11 +1400,15 @@ def _rescue_text(shot_dir: Path, s: dict, bad: list, entry: dict) -> list:
         if len(bad) < n:
             entry["notes"] = (entry.get("notes") or "") + f"; {n - len(bad)} unreadable text(s) put on a dark card"
             print(f"  {s['id']}: {n - len(bad)} unreadable text(s) put on a dark card", flush=True)
+    except _OutOfTime:
+        raise
     except Exception as e:
         print(f"  {s['id']}: backing its text failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
     try:
         if bad:
             bad, left = leave_out_texts(shot_dir, s["frames"], bad)
+    except _OutOfTime:
+        raise
     except Exception as e:
         left = []
         print(f"  {s['id']}: leaving its text out failed ({type(e).__name__}: {str(e)[:160]})", flush=True)
@@ -1605,8 +1674,12 @@ def exposure(png: Path) -> str:
     """'' for a frame a viewer can make out, else what is wrong: nine tenths of it near black (the Carnival episode's
     dark shot: 90% of its pixels under 26 of 255, where a night trading floor with its screens lit had 66), near
     white, or all one tone."""
+    return _murky(_gray(png, 160, 90)[0])
+
+
+def _murky(g) -> str:
+    """The same for a frame already read (a 160x90 grey picture)."""
     import numpy as np
-    g = _gray(png, 160, 90)[0]
     p5, p10, p90, p95 = np.percentile(g, (5, 10, 90, 95))
     if p90 < 30:
         return "too dark to make out (nine tenths of the picture is near black)"
@@ -1683,6 +1756,11 @@ def clip_faults(mp4: Path) -> dict:
             "where": where, "flicks": [int(i) + 2 for i in np.flatnonzero(bad)]}   # (frame numbers, from 1, of the frames that flick)
 
 
+# The rest of the episode is BT.709 (as HD is, and as players take it): the clips, made from RGB without saying so, came
+# out in BT.601, and spliced in their reds and greens were off beside the scenes around them.
+BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+
+
 def _bad_frames(frames_dir: Path, rng: tuple) -> list:
     """Frame numbers in rng that are missing or don't decode."""
     from PIL import Image
@@ -1750,12 +1828,13 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
     if r.returncode or n < s["frames"]:
         print(f"  {s['id']}: render failed ({n}/{s['frames']} frames): {(r.stderr or r.stdout)[-400:]}", flush=True)
         return None
-    clip = shot_dir / "clip.mp4"
+    # made under another name: a job stopped here (its time was up) must not leave half a clip that counts as delivered
+    done, clip = shot_dir / "clip.mp4", shot_dir / "clip.part.mp4"
     write_look(ep, shot_dir)
     encode = lambda extra: subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", str(frames_dir / "frame_%04d.png"),
-         "-filter_complex", f"[0:v]{extra}{finish_filter(shot_dir)},scale=1920:1080,setsar=1,format=yuv420p",
-         "-frames:v", str(s["frames"]), *ENC, str(clip)], check=True)
+         "-filter_complex", f"[0:v]{extra}{finish_filter(shot_dir)},scale=1920:1080:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p",
+         "-frames:v", str(s["frames"]), *ENC, *BT709, str(clip)], check=True)
     (shot_dir / "clip.blank.mp4").unlink(missing_ok=True)
     (shot_dir / "render_faults.json").unlink(missing_ok=True)
     (shot_dir / "text_faults.json").unlink(missing_ok=True)
@@ -1766,6 +1845,17 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
         print(f"  {s['id']}: the render goes blank ({where}); not used as it is", flush=True)
         clip.rename(shot_dir / "clip.blank.mp4")
         (shot_dir / "render_faults.json").write_text(json.dumps(faults))
+        shutil.rmtree(frames_dir, ignore_errors=True)
+        return None
+    # Cycles can light a shot far darker than EEVEE, in which it was tested and approved (a sky seen through haze):
+    # one that can't be made out at the test frames is rendered in EEVEE instead (render_shot)
+    edge = TEXT_FADE_S * FPS
+    steady = [f for f in test_frames(s["frames"]) if edge <= f <= s["frames"] - edge] if extra else []
+    grey = _gray(clip) if steady else []
+    murky = [f"frame {f}: {w}" for f in steady if f <= len(grey) for w in [_murky(grey[f - 1])] if w]
+    if murky:
+        print(f"  {s['id']}: the render is hard to make out ({'; '.join(murky)[:200]}); not used as it is", flush=True)
+        clip.unlink()
         shutil.rmtree(frames_dir, ignore_errors=True)
         return None
     if faults["flicker"] > FLICKER:   # a temporal median takes out a flick that lasts a frame or two; slow moves keep
@@ -1804,7 +1894,8 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
         return None
     print(f"  {s['id']}: rendered {s['frames']} frames in {time.time() - t0:.0f}s "
           f"({(time.time() - t0) / s['frames']:.1f}s a frame)", flush=True)
-    return clip
+    clip.replace(done)
+    return done
 
 
 RENDERED = MOTION.replace("Every frame of build.py's shot was rendered at low resolution, and the motion has a fault the still test\nframes can't show:",
@@ -1824,6 +1915,8 @@ def _remake(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage, wait: bool
                f"of frames ({_runs(faults['flicks'])[:300]}){faults.get('where', '')}, even after smoothing (surfaces at the same depth fighting, "
                f"a light or emission changing frame to frame, a hot spot that comes and goes as the camera moves)")
     clip, kept = shot_dir / "clip.mp4", shot_dir / "clip.kept.mp4"
+    cues = shot_dir / "sound.json"   # the clip's own sounds: every Blender run of the fix writes its own over them
+    sounds = cues.read_bytes() if cues.exists() else b"[]"
     if not blank:
         shutil.copy(clip, kept)
     script = (shot_dir / "build.py").read_text(encoding="utf-8")
@@ -1849,6 +1942,7 @@ def _remake(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage, wait: bool
             (shot_dir / "build.py").write_text(script, encoding="utf-8")
             if not blank:   # the smoothed clip from before stays
                 shutil.copy(kept, clip)
+                cues.write_bytes(sounds)
             print(f"  {s['id']}: the fix didn't help; " + ("its beats keep their normal visuals" if blank
                                                             else "the smoothed clip from before is used"), flush=True)
         kept.unlink(missing_ok=True)
@@ -1894,7 +1988,7 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
     try:
         story = ep.load("script.json") if ep.has("script.json") else {}
         allowed = allowed_words([json.dumps(story, ensure_ascii=False), s.get("brief", ""), s.get("say", ""), s.get("title", "")])
-        allowed["said"] = [[w, int(f)] for w, f in (x.rsplit(" ", 1) for x in _word_frames(ep, s).split(", ") if " " in x)]
+        allowed["said"] = [[w, int(f)] for w, f in re.findall(r"(\S+) (\d+)(?:, |$)", _word_frames(ep, s))]   # ("Tree, 8": a word may end in a comma)
         (shot_dir / "words.json").write_text(json.dumps(allowed))
     except Exception as e:   # no word list: the text check is skipped, the shot is still built
         print(f"  {s.get('id', '')} text check off ({type(e).__name__}: {e})", flush=True)
@@ -2066,6 +2160,15 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
             results[sid] = entry
             ep.save("cinema/results.json", results)
 
+    def aside(e):
+        stop.set()
+        return f"set aside for the next job: {'Modal' if isinstance(e, _ModalDown) else 'usage limit'} ({e})"
+
+    def set_aside(entry, s, e):
+        entry.update(ok=False, deferred=True, notes=aside(e))
+        print(f"  {s['id']}: {entry['notes'][:300]}", flush=True)
+        save(s["id"], entry)
+
     def work(s):
         if stop.is_set() or _past(45):   # out of time, or a usage limit hit: the next job builds it
             with lock:
@@ -2073,7 +2176,7 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
                 stop.set()
             if first:
                 print(f"Cinema: time budget ({BUDGET:.0f} min) nearly used; no more shots are started", flush=True)
-            save(s["id"], {"title": s["title"], "ok": False, "deferred": True, "notes": "not started: no time left"})
+            save(s["id"], {"title": s["title"], "ok": False, "deferred": True, "notes": "not started: no more shots in this job"})
             return
         shot_dir = ep.path("cinema", s["id"], "shot.json").parent
         (shot_dir / "shot.json").write_text(json.dumps({"frames": s["frames"]}, indent=1))
@@ -2082,9 +2185,8 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         try:
             ok, notes, rounds = _build_one(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(),
                                            usage, wait_for_limits)
-        except _OutOfTime as e:   # a usage limit outlasting this job: no use starting other shots either
-            ok, notes, rounds, deferred = False, f"set aside for the next job: usage limit ({e})", 0, True
-            stop.set()
+        except _OutOfTime as e:   # a usage limit outlasting this job, or Modal down: no use starting other shots either
+            ok, notes, rounds, deferred = False, aside(e), 0, True
         except Exception as e:   # one shot going wrong never stops the others
             ok, notes, rounds = False, f"crashed: {type(e).__name__}: {str(e)[:300]}", 0
         entry = {"title": s["title"], "ok": ok, "notes": notes, "calls": usage.calls, "tests": rounds,
@@ -2096,11 +2198,16 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
               + (f": {notes[:200]}" if notes else "") + ("; rendering" if ok else ""), flush=True)
         if ok:   # hard gate: no shot is rendered while any of its text can't be read
             try:
-                bad = text_gate(shot_dir.resolve(), s["frames"])
-            except Exception as e:
-                bad = [f"the text check failed ({type(e).__name__}: {str(e)[:200]})"]
-            if bad:   # the shot airs without the texts that stay unreadable, rather than not at all
-                bad = _rescue_text(shot_dir.resolve(), s, bad, entry)
+                try:
+                    bad = text_gate(shot_dir.resolve(), s["frames"])
+                except _OutOfTime:
+                    raise
+                except Exception as e:
+                    bad = [f"the text check failed ({type(e).__name__}: {str(e)[:200]})"]
+                if bad:   # the shot airs without the texts that stay unreadable, rather than not at all
+                    bad = _rescue_text(shot_dir.resolve(), s, bad, entry)
+            except _OutOfTime as e:
+                return set_aside(entry, s, e)
             if bad:
                 ok, entry["ok"] = False, False
                 entry["notes"] = "text unreadable: " + "; ".join(bad)[:400]
@@ -2114,6 +2221,8 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
                     pops = cover_pops(shot_dir.resolve(), s["frames"], pops)
                     if not pops:
                         entry["notes"] = (entry.get("notes") or "") + "; housings built where things popped: " + ", ".join(names)[:200]
+            except _OutOfTime as e:
+                return set_aside(entry, s, e)
             except Exception as e:
                 pops = [{"object": "", "why": f"the pop check failed ({type(e).__name__}: {str(e)[:200]})"}]
             if pops:
@@ -2138,8 +2247,8 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
                 entry["remade"] = True
                 entry["ok"] = _remake(ep, s, recipes.get(s.get("recipe", "").lower(), ""), shot_dir.resolve(), usage, wait_for_limits)
                 entry["cost_usd_equivalent"] = round(usage.cost, 3)
-        except _OutOfTime:
-            entry["ok"] = False
+        except _OutOfTime as e:
+            return set_aside(entry, s, e)
         except Exception as e:
             print(f"  {s['id']}: render failed ({str(e)[:300]})", flush=True)
             entry["ok"] = False
@@ -2258,7 +2367,7 @@ def _shot_frames(seg_start: float, seg_frames: int, shot_start: float, shot_fram
 def splice(ep: Episode, parts: list) -> list:
     """The segment files with each delivered shot laid over its stretch of the timeline (the
     originals are kept; the spliced copies are what gets joined)."""
-    from .segments import ENC, plan_segments
+    from .segments import ENC, FADE_OUT, plan_segments
     shots = delivered(ep)
     if not shots:
         return parts
@@ -2273,13 +2382,16 @@ def splice(ep: Episode, parts: list) -> list:
         # Everything on one exact 30 fps clock, and every window in whole frames. The beats under the shot were
         # rendered empty, so the shot cuts straight to the next beat: nothing of what it replaced shows either side.
         inputs, graph, last = ["-i", str(part)], [f"[0:v]setpts=N/({FPS}*TB)[m]"], "m"
-        for k, s in enumerate(hits, 1):
+        # the episode's fade to black at its very end is in the segment underneath: the shot over it fades too
+        fade = f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if idx == len(segs) - 1 else ""
+        for s in hits:
             lo, hi, off = _shot_frames(a0, seg["frames"], s["start"], s["frames"])
             if hi <= lo:
                 continue
+            k = len(inputs) // 2   # (this clip's input number: a shot skipped above has none)
             inputs += ["-i", str(ep.dir / "cinema" / s["id"] / "clip.mp4")]
             graph.append(f"[{k}:v]setpts=N/({FPS}*TB),trim=start_frame={off}:end_frame={off + hi - lo},"
-                         f"setpts=N/({FPS}*TB),tpad=stop_mode=clone:stop=2,setpts=PTS+{lo}/({FPS}*TB)[c{k}]")
+                         f"setpts=N/({FPS}*TB),tpad=stop_mode=clone:stop=2,setpts=PTS+{lo}/({FPS}*TB){fade}[c{k}]")
             # the main frames sit exactly on k/30 s: half a frame either side picks frames lo .. hi - 1
             graph.append(f"[{last}][c{k}]overlay=eof_action=repeat:"
                          f"enable='between(t,{(lo - .5) / FPS:.5f},{(hi - .5) / FPS:.5f})'[o{k}]")
@@ -2288,7 +2400,7 @@ def splice(ep: Episode, parts: list) -> list:
         def run(pad: bool):
             g = graph + ([f"[{last}]tpad=stop_mode=clone:stop_duration=0.2[p]"] if pad else [])
             return subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(g),
-                                   "-map", "[p]" if pad else f"[{last}]", "-frames:v", str(seg["frames"]), *ENC,
+                                   "-map", "[p]" if pad else f"[{last}]", "-frames:v", str(seg["frames"]), *ENC, *BT709,
                                    str(spliced)], capture_output=True, text=True)
 
         r = run(False)
