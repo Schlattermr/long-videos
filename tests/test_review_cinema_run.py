@@ -216,6 +216,44 @@ def test_the_episode_ends_in_its_fade_to_black_under_the_outro_shot(tmp_path, mo
     assert light[112] == pytest.approx(light[60] / 2, abs=25) and light[149] < 15   # then down to black over 2.5 s
 
 
+def test_a_shot_that_will_not_splice_is_dropped_whole_and_its_beats_are_looked_at(tmp_path, monkeypatch):
+    from longform import visual_check
+    monkeypatch.setattr(cinema, "DROPPED", set())
+    parts = [tmp_path / f"{k}.mp4" for k in range(2)]
+    for p in parts:
+        _video(p, "color=c=red:s=64x36:r=30", 60)
+    (tmp_path / "cinema" / "s01").mkdir(parents=True)
+    (tmp_path / "cinema" / "s01" / "clip.mp4").write_bytes(b"broken")
+    _video(tmp_path / "cinema" / "s02" / "clip.mp4", "color=c=blue:s=64x36:r=30", 20)
+    monkeypatch.setattr(cinema, "delivered", lambda ep: [{"id": "s01", "start": 1.0, "frames": 60, "beats": ["b1", "b2"]},
+                                                         {"id": "s02", "start": 3.2, "frames": 20, "beats": ["b3"]}])
+    monkeypatch.setattr(segments, "plan_segments", lambda ep: [{"start": 0.0, "end": 2.0, "frames": 60}, {"start": 2.0, "end": 4.0, "frames": 60}])
+    monkeypatch.setattr(segments, "render_all", lambda ep: list(parts))
+    looked = []
+    monkeypatch.setattr(visual_check, "check_dropped", lambda ep, beats: looked.append((sorted(beats), set(cinema.DROPPED))))
+    out = cinema.splice(_Ep(tmp_path), list(parts))
+    assert looked == [(["b1", "b2"], {"s01"})]     # dropped first, so its beats are drawn when they are looked at
+    assert [Path(p).name for p in out] == ["0.mp4", "1.cinema.mp4"]   # and the other shot still goes in
+
+
+def test_the_look_at_dropped_beats_goes_into_the_merged_report(tmp_path, monkeypatch):
+    from longform import visual_check
+    from longform.episode import Episode
+    ep = Episode.__new__(Episode)
+    ep.dir, ep.slug = tmp_path, "x"
+    ep.save("final/visual-check.json", {"checked": 5, "problems": [], "first": [], "repairs": [], "shards": [0]})
+    monkeypatch.setattr(segments, "plan_segments", lambda e: [{"beats": [("b0", {}, {})]}, {"beats": [("b1", {}, {})]}])
+    drawn = []
+    monkeypatch.setattr(segments, "render_all", lambda e, only=None: drawn.append(only))
+    bad = {"id": "b1", "severity": "minor", "time": 3, "at": "0:03", "what": "small", "file": ""}
+    monkeypatch.setattr(visual_check, "_check", lambda e, group, only, minutes: {"checked": 2, "problems": [bad]})
+    monkeypatch.setattr(visual_check, "remember", lambda e, r: None)
+    monkeypatch.delenv("VISUAL_CHECK", raising=False)
+    visual_check.check_dropped(ep, {"b1"})
+    got = ep.load("final/visual-check.json")
+    assert drawn == [{1}] and got["checked"] == 7 and got["problems"] == [bad]
+
+
 # ------------------------------------------------------------------ the kit, in Blender
 
 KIT = '''

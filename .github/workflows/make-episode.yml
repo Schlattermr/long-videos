@@ -82,6 +82,10 @@ env:
   CINEMA_IMAGES: ${{ vars.CINEMA_IMAGES || '' }}    # reference frames at most (default one per shot, up to 45)
   CINEMA_OUTRO: ${{ vars.CINEMA_OUTRO || '1' }}     # the outro always gets its own Blender shot, whatever CINEMA_SHOTS is; 0 = off
   CINEMA_INTRO: ${{ vars.CINEMA_INTRO || '1' }}     # the cold open gets 3 Blender shots of the episode's subject (CINEMA_INTRO_SHOTS); 0 = off
+  CINEMA_MIN_S: ${{ vars.CINEMA_MIN_S }}     # these four blank = the defaults in blender/README.md
+  CINEMA_MAX_S: ${{ vars.CINEMA_MAX_S }}
+  CINEMA_INTRO_SHOTS: ${{ vars.CINEMA_INTRO_SHOTS }}
+  CINEMA_INTRO_MAX_S: ${{ vars.CINEMA_INTRO_MAX_S }}
   STATE_DIR: ${{ github.workspace }}/private/state
 
 jobs:

@@ -839,11 +839,23 @@ def _late_beats(ep: Episode) -> set:
     return {b for s in ep.load("cinema/plan.json")["shots"] for b in s["beats"]} - cinema.hidden_beats(ep)
 
 
-def _check_late(ep: Episode, report: dict) -> None:
+def check_dropped(ep: Episode, beats: set) -> None:
+    """The beats of a 3D shot that came but would not splice (cinema.splice, during the join, so after merge): the same
+    look, added to the report merge wrote. Without one, the joined video is looked at whole afterwards."""
+    if not beats or os.getenv("VISUAL_CHECK", "1") == "0" or not ep.has("final/visual-check.json"):
+        return
+    report = ep.load("final/visual-check.json")
+    if "shards" not in report:
+        return
+    _check_late(ep, report, beats)
+    _finish_report(ep, report)
+
+
+def _check_late(ep: Episode, report: dict, late: set | None = None) -> None:
     """Those beats get their own graphic on the finishing machine, where nobody had looked at it: rendered now (the
     join then finds them done), looked at and repaired like the others, into the same report."""
     try:
-        late = _late_beats(ep)
+        late = _late_beats(ep) if late is None else late
         group = [n for n, sg in enumerate(segments.plan_segments(ep)) if late & {bid for bid, _, _ in sg["beats"]}]
         if not group:
             return
@@ -854,7 +866,7 @@ def _check_late(ep: Episode, report: dict) -> None:
         print(f"  visual check of the late beats failed ({str(e)[:160]})", flush=True)
         return
     for key in ("problems", "first", "repairs"):
-        report[key] += r.get(key) or []
+        report[key] = (report.get(key) or []) + (r.get(key) or [])
     for key in ("checked", "unseen"):
         report[key] = (report.get(key) or 0) + (r.get(key) or 0)
 

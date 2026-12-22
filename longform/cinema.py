@@ -2362,7 +2362,7 @@ def splice(ep: Episode, parts: list) -> list:
     """The segment files with each delivered shot laid over its stretch of the timeline (the
     originals are kept; the spliced copies are what gets joined)."""
     from .segments import ENC, FADE_OUT, plan_segments
-    shots = delivered(ep)
+    shots = [s for s in delivered(ep) if s["id"] not in DROPPED]
     if not shots:
         return parts
     segs = plan_segments(ep)
@@ -2408,10 +2408,13 @@ def splice(ep: Episode, parts: list) -> list:
             print(f"Cinema: splicing into {Path(part).name} failed ({got} of {seg['frames']} frames); its beats get "
                   f"their own graphic: {r.stderr[-300:]}\n  segment: {_probe(Path(part))}\n  shot(s): "
                   + "; ".join(_probe(ep.dir / "cinema" / s["id"] / "clip.mp4") for s in hits), flush=True)
+            # Their beats were left empty for the shot, in the segments either side too when it runs over the border:
+            # drawn now, looked at as those of a shot that never came are, and the other shots spliced afresh.
+            from . import visual_check
             from .segments import render_all
-            DROPPED.update(s["id"] for s in hits)   # (their beats were left empty for the shot)
-            out.append(render_all(ep, only={idx})[idx])
-            continue
+            DROPPED.update(s["id"] for s in hits)
+            visual_check.check_dropped(ep, {b for s in hits for b in s.get("beats") or []})
+            return splice(ep, render_all(ep))
         print(f"Cinema: {', '.join(s['id'] for s in hits)} spliced into {Path(part).name}", flush=True)
         out.append(spliced)
     return out
