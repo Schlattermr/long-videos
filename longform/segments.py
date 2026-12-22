@@ -475,7 +475,8 @@ def _enrich_sparse(items: list, say: str, at: float) -> list:
     """A board beat with nothing but handwritten notes (a photo that couldn't be found, or a line the writer
     only noted) was a bare board with a word or two on it. It gets a card: a drawn icon, the note's words big,
     and the narration's sentence under them. The note itself becomes the card's headline; any further notes
-    stay beside it."""
+    stay beside it. A strike aimed at the note crosses out the headline (dropped, the card stated in capitals
+    the very claim the line says is wrong)."""
     notes = [i for i, it in enumerate(items) if it.get("type") == "note" and str(it.get("text") or "").strip()]
     if not items or not notes or any(it.get("type") not in SPARSE_TYPES for it in items):
         return items
@@ -487,8 +488,32 @@ def _enrich_sparse(items: list, say: str, at: float) -> list:
     panel = {"type": "panel", "title": title, "sub": sub, "icon": _panel_icon(f"{title} {say}"), "at": round(min(first["at"], at + .25), 3)}
     out = list(items)
     out[notes[0]] = panel
-    # a strike aimed at the replaced note would cross out the card: it goes too
-    return [it for k, it in enumerate(out) if not (it.get("type") == "strike" and (it.get("target") in (None, notes[0]) and k == notes[0] + 1))]
+    return out
+
+
+LAST_LOOK = .9     # seconds a board item is up at least before its beat ends (an item on the line's last word was
+                   # there for a blink, its number still counting)
+
+
+def _marks_after(items: list, start: float, end: float) -> None:
+    """Every item early enough to be seen before the beat ends, and a stamp or strike never before the thing it
+    marks ("not quite" was written, crossing out nothing, before the claim it answers)."""
+    for k, it in enumerate(items):
+        it["at"] = round(max(start, min(it["at"], end - LAST_LOOK)), 3)
+        if it.get("type") in ("stamp", "strike") and k:
+            t = it.get("target") if isinstance(it.get("target"), int) and 0 <= it["target"] < k else k - 1
+            mark = items[t]
+            if it["at"] < mark["at"] + .4:
+                it["at"] = round(max(mark["at"], min(mark["at"] + .4, end - .5)), 3)
+
+
+def _credit_line(credit: str, n: int = 90) -> str:
+    """A credit short enough to sit on the photo: the title gives way, never the creator or the licence (a cut at
+    n characters turned "CC BY-SA 4.0" into "CC BY", or lost it)."""
+    title, q, rest = credit.rpartition('"')
+    if len(credit) <= n or not q:
+        return credit
+    return title[:max(12, n - len(rest) - 2)].rstrip() + "…" + q + rest
 
 
 NOTE_LIKE = ("note", "sticky", "stamp", "strike")   # (a quote is a card of its own: something to look at)
@@ -557,6 +582,8 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
             q = {k: v for k, v in it.items() if k not in ("on", "at")}
             q["at"] = clk.at(it, i, len(raw))
             _fill(q, titles, t.get("chapter"))
+            if q.get("type") == "number" and _is_year(q, it.get("value"), str(beat.get("say") or "")):
+                q["year"] = True
             if q.get("type") == "photo":
                 m = media.get(f"{bid}:{i}")
                 if not m:   # no photo found: the caption (or the query) becomes a handwritten note
@@ -569,7 +596,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                     if m.get("focus"):
                         q["focus"] = m["focus"]
                     if m.get("needs_credit"):
-                        q["credit"] = m["credit"][:90]
+                        q["credit"] = _credit_line(m["credit"])
                     # the first photo of a beat, now and then, flashes in like a camera flash (seen and heard)
                     if not any(x.get("type") == "photo" for x in items) and q["at"] - last_flash >= FLASH_EVERY:
                         q["flash"], last_flash = True, q["at"]
@@ -594,6 +621,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
         for x in items:
             x.pop("_no_photo", None)
         _no_long_waits(items, "at", clk.start)
+        _marks_after(items, clk.start, clk.end)
         items = _enrich_sparse(items, str(beat.get("say") or ""), clk.start)
         beats.append({"start": clk.start, "end": clk.end, "items": items,
                       "whip": (beat.get("edit") or {}).get("transition") == "whip"})
@@ -623,12 +651,23 @@ def _row_at(at: float, j: int, n: int, prev: float, end: float) -> float:
     return round(max(min(at, latest), prev + ROW_GAP if j else prev), 3)
 
 
+def _is_year(q: dict, written, say: str) -> bool:
+    """A number card's figure is a year (2008, not "2,008"): a bare whole number from 1800 to 2099 that was
+    written as text without a comma, or that the line says as a year."""
+    v = q.get("value")
+    if not isinstance(v, int) or not 1800 <= v <= 2099 or str(q.get("prefix") or "").strip() or str(q.get("suffix") or "").strip():
+        return False
+    from .shots import _spoken_years
+    return written == str(v) or str(v) in _spoken_years(say)
+
+
 def _fill(q: dict, titles: dict, chapter) -> None:
     """Board items the way the board expects them, whatever shape the script wrote: a number given
     as text ("$225,000", "6.1B") split into prefix, value and suffix (the board would show NaN);
     a chapter card or title card without its title given the script's."""
     if q.get("type") == "number" and not isinstance(q.get("value"), (int, float)):
-        m = re.match(r"\s*([^\d\-.]*)\s*(-?[\d,]*\.?\d+)\s*(.*)", str(q.get("value", "")))
+        from .shots import _signed
+        m = re.match(r"\s*([^\d\-.]*)\s*((?<![A-Za-z])-?[\d,]*\.?\d+)\s*(.*)", _signed(q.get("value")))   # (F-150 is a name, not minus 150)
         if m:
             digits = m.group(2).replace(",", "")
             q["value"] = float(digits) if "." in digits else int(digits)

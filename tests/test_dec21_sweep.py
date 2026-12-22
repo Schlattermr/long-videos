@@ -106,7 +106,7 @@ def test_a_photo_whose_thumbnails_all_fail_is_fetched_whole(tmp_path, monkeypatc
 
     from PIL import Image
     png, asked = BytesIO(), []
-    Image.new("RGB", (20, 10)).save(png, "PNG")
+    Image.new("RGB", (800, 600)).save(png, "PNG")
 
     def get(u, *a, **k):
         asked.append(u)

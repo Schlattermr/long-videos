@@ -26,7 +26,7 @@
   .photo { filter: drop-shadow(0 18px 22px rgba(0,0,0,.5)); }
   .hand { font-family: Caveat; color: #1d1b19; line-height: 1.08; padding-right: .25em; }
   .tape { position: absolute; width: 150px; height: 46px; background: rgba(240,230,190,.72); box-shadow: 0 2px 4px rgba(0,0,0,.15); }
-  .stamp { font-family: Anton; color: var(--accent, #c1272d); border: 10px solid var(--accent, #c1272d); padding: 0 30px; letter-spacing: .06em; white-space: nowrap; background: rgba(255,250,240,.35); }
+  .stamp { font-family: Anton; color: var(--accent, #c1272d); border: 10px solid var(--accent, #c1272d); padding: 0 30px; letter-spacing: .06em; white-space: nowrap; background: var(--stamp-bg, rgba(255,250,240,.35)); }
   .sticky { background: #ffe066; padding: 34px 40px; filter: drop-shadow(0 14px 14px rgba(0,0,0,.35)); }
   svg.ink { position: absolute; overflow: visible; pointer-events: none; }
   svg.ink path, svg.ink polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -69,11 +69,15 @@ const tl = gsap.timeline({ paused: true });
 let seed = 99; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const RED = DATA.accent || "#c1272d", BLUE = "#1f4fa8", INK = "#1d1b19";
 document.documentElement.style.setProperty("--accent", RED);   // the look's accent (stamps, key figures)
+if (parseInt((DATA.surface_ink || "#1d1b19").slice(1, 3), 16) > 128)   // on a dark board a see-through stamp is dark red on dark grey: its own paper shows
+  document.documentElement.style.setProperty("--stamp-bg", "rgba(255,250,240,.92)");
 if (DATA.highlight) document.documentElement.style.setProperty("--hl", DATA.highlight);   // and its highlighter
 // ink written straight onto a dark board (slate, blueprint) is brighter, or it can't be read
 const DARK = parseInt(SURF_INK.slice(1, 3), 16) > 128;
 const BRED = DARK ? (DATA.accent_dark || "#ff7466") : RED, BBLUE = DARK ? "#8fb8ff" : BLUE;
 const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+// seconds from an item's start until the camera leaves its beat: a count, a drawing or a run of dates ends inside it
+const left = (it, c) => Math.max(.6, (c?.beat?.end ?? D) - it.at);
 const fmt = (v, d = 0) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 // an amount with its sign first: -$63M, not $-63M
@@ -128,8 +132,8 @@ function write(el, at, dur) {
   tl.set(el, { opacity: 0 }, 0); tl.set(el, { opacity: 1 }, at);
   tl.fromTo(el, { clipPath: "inset(-20% 100% -20% 0)" }, { clipPath: "inset(-20% 0% -20% 0)", duration: dur, ease: "none" }, at);
 }
-// decimals a number was given with (up to 2): 1.04 billion stays 1.04, not 1
-const decOf = (x, pre, suf) => { const d = Math.min(2, (String(x ?? "").split(".")[1] ?? "").replace(/\D.*/, "").length); return d === 1 && pre === "$" && !suf ? 2 : d; };   // $7.80, not $7.8
+// decimals a number was given with (up to 3): 1.04 billion stays 1.04, not 1; 0.125% isn't 0.13%
+const decOf = (x, pre, suf) => { const d = Math.min(3, (String(x ?? "").split(".")[1] ?? "").replace(/\D.*/, "").length); return d === 1 && pre === "$" && !suf ? 2 : d; };   // $7.80, not $7.8
 function note(text, x, y, size, rot, at, color = INK, maxw = 0) {
   const el = add(`<div class="hand" style="font-size:${size}px;color:${color};${maxw ? `white-space:normal;width:${maxw}px` : "white-space:nowrap"}">${esc(text)}</div>`, x, y, 0, 0, rot);
   write(el, at, Math.min(1.4, .25 + String(text).length * .035)); return el;
@@ -216,50 +220,63 @@ const R = {
     slap(el, it.at, it.rot ?? 4);
   },
   quote(it, b) { R.sticky({ ...it, text: `“${it.text}”` }, b); },
-  number(it, b) {
+  number(it, b, c) {
     const lab = String(it.label ?? "");
     const el = paperBox(`<div style="text-align:center;padding-top:50px;font-family:Anton;font-size:${it.size ?? 150}px;line-height:1.15;color:${INK}" class="num">${esc(it.prefix ?? "")}0</div>
       ${lab ? `<div class="hand" style="text-align:center;font-size:${lab.length > 60 ? 44 : lab.length > 32 ? 50 : 58}px;margin-top:6px;padding:0 50px 40px">${esc(lab)}</div>` : ""}`, b.x, b.y, b.w, b.h, it.rot ?? 2, it.at);
     const n = el.querySelector(".num"), o = { v: it.from ?? 0 };
-    const show = () => n.textContent = signed(it.prefix, fmt(o.v, it.decimals ?? decOf(it.value, it.prefix, it.suffix)), it.suffix);
+    const show = () => n.textContent = signed(it.prefix, it.year ? String(Math.round(o.v)) : fmt(o.v, it.decimals ?? decOf(it.value, it.prefix, it.suffix)), it.suffix);   // (a year has no comma)
     // the final figure, the widest the count reaches, fits the card
     o.v = it.value; show(); n.style.display = "inline-block";
     const room = b.w - 100, fw = n.offsetWidth;
     if (fw > room) n.style.fontSize = Math.floor((it.size ?? 150) * room / fw) + "px";
     n.style.display = ""; o.v = it.from ?? 0;
-    grow(el, b);
-    show(); tl.to(o, { v: it.value, duration: it.dur ?? 1.6, ease: "power2.out", onUpdate: show }, it.at + .2);
+    grow(el, b); b.mid = n.offsetTop + n.offsetHeight / 2;   // (a strike goes through the figure)
+    show(); tl.to(o, { v: it.value, duration: Math.min(it.dur ?? 1.6, left(it, c) - .45), ease: "power2.out", onUpdate: show }, it.at + .2);
   },
-  dots(it, b) {
+  dots(it, b, c) {
     const el = paperBox(`<canvas width="${b.w - 60}" height="${b.h - 80}" style="position:absolute;left:30px;top:40px"></canvas>`, b.x, b.y, b.w, b.h, -1.5, it.at,
       "background:#f6f3ea;background-image:linear-gradient(#c9d7e8 2px,transparent 2px),linear-gradient(90deg,#c9d7e8 2px,transparent 2px);background-size:46px 46px");
     const cv = el.querySelector("canvas"), g = cv.getContext("2d"), n = Math.min(it.count, 12000);
     let s2 = 7; const r2 = () => ((s2 = (s2 * 16807) % 2147483647) / 2147483647);
     const dots = []; for (let i = 0; i < n; i++) dots.push([10 + r2() * (cv.width - 20), 10 + r2() * (cv.height - 20), r2()]);
-    const keep = Math.max(0, Math.min(n, it.to ?? n)); for (let i = 0; i < keep; i++) dots[i][2] = 2;
+    // (more things than dots: what is left is the same share of them)
+    const keep = Math.max(it.to > 0 ? 1 : 0, Math.min(n, Math.round((it.to ?? it.count) * n / (it.count || 1)))); for (let i = 0; i < keep; i++) dots[i][2] = 2;
     const st = { grow: 0, close: 0 };
+    const px = Math.max(4, Math.min(16, Math.round(4 * Math.sqrt(3000 / Math.max(1, n)))));   // a dozen dots are drawn bigger than thousands
     const draw = () => { g.clearRect(0, 0, cv.width, cv.height); g.fillStyle = INK; const shown = Math.floor(st.grow * n);
-      for (let i = 0; i < n; i++) { if (i >= shown && dots[i][2] < 2) continue; if (dots[i][2] < st.close) continue; if (st.grow < .99 && dots[i][2] === 2 && i >= shown) continue; g.fillRect(dots[i][0], dots[i][1], 4, 4); } };
-    tl.to(st, { grow: 1, duration: it.grow ?? 2, ease: "power1.in", onUpdate: draw }, it.at + .2);
-    const label = note(it.label ?? `${fmt(it.count)}`, b.x + 20, b.y + b.h + 20, 96, -3, it.at + .4, RED);
-    if (it.to !== undefined && it.to < it.count) {
-      const at2 = it.close_at ?? it.at + (it.grow ?? 2) + .6;
-      tl.to(st, { close: 1, duration: it.close ?? 2, ease: "power2.in", onUpdate: draw }, at2);
-      tl.to(label, { opacity: 0, duration: .3 }, at2 + (it.close ?? 2) - .3);
+      for (let i = 0; i < n; i++) { if (i >= shown && dots[i][2] < 2) continue; if (dots[i][2] < st.close) continue; if (st.grow < .99 && dots[i][2] === 2 && i >= shown) continue; g.fillRect(dots[i][0] - px / 2, dots[i][1] - px / 2, px, px); } };
+    // the whole of it (up, a moment, down, the note) fits in the beat
+    const falls = it.to !== undefined && it.to < it.count, k = falls && it.close_at === undefined ? Math.min(1, (left(it, c) - .6) / 5.6) : 1;
+    const up = Math.min((it.grow ?? 2) * k, left(it, c) - .5);
+    tl.to(st, { grow: 1, duration: up, ease: "power1.in", onUpdate: draw }, it.at + .2);
+    const label = note(it.label ?? `${fmt(it.count)}`, b.x + 20, b.y + b.h + 20, 96, -3, it.at + .4, BRED);
+    if (falls) {
+      const end = c?.beat?.end ?? D, at2 = Math.max(it.at + up + .2, Math.min(it.close_at ?? it.at + up + .6 * k, end - 1.4));
+      const down = Math.max(.4, Math.min((it.close ?? 2) * k, end - at2 - .9));
+      tl.to(st, { close: 1, duration: down, ease: "power2.in", onUpdate: draw }, at2);
+      tl.to(label, { opacity: 0, duration: .3 }, at2 + down - .3);
       if (keep <= 3) for (let i = 0; i < keep; i++) {
         const [dx, dy] = dots[i];
-        ink("M60,70 C10,20 120,-10 150,40 C175,90 90,130 40,95", b.x + 30 + dx - 95, b.y + 40 + dy - 75, 200, 160, RED, 7, at2 + (it.close ?? 2) + .1, .45);
+        // drawn on the paper (tilted with it), round the dot
+        ink("M60,70 C10,20 120,-10 150,40 C175,90 90,130 40,95", 30 + dx - 98, 40 + dy - 62, 200, 160, RED, 7, at2 + down + .1, .35, el);
       }
-      if (it.final_note) note(it.final_note, b.x + 40 + dots[0][0] + 80, b.y + 40 + dots[0][1] - 40, 70, -4, at2 + (it.close ?? 2) + .4, RED);
+      if (it.final_note) {
+        const x = 40 + dots[0][0] + 80, room = b.w - x - 50, fn = note(it.final_note, b.x + x, b.y + dots[0][1], 70, -4, at2 + down + .3, RED, textWidth(it.final_note, 70) > room ? room : 0);
+        fn.style.top = Math.min(b.y + dots[0][1], b.y + b.h - fn.offsetHeight - 40) + "px";
+      } else note(fmt(it.to), b.x + 20, b.y + b.h + 20, 96, -3, at2 + down, BRED);   // how many are left, where the first count was
     }
     draw();
   },
-  chart(it, b) {
-    const el = paperBox(`<div class="hand" style="position:absolute;left:40px;top:24px;font-size:56px">${esc(it.title ?? "")}</div>`, b.x, b.y, b.w, b.h, -1, it.at,
+  chart(it, b, c) {
+    const el = paperBox(`<div class="hand ct" style="position:absolute;left:40px;top:24px;font-size:56px">${esc(it.title ?? "")}</div>`, b.x, b.y, b.w, b.h, -1, it.at,
       "background:#f6f3ea;background-image:linear-gradient(#c9d7e8 2px,transparent 2px),linear-gradient(90deg,#c9d7e8 2px,transparent 2px);background-size:46px 46px");
-    const pts = it.points, vals = pts.map(p => +p[1]), hi = Math.max(...vals) * 1.1, lo = Math.min(0, ...vals);
-    const nums = pts.map(p => parseFloat(p[0])), numeric = nums.every(n => !isNaN(n));
-    const W = b.w - 160, H = b.h - 230, X0 = 80, Y0 = 120;
+    const pts = it.points, vals = pts.map(p => +p[1]), hi = Math.max(0, ...vals) * 1.1, lo = Math.min(0, ...vals);
+    const nums = pts.map(p => parseFloat(p[0])), numeric = nums.every((n, i) => !isNaN(n) && (!i || n > nums[i - 1]));   // ("1 day, 1 week" is not a scale)
+    // the plot starts under the title, however many lines it takes, and keeps room under its lowest point for that point's figure
+    const Y0 = Math.max(120, el.querySelector(".ct").offsetHeight + 84), W = b.w - 160, X0 = 80, FOOT = b.h - 110, H = FOOT - 64 - Y0;
+    const hl = typeof it.highlight === "string" ? pts.findIndex(p => String(p[0]) === it.highlight) : it.highlight;
+    const dec = it.decimals ?? Math.max(...pts.map(p => decOf(p[1], it.prefix, it.suffix)));
     const px = i => X0 + (pts.length < 2 ? W / 2 : numeric ? (nums[i] - nums[0]) / (nums[nums.length - 1] - nums[0] || 1) * W : i * W / (pts.length - 1));
     const py = v => Y0 + H - (v - lo) / (hi - lo || 1) * H;
     const d = pts.map((p, i) => (i ? "L" : "M") + px(i).toFixed(1) + "," + py(+p[1]).toFixed(1)).join(" ");
@@ -267,53 +284,66 @@ const R = {
     svg.setAttribute("class", "ink"); svg.setAttribute("width", b.w); svg.setAttribute("height", b.h); svg.style.left = "0"; svg.style.top = "0";
     svg.innerHTML = `<path d="${d}" stroke="${RED}" stroke-width="9" pathLength="100" stroke-dasharray="100 120" stroke-dashoffset="110"/>`;
     el.appendChild(svg);
-    const draw = Math.min(2.4, (it.dur ?? 2.2));
+    const draw = Math.min(2.4, it.dur ?? 2.2, Math.max(.3, left(it, c) - 1));
     tl.to(svg.querySelector("path"), { strokeDashoffset: 0, duration: draw, ease: "power1.inOut" }, it.at + .4);
     // x labels that would run into each other are left out (the first, the last and the highlighted one stay)
-    const must = i => i === 0 || i === pts.length - 1 || i === it.highlight, shownX = [];
+    const must = i => i === 0 || i === pts.length - 1 || i === hl, shownX = [];
+    const onPaper = (x, w) => Math.max(24, Math.min(b.w - w - 34, x));   // a label's left edge, kept on the paper
+    const xsize = Math.min(40, ...pts.map(p => 40 * (b.w / 2 - 60) / Math.max(1, textWidth(p[0], 40))));
+    const xw = i => textWidth(pts[i][0], xsize), xl = i => onPaper(px(i) - xw(i) / 2, xw(i));
     pts.forEach((p, i) => {
-      const w = textWidth(p[0], 40) + 16;
-      const clash = k => Math.abs(px(k) - px(i)) < (w + textWidth(pts[k][0], 40) + 16) / 2 + 6;
+      const clash = k => xl(k) < xl(i) + xw(i) + 22 && xl(i) < xl(k) + xw(k) + 22;
       if (must(i)) { for (let j = shownX.length - 1; j >= 0; j--) if (!must(shownX[j]) && clash(shownX[j])) shownX.splice(j, 1); if (!shownX.some(clash)) shownX.push(i); }
       else if (!shownX.some(clash) && !pts.some((_, k) => must(k) && k !== i && clash(k))) shownX.push(i);
     });
     pts.forEach((p, i) => {
       const at = it.at + .4 + draw * (px(i) - X0) / (W || 1);
       if (shownX.includes(i)) {
-        const lab = document.createElement("div"); lab.className = "hand"; lab.style.cssText = `position:absolute;left:${px(i) - 80}px;top:${Y0 + H + 16}px;width:160px;text-align:center;font-size:40px;white-space:nowrap`;
+        const lab = document.createElement("div"); lab.className = "hand"; lab.style.cssText = `position:absolute;left:${xl(i)}px;top:${FOOT + 16}px;font-size:${xsize}px;padding:0;white-space:nowrap`;
         lab.textContent = p[0]; el.appendChild(lab); tl.set(lab, { opacity: 0 }, 0); tl.set(lab, { opacity: 1 }, at);
       }
-      if (i === pts.length - 1 || i === it.highlight || (pts.length <= 6)) {
-        // above its point, or below it at a dip (the line climbs away on both sides), kept on the paper
-        const y = py(+p[1]), dip = (i > 0 ? py(+pts[i - 1][1]) < y : true) && (i < pts.length - 1 ? py(+pts[i + 1][1]) < y : true) && i > 0;
-        const vx = Math.max(10, Math.min(b.w - 250, px(i) - 120)), vy = dip ? Math.min(y + 14, Y0 + H - 50) : Math.max(Y0 - 40, y - 70);
-        const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${vx}px;top:${vy}px;width:240px;text-align:center;font-size:52px;color:${i === pts.length - 1 || i === it.highlight ? RED : INK}`;
-        v.textContent = signed(it.prefix, fmt(p[1], it.decimals ?? decOf(p[1], it.prefix, it.suffix)), it.suffix); el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
+      if (i === pts.length - 1 || i === hl || (pts.length <= 6)) {
+        // clear of the line: below its point where the line climbs away from it, above it at a peak, and on the
+        // open side of a slope; kept on the paper
+        const y = py(+p[1]), before = i > 0 ? py(+pts[i - 1][1]) - y : null, after = i < pts.length - 1 ? py(+pts[i + 1][1]) - y : null;
+        const dip = (before ?? -1) <= 0 && (after ?? -1) <= 0 && (before || after), text = signed(it.prefix, fmt(p[1], dec), it.suffix);
+        const w = textWidth(text, 52), falling = before < 0 && after > 0, rising = before > 0 && after < 0;
+        const vx = onPaper(falling ? px(i) + 6 : rising ? px(i) - w - 6 : px(i) - w / 2, w), vy = dip ? y + 10 : y - 66;
+        const v = document.createElement("div"); v.className = "hand"; v.style.cssText = `position:absolute;left:${vx}px;top:${vy}px;padding:0;white-space:nowrap;font-size:52px;color:${i === pts.length - 1 || i === hl ? RED : INK}`;
+        v.textContent = text; el.appendChild(v); tl.set(v, { opacity: 0 }, 0); tl.set(v, { opacity: 1 }, at + .1);
       }
     });
   },
-  timeline(it, b) {
+  timeline(it, b, c) {
     const el = paperBox("", b.x, b.y, b.w, b.h, 1, it.at);
-    const ev = it.events, n = ev.length, X0 = 90, W = b.w - 180, Y = b.h / 2;
+    const ev = it.events, n = ev.length, X0 = 90, W = b.w - 180, Y = b.h / 2, step = Math.min(.5, Math.max(.05, (left(it, c) - 1.4) / Math.max(1, n - 1)));   // (the last date is up before the beat ends)
     const line = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     line.setAttribute("class", "ink"); line.setAttribute("width", b.w); line.setAttribute("height", b.h); line.style.left = "0"; line.style.top = "0";
     line.innerHTML = `<path d="M${X0},${Y} L${X0 + W},${Y}" stroke="${INK}" stroke-width="6" pathLength="100" stroke-dasharray="100 120" stroke-dashoffset="110"/>`;
     el.appendChild(line); tl.to(line.querySelector("path"), { strokeDashoffset: 0, duration: .8 }, it.at + .3);
     ev.forEach((e, i) => {
-      const x = X0 + (n === 1 ? W / 2 : i * W / (n - 1)), up = i % 2 === 0, focus = it.focus === i, at = (e[2] ?? it.at + .6 + i * .5);
-      const c = document.createElement("div"); c.style.cssText = `position:absolute;left:${x - 14}px;top:${Y - 14}px;width:28px;height:28px;border-radius:50%;background:${focus ? RED : INK}`;
+      const x = X0 + (n === 1 ? W / 2 : i * W / (n - 1)), up = i % 2 === 0, focus = it.focus === i, at = (e[2] ?? it.at + .6 + i * step);
+      const dot = document.createElement("div"); dot.style.cssText = `position:absolute;left:${x - 14}px;top:${Y - 14}px;width:28px;height:28px;border-radius:50%;background:${focus ? RED : INK}`;
       // labels as wide as the room between same-side neighbours allows, and kept on the paper
-      const gap = n > 1 ? W / (n - 1) : W, lw = Math.max(170, Math.min(340, gap * 1.8)), lx = Math.min(b.w - lw - 20, Math.max(20, x - lw / 2));
-      const y = document.createElement("div"); y.style.cssText = `position:absolute;left:${lx}px;width:${lw}px;text-align:center;top:${up ? Y - 130 : Y + 30}px;font-family:Anton;font-size:${(focus ? 78 : 62) * Math.min(1, lw / 300)}px;color:${focus ? RED : INK}`; y.textContent = e[0];
-      const t = document.createElement("div"); t.className = "hand"; t.style.cssText = `position:absolute;left:${lx}px;width:${lw}px;text-align:center;${up ? `bottom:${b.h - Y + 138}px` : `top:${Y + 115}px`};font-size:${String(e[1]).length > 40 || lw < 260 ? 34 : 40}px;line-height:1.05;white-space:normal`; t.textContent = e[1];
-      [c, y, t].forEach(z => { el.appendChild(z); tl.set(z, { opacity: 0 }, 0); tl.set(z, { opacity: 1 }, at); });
+      const gap = n > 1 ? W / (n - 1) : W, full = Math.max(170, Math.min(340, gap * 1.8));
+      // (the first and last are pushed in from the paper's edge: narrower, so they stay clear of the next one on their side)
+      const l0 = Math.max(20, x - full / 2), r0 = Math.min(b.w - 20, x + full / 2);
+      const lx = x + full / 2 > b.w - 20 && i > 1 ? Math.max(b.w - 20 - full, x - 2 * gap + full / 2 + 14) : Math.min(l0, b.w - full - 20);
+      const lw = Math.min(b.w - 20, x - full / 2 < 20 && i < n - 2 ? Math.min(20 + full, x + 2 * gap - full / 2 - 14) : Math.max(r0, lx + full)) - lx;
+      const size = (focus ? 78 : 62) * Math.min(1, full / 300), date = Math.max(30, Math.min(size, size * (lw - 6) / Math.max(1, textWidth(e[0], size, "Anton"))));   // on one line
+      // date and text as one block, against the line: however tall either is, they never run into each other
+      const y = `<div style="font-family:Anton;font-size:${date}px;line-height:1.3;white-space:nowrap;color:${focus ? RED : INK}">${esc(e[0])}</div>`;
+      const t = `<div class="hand" style="padding:0;font-size:${String(e[1]).length > 40 || lw < 260 ? 34 : 40}px;line-height:1.05">${esc(e[1])}</div>`;
+      const lab = document.createElement("div"); lab.style.cssText = `position:absolute;left:${lx}px;width:${lw}px;text-align:center;${up ? `bottom:${b.h - Y + 26}px` : `top:${Y + 26}px`}`;
+      lab.innerHTML = up ? t + y : y + t;
+      [dot, lab].forEach(z => { el.appendChild(z); tl.set(z, { opacity: 0 }, 0); tl.set(z, { opacity: 1 }, at); });
     });
   },
   list(it, b) {
     b.h = b.h || listHeight(it);
-    const widest = Math.max(0, ...(it.items ?? []).map(r => textWidth(r.text ?? r, 58)));
-    b.w = Math.max(b.w, Math.min(1300, widest + 170));
-    const el = paperBox(`${it.title ? `<div class="hand" style="font-size:60px;padding:30px 0 0 60px;color:#5a4a2a">${esc(it.title)}</div>` : ""}`, b.x, b.y, b.w, b.h, 2, it.at,
+    const widest = Math.max(0, ...(it.items ?? []).map(r => textWidth(r.text ?? r, 58))), titled = textWidth(it.title ?? "", 60);
+    b.w = Math.max(b.w, Math.min(1300, Math.max(widest + 170, titled + 130)));
+    const el = paperBox(`${it.title ? `<div class="hand" style="font-size:${Math.max(34, Math.min(60, Math.floor(60 * (b.w - 130) / Math.max(1, titled))))}px;padding:30px 60px 0 60px;color:#5a4a2a">${esc(it.title)}</div>` : ""}`, b.x, b.y, b.w, b.h, 2, it.at,
       "background:#fbf8ef;background-image:linear-gradient(#e4b9b9 2px,transparent 2px);background-size:100% 96px;background-position:0 70px");
     (it.items ?? []).forEach((row, i) => {
       const text = row.text ?? row, at = row.at ?? it.at + .5 + i * .8, cross = row.mark === "cross", y = b.y + (it.title ? 120 : 60) + i * 100;
@@ -323,18 +353,20 @@ const R = {
       else if (row.mark !== "none") ink("M5,30 L25,52 L60,5", b.x + 40, y + 6, 70, 60, "#2b8a3e", 7, at + .6, .3);
     });
   },
-  compare(it, b) {
+  compare(it, b, c) {
+    const gapT = Math.min(it.gap ?? .9, Math.max(.2, (left(it, c) - .8) * .4)), count1 = Math.min(1.2, Math.max(.3, left(it, c) - gapT - .5));   // both sides counted up inside the beat
     ["left", "right"].forEach((side, i) => {
-      const s = it[side], gap = 150, w = (b.w - gap) / 2;
+      const s = it[side].value === undefined || it[side].value === null || it[side].value === "" ? { ...it[side], label: "", value: it[side].label } : it[side], gap = 150,   // (only a label: it is the big line)
+        w = (b.w - gap) / 2;
       const el = paperBox(`<div class="hand" style="text-align:center;font-size:52px;line-height:1.05;padding:30px 40px 0;color:${i ? RED : "#5a4a2a"}">${esc(s.label)}</div>
         <div class="num" style="text-align:center;font-family:Anton;font-size:${String(s.value).length > 7 ? 110 : 150}px;color:${i ? RED : INK}">${esc(s.value)}</div>
-        ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px;line-height:1.1;padding:0 40px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + gap), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * (it.gap ?? .9));
+        ${s.sub ? `<div class="hand" style="text-align:center;font-size:44px;line-height:1.1;padding:0 40px">${esc(s.sub)}</div>` : ""}`, b.x + i * (w + gap), b.y + i * 60, w, b.h - 60, i ? 3 : -2, it.at + i * gapT);
       const n = el.querySelector(".num"), o = { v: s.value }, count = typeof s.value === "number";
       const show = () => { if (count) n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value, s.prefix, s.suffix)), s.suffix); };
       show();   // the final figure fits its card on one line, as number's does
       n.style.fontSize = Math.min(parseFloat(n.style.fontSize), Math.floor(parseFloat(n.style.fontSize) * (w - 70) / textWidth(n.textContent, parseFloat(n.style.fontSize), "Anton"))) + "px";
       grow(el, {});
-      if (count) { o.v = 0; show(); tl.to(o, { v: s.value, duration: 1.2, ease: "power2.out", onUpdate: show }, it.at + i * (it.gap ?? .9) + .2); }
+      if (count) { o.v = 0; show(); tl.to(o, { v: s.value, duration: count1, ease: "power2.out", onUpdate: show }, it.at + i * gapT + .2); }
     });
     note("vs", b.x + (b.w - textWidth("vs", 80)) / 2, b.y + b.h / 2 - 50, 80, 0, it.at + .5, SURF_INK);
   },
@@ -387,23 +419,26 @@ const R = {
     // the item just before the strike in its cluster (not the cluster's second-to-last: a strike
     // followed by more items would otherwise cross out its own empty box)
     const ti = it.target ?? cluster.items.indexOf(it) - 1;
-    const target = cluster.boxes[ti], hand = cluster.items[ti]?._el?.querySelector(".hand");
+    const target = cluster.boxes[ti], tel = cluster.items[ti]?._el, hand = tel?.querySelector(".pk") ?? tel?.querySelector(".hand");   // a card's headline, or a note
     if (!target) return;
     const text = hand && hand.firstChild;
     if (text && text.nodeType === 3 && hand.offsetWidth) {
-      // a handwritten note: one line through each of its lines, as long as that line's words
+      // handwriting or a headline: one line through each of its lines, as long as that line's words
+      const was = tel.style.transform; tel.style.transform = "none";   // (measured flat: a card starts tilted and enlarged)
       const r = document.createRange(); r.selectNodeContents(hand);
       const box = hand.getBoundingClientRect(), k = box.width / hand.offsetWidth || 1;
       const lines = [];
       for (const q of r.getClientRects()) {
-        const y = (q.top - box.top) / k, x = (q.left - box.left) / k, w = q.width / k, h = q.height / k;
+        const y = (q.top - box.top) / k + hand.offsetTop, x = (q.left - box.left) / k + hand.offsetLeft, w = q.width / k, h = q.height / k;
         const same = lines.find(l => Math.abs(l.y - y) < h / 2);
         if (same) { const x2 = Math.max(same.x + same.w, x + w); same.x = Math.min(same.x, x); same.w = x2 - same.x; }
         else if (w > 4) lines.push({ x, y, w, h });
       }
-      lines.forEach((l, i) => ink(`M0,32 C${l.w * .3},22 ${l.w * .6},38 ${l.w + 12},28`, l.x - 6, l.y + l.h * .45 - 30, l.w + 12, 60, RED, 9, it.at + i * .25, .4, hand.parentNode));
+      tel.style.transform = was;
+      const thick = hand.classList.contains("pk") ? 14 : 9;
+      lines.forEach((l, i) => ink(`M0,32 C${l.w * .3},22 ${l.w * .6},38 ${l.w + 12},28`, l.x - 6, l.y + l.h * .57 - 30, l.w + 12, 60, RED, thick, it.at + i * .25, .4, hand.offsetParent));
     } else {
-      ink(`M0,30 L${target.w},24`, target.x - 10, target.y + (target.h ? target.h / 2 - 30 : 20), target.w + 20, 60, RED, 9, it.at, .45);
+      ink(`M0,30 L${target.w},24`, target.x - 10, target.y + (target.mid ?? (target.h ? target.h / 2 : 50)) - 30, target.w + 20, 60, RED, 9, it.at, .45);
     }
     if (it.text) note(it.text, target.x + target.w * .5, target.y + (target.h || 90) + 10, 72, -6, it.at + .5, BRED);
   },

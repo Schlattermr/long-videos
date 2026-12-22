@@ -1,5 +1,5 @@
-"""Photos for the photo beats: searched on Wikimedia Commons, Openverse, the Library of Congress
-and Pexels (free licences only), chosen, downloaded, and credited. Results go to media/index.json, keyed by beat id."""
+"""Photos for the photo beats: searched on Wikipedia, Wikimedia Commons, Openverse, the Library of Congress,
+Pexels and Pixabay (free licences only), chosen, downloaded, and credited. Results go to media/index.json, keyed by beat id."""
 import json
 
 from . import llm, photos
@@ -33,7 +33,7 @@ def named_after(name: str, title: str, query: str) -> bool:
     """The title names something called after this person or thing (a building, a prize), and
     the query didn't ask for that."""
     import re
-    toks = re.findall(r"[a-z0-9]+", str(title).lower())
+    toks = re.findall(r"[a-z0-9]+", _fold(title))
     asked = words(query)
     for i, t in enumerate(toks):
         if t == name and any(x in NAMED_AFTER and x not in asked for x in toks[i + 1:i + 4]):
@@ -45,8 +45,8 @@ def relevance(query: str, title: str) -> float:
     """Share of the query's words found as whole words in the photo's title: a rough first
     filter (Claude's look at the actual pictures is the real check)."""
     import re
-    q = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in STOP]
-    t = set(re.findall(r"[a-z0-9]+", title.lower()))
+    q = [w for w in re.findall(r"[a-z0-9]+", _fold(query)) if w not in STOP]
+    t = words(title)
     return sum(w in t for w in q) / max(len(q), 1)
 
 
@@ -80,8 +80,10 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
         if hits:
             cands = hits
     # most relevant first; among equals the subject's own Wikipedia photo, then search order
-    cands = sorted(cands, key=lambda c: (-relevance(q, c["title"]), c.get("source") != "wikipedia"))
-    if not llm.available() and cands and relevance(q, cands[0]["title"]) < 0.5:
+    # (a Commons file that only comes 500 pixels wide goes behind an equal: it is soft at board size)
+    cands = sorted(cands, key=lambda c: (-relevance(q, c["title"]), "/500px-" in (c.get("url") or ""), c.get("source") != "wikipedia"))
+    clear = lambda c: relevance(q, c["title"]) >= 0.5
+    if not llm.available() and cands and not clear(cands[0]):
         return None, None   # nothing that is clearly the right thing: a text card is better than a wrong photo
     files = []
     for c in cands:
@@ -111,7 +113,7 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
                            blocks, light=True)
         if not ans.get("fits", True):
             return None, None
-        c, f = files[max(0, min(len(files), int(ans.get("pick", 1))) - 1)]
+        c, f = files[max(1, min(len(files), int(ans.get("pick", 1)))) - 1]
         try:   # where the crop centres (faces never cut off)
             fx, fy = (float(v) for v in ans.get("focus") or [])
             c["_focus"] = [round(min(1.0, max(0.0, fx)), 3), round(min(1.0, max(0.0, fy)), 3)]
@@ -119,16 +121,26 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
             pass
         return c, f
     except Exception as e:
-        print(f"  photo choice by Claude failed ({str(e)[:120]}); taking the first", flush=True)
-        return files[0]
+        # nobody looked: as without Claude, only one whose title clearly names the subject
+        print(f"  photo choice by Claude failed ({str(e)[:120]}); taking the first if its title fits", flush=True)
+        return files[0] if clear(files[0][0]) else (None, None)
 
 
 _cache = None
 
 
+def _fold(text) -> str:
+    """Lower case without accents: Citroën and Citroen are one name."""
+    import unicodedata
+    text = str(text).lower().translate(str.maketrans({"ø": "o", "ł": "l", "ß": "ss", "æ": "ae", "đ": "d", "’": "'"}))
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
+
+
 def words(text: str) -> set:
+    """The words of a title; one ending in s also without it (McDonalds, McDonald's: both "mcdonald")."""
     import re
-    return set(re.findall(r"[a-z0-9]+", str(text).lower()))
+    w = set(re.findall(r"[a-z0-9]+", _fold(text)))
+    return w | {x[:-1] for x in w if len(x) > 4 and x.endswith("s")}
 
 
 GENERIC_NOUNS = {"castle", "hotel", "headquarters", "building", "park", "company", "village", "tower", "station", "bank",
@@ -153,8 +165,15 @@ def named(query: str) -> list:
             break
     if not run or _generic(query):
         return []
-    keys = [t.lower().strip(".'") for t in run[:3] if t.lower().strip(".'") not in GENERIC_NOUNS and len(t) > 1 and not t[:1].isdigit()]
-    return [keys[-1]] if keys else []
+    # a single word as words() splits a title: "McDonald's" is looked for as mcdonald, "Coca-Cola" as cola
+    # (whole, they were in no title: every photo of them was turned away)
+    keys = []
+    for t in run[:3]:
+        t = re.sub(r"'s$", "", _fold(t).strip(".'"))
+        parts = [x for x in re.findall(r"[a-z0-9]+", t) if len(x) > 1 and not x[:1].isdigit()]
+        if parts and t not in GENERIC_NOUNS and not t[:1].isdigit():
+            keys.append(parts[-1])
+    return keys[-1:]
 
 
 def scout(ep: Episode, queries: list) -> list:
@@ -206,8 +225,6 @@ def gather(ep: Episode) -> dict:
     global _cache
     _cache = ep.dir / "media" / "candidates"
     index = ep.load("media/index.json") if ep.has("media/index.json") else {}
-    used = {v.get("file_key") or v["landing"] for v in index.values() if v}
-    prints = [v["print"] for v in index.values() if v and v.get("print") is not None]
     # every query searched first, all at once (each site still one request at a time); the
     # choosing below then runs in order, so no photo is used twice
     from concurrent.futures import ThreadPoolExecutor
@@ -218,10 +235,14 @@ def gather(ep: Episode) -> dict:
         if shot.get("kind") == "scene":
             continue
         for key, item in photo_slots(beat_id(ci, bi, beat), shot):
+            if index.get(key) and index[key].get("query", item.get("query")) != item.get("query"):
+                index.pop(key)   # the script now asks for another picture here
             if key not in index:
                 todo += [x for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) for x in split_query(q)]
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(lambda q: photos.search(q, n=6, generic=_generic(q)), dict.fromkeys(todo)))
+    used = {v.get("file_key") or v["landing"] for v in index.values() if v}
+    prints = [v["print"] for v in index.values() if v and v.get("print") is not None]
     for ci, bi, beat in ep.beats():
         shot = beat.get("shot") or {}
         if shot.get("kind") == "scene":   # as segments.py: every shot that isn't a 3D scene is a board
@@ -230,14 +251,18 @@ def gather(ep: Episode) -> dict:
         for key, item in photo_slots(bid, shot):
             if key in index:
                 continue
-            cands = []
-            for q in [x for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) for x in split_query(q)]:
-                if q:
-                    have = {photos.same_file(x) for x in cands}
-                    cands += [c for c in photos.search(q, n=6, generic=_generic(q)) if photos.same_file(c) not in have]
-                if len([c for c in cands if photos.same_file(c) not in used]) >= 4:
+            cands, seen, pick, f = [], set(), None, None
+            asks = [x for q in [item.get("query")] + list(item.get("alt_queries") or []) if isinstance(q, str) for x in split_query(q)]
+            for k, q in enumerate(asks):
+                cands += [c for c in photos.search(q, n=6, generic=_generic(q)) if photos.same_file(c) not in seen]
+                seen |= {photos.same_file(c) for c in cands}
+                if k < len(asks) - 1 and len([c for c in cands if photos.same_file(c) not in used]) < 4:
+                    continue   # too few to choose from: the next search's too
+                if cands:
+                    pick, f = _choose({"say": beat.get("say", ""), "visual": item}, cands, used, prints)
+                if pick:
                     break
-            pick, f = _choose({"say": beat.get("say", ""), "visual": item}, cands, used, prints) if cands else (None, None)
+                cands = []   # none of these shows it: the broader search (it was never tried when the first found four wrong ones)
             path = None
             if pick and f:
                 path = ep.dir / "media" / f.name
@@ -247,7 +272,7 @@ def gather(ep: Episode) -> dict:
                 fp = photos.fingerprint(path)
                 used.add(photos.same_file(pick))
                 prints.append(fp)
-                index[key] = {"file": str(path.relative_to(ep.dir)), "credit": photos.credit(pick),
+                index[key] = {"file": str(path.relative_to(ep.dir)), "query": item.get("query"), "credit": photos.credit(pick),
                               "landing": pick["landing"], "file_key": photos.same_file(pick), "print": fp,
                               "needs_credit": photos.needs_credit(pick)}
                 if pick.get("_focus"):
@@ -262,7 +287,7 @@ def gather(ep: Episode) -> dict:
 
 def credits(ep: Episode) -> list:
     """The photos whose licence asks for a credit (CC BY and CC BY-SA, mostly from Wikimedia Commons
-    and Openverse). Public domain (the Library of Congress's), CC0 and Pexels photos need none."""
+    and Openverse). Public domain (the Library of Congress's), CC0, Pexels and Pixabay photos need none."""
     index = ep.load("media/index.json") if ep.has("media/index.json") else {}
     seen, out = set(), []
     for v in index.values():

@@ -34,8 +34,9 @@ def available() -> bool:
 def prompt_for(idea: str, side: str = "left") -> str:
     """The full prompt: the idea, where the subject goes (away from the words), the style, the rules."""
     away, words = ("RIGHT", "LEFT") if side != "right" else ("LEFT", "RIGHT")
-    return (f"{idea.strip().rstrip('.')}. Composition: the main subject large and fully in frame on the {away} half, "
-            f"the {words} third plain and empty. {STYLE}. {NEVER}.")[:2048]
+    rules = (f". Composition: the main subject large and fully in frame on the {away} half, "
+             f"the {words} third plain and empty. {STYLE}. {NEVER}.")
+    return idea.strip().rstrip(".")[:max(0, 2048 - len(rules))] + rules   # (a long idea is cut, never the no-text rules after it)
 
 
 def generate(prompt: str, out: Path, seed: int | None = None) -> Path:
@@ -65,6 +66,10 @@ def generate(prompt: str, out: Path, seed: int | None = None) -> Path:
         data = base64.b64decode(image)
     elif not r.ok:
         raise RuntimeError(f"Workers AI: HTTP {r.status_code}")
+    from io import BytesIO
+
+    from PIL import Image
+    Image.open(BytesIO(data)).load()   # an error page or half an image raises here, not when the thumbnail is composed
     out = Path(out)
     out.write_bytes(data)
     return out

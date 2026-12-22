@@ -2,10 +2,10 @@
 
 Searches Wikipedia (the lead photo of the subject's article), Wikimedia Commons, Openverse (which
 indexes Flickr and more, with licenses), the Library of Congress (no known restrictions) and, for
-generic things, Pexels (PEXELS_API_KEY) and Pixabay (PIXABAY_API_KEY);
+generic things, Pexels (PEXELS_API_KEY) and Pixabay (PIXABAY_API_KEY), whose own licences ask for no credit;
 requests are spaced out per site and wait as long as a site asks when it says to slow down.
 From these it keeps only photos anyone may reuse commercially with credit:
-public domain, CC0 and CC BY first, CC BY-SA only when nothing else turns up (its
+public domain, CC0 and CC BY first, CC BY-SA only when those turn up fewer than two (its
 share-alike terms are less clear for videos). Downloads candidates, and writes the credit
 line each license asks for (put in the video's description).
 
@@ -23,6 +23,7 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import unquote
 
 import requests
 
@@ -32,6 +33,7 @@ COMMONS = "https://commons.wikimedia.org/w/api.php"
 SAFE = "cc0,pdm,by"           # reuse with credit, no share-alike
 FALLBACK = "cc0,pdm,by,by-sa"
 MIN_SIDE = 700                # smaller looks soft on a 1080p frame
+MIN_FILE = 400                # the downloaded file's shorter side: less is an icon or a "not available" placeholder
 
 _token = {"value": None, "until": 0}
 
@@ -65,6 +67,11 @@ def _get_one(host, url, params, headers, tries, timeout):
             time.sleep(max(0.0, _last.get(host, 0) + GAP[host] - time.time()))
         try:
             r = requests.get(url, params=params, headers=headers, timeout=timeout)
+        except (requests.ConnectionError, requests.Timeout):
+            if k or tries == 1:
+                raise
+            time.sleep(3)   # one dropped connection isn't the end of a search: asked once more
+            continue
         finally:
             _last[host] = time.time()
         if r.status_code not in (429, 503):
@@ -87,11 +94,17 @@ def _openverse_headers() -> dict:
     if not (cid and secret):
         return {"User-Agent": UA}
     if time.time() > _token["until"]:
-        r = requests.post(f"{OPENVERSE}/auth_tokens/token/", timeout=20, headers={"User-Agent": UA},
-                          data={"grant_type": "client_credentials", "client_id": cid, "client_secret": secret})
-        r.raise_for_status()
-        j = r.json()
-        _token.update(value=j["access_token"], until=time.time() + int(j.get("expires_in", 3600)) - 60)
+        try:
+            r = requests.post(f"{OPENVERSE}/auth_tokens/token/", timeout=20, headers={"User-Agent": UA},
+                              data={"grant_type": "client_credentials", "client_id": cid, "client_secret": secret})
+            r.raise_for_status()
+            j = r.json()
+            _token.update(value=j["access_token"], until=time.time() + int(j.get("expires_in", 3600)) - 60)
+        except Exception as e:   # a wrong or expired key: searched without one, not left out
+            print(f"Openverse key refused ({str(e)[:120]}); searching without it", flush=True)
+            _token.update(value=None, until=time.time() + COOL_OFF)
+    if not _token["value"]:
+        return {"User-Agent": UA}
     return {"User-Agent": UA, "Authorization": f"Bearer {_token['value']}"}
 
 
@@ -131,7 +144,7 @@ def same_file(c: dict) -> str:
     """What identifies the picture itself: the Commons file name when it is one (Openverse and
     Commons list the same file under different pages), else its page."""
     m = _WM.match(c.get("url") or "")
-    return ("commons:" + m.group(3).lower()) if m else (c.get("landing") or c.get("url") or "")
+    return ("commons:" + unquote(m.group(3)).lower()) if m else (c.get("landing") or c.get("url") or "")
 
 
 def openverse(query: str, licenses: str = SAFE, n: int = 8) -> list:
@@ -187,11 +200,13 @@ def _commons_files(pages, n: int, allow_sa: bool, prefix: str = "") -> list:
         meta = ii.get("extmetadata", {})
         lic = _clean(meta.get("LicenseShortName", {}).get("value", ""))
         low = lic.lower()
+        parts = set(re.findall(r"[a-z]+", low))
         ok = ("public domain" in low or low in ("pd", "cc0") or low.startswith("cc0")
-              or (low.startswith("cc by") and ("sa" not in low or allow_sa)))
+              or (low.startswith("cc by") and not parts & {"nc", "nd"} and ("sa" not in parts or allow_sa)))   # (never non-commercial or no-derivatives)
         if not ok or min(ii.get("width") or 0, ii.get("height") or 0) < MIN_SIDE:
             continue
-        out.append({"url": sized(ii.get("url") or "", ii.get("width") or 0), "title": prefix + p.get("title", "").removeprefix("File:").rsplit(".", 1)[0],
+        work = p.get("title", "").removeprefix("File:").rsplit(".", 1)[0]
+        out.append({"url": sized(ii.get("url") or "", ii.get("width") or 0), "title": prefix + work, "work": work,   # (credited by its own name)
                     "creator": _clean(meta.get("Artist", {}).get("value", "")) or "unknown",
                     "license": "Public domain" if "public domain" in low else lic,
                     "landing": ii.get("descriptionurl") or ii.get("url"), "source": "wikimedia"})
@@ -209,7 +224,10 @@ def wikipedia(query: str, n: int = 3, allow_sa: bool = False) -> list:
         r.raise_for_status()
         arts = sorted(r.json().get("query", {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
         # (pageimage names have underscores; Commons answers with spaces)
-        names = {f"File:{a['pageimage'].replace('_', ' ')}": a.get("title", "") for a in arts if a.get("pageimage")}
+        names = {}
+        for a in arts:   # (two articles can lead with one photo: it is the better match's)
+            if a.get("pageimage"):
+                names.setdefault(f"File:{a['pageimage'].replace('_', ' ')}", a.get("title", ""))
         if not names:
             return []
         r = _get(COMMONS, {"action": "query", "format": "json", "titles": "|".join(names), "prop": "imageinfo",
@@ -388,6 +406,19 @@ def _smaller(url: str) -> list:
         + [m.group(1).replace("/thumb/", "/").rstrip("/")]
 
 
+def _upright(im):
+    """The picture as it is meant to be seen, in RGB: turned the way its EXIF says, see-through parts on white
+    (they came out black), 16-bit greys scaled (they came out white)."""
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(im)
+    if im.mode.startswith("I"):
+        im = im.convert("I").point(lambda v: v * (1 / 256)).convert("L")
+    if "A" in im.mode or "transparency" in im.info:
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+    return im.convert("RGB")
+
+
 def download(c: dict, folder: Path) -> Path | None:
     """Fetch a candidate (a Wikimedia picture always at a standard thumbnail width), shrink it to
     at most 2400px, save as JPEG. None if it fails."""
@@ -408,9 +439,13 @@ def download(c: dict, folder: Path) -> Path | None:
             if r.status_code in (400, 404, 500) and i < len(urls) - 1:   # wider than the original: a smaller one
                 continue
             r.raise_for_status()
-            im = Image.open(BytesIO(r.content)).convert("RGB")
+            im = _upright(Image.open(BytesIO(r.content)))
+            if min(im.size) < MIN_FILE:
+                raise ValueError(f"only {im.width}x{im.height}")
             im.thumbnail((2400, 2400))
-            im.save(out, "JPEG", quality=88)
+            part = out.with_suffix(".part")
+            im.save(part, "JPEG", quality=88)
+            part.replace(out)   # (a run stopped mid-save left half a picture that every later run used)
             return out
         except Exception as e:
             err = str(e)[:120]
@@ -436,7 +471,8 @@ def looks_same(a: int, b: int) -> bool:
 def credit(c: dict) -> str:
     """The attribution: title, creator, license (public domain needs none, but it's kind)."""
     creator = c["creator"] if c["creator"] and c["creator"] != "unknown" else ""
-    title = c["title"][:70]
+    title = " ".join(str(c.get("work") or c["title"]).split())[:70]
+    creator = " ".join(creator.split())
     if c["license"] == "Public domain":
         return f"\"{title}\" (public domain)"
     return f"\"{title}\"" + (f" by {creator[:50]}" if creator else "") + f", {c['license']}"
