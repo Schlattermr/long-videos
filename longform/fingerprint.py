@@ -101,8 +101,5 @@ def too_close_plan(outline: dict, recent: list) -> str:
 
 def report(fp: dict, recent: list, slug: str = "") -> list:
     """[(title, distance)] to the last three episodes that have fingerprints, nearest first."""
-    out = []
-    for e in recent[-6:]:
-        if e.get("slug") != slug and e.get("fingerprint"):
-            out.append((e.get("title", e.get("slug", "")), distance(fp, e["fingerprint"])))
-    return sorted(out, key=lambda x: x[1])[:3]
+    last = [e for e in recent if e.get("slug") != slug and e.get("fingerprint")][-3:]
+    return sorted(((e.get("title", e.get("slug", "")), distance(fp, e["fingerprint"])) for e in last), key=lambda x: x[1])

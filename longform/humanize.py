@@ -7,7 +7,7 @@ fact. Runs after the script and before the fact-check, so the fact-check checks 
 
 Only the "say" lines change, and a rewritten line is kept only if it is safe for the rest of
 the pipeline; otherwise that line keeps its original wording:
-  - every word a picture is timed to ("on", "close_on", "until" in its shot) is still spoken,
+  - every word a picture is timed to ("on", "close_on" in its shot) is still spoken,
   - its numbers are the same (digits and spelled-out number words),
   - it isn't empty and stays within half to double its length.
 The chapter as a whole may get up to 20% shorter (cutting filler is the point) or 15% longer, so
@@ -22,10 +22,11 @@ from . import llm
 from .episode import Episode
 
 SKILL = (Path(__file__).parent / "prompts" / "humanizer.md").read_text()
-CUE_KEYS = ("on", "close_on", "until")
+CUE_KEYS = ("on", "close_on")   # (an overlay's "until" is "beat", "next", "segment" or a number: never a word)
 NUMBER_WORDS = set(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
                     "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
-                    "thousand million billion trillion half quarter point percent").split())
+                    "thousand million billion trillion half quarter point percent hundreds thousands millions billions "
+                    "trillions dozen dozens third thirds quarters halves double doubled triple tripled twice").split())
 
 NARRATION = """You are editing the narration of a faceless YouTube business documentary, read aloud by a
 synthetic narrator. Apply the humanizer skill below in embedded mode, with these rules for this text:
@@ -74,7 +75,9 @@ def cues(beat: dict) -> list:
 
 
 def _numbers(text: str) -> list:
-    return sorted(w for w in _words(text) if w.isdigit() or w in NUMBER_WORDS or re.fullmatch(r"\d+(st|nd|rd|th)", w))
+    """Every number in a line, written ("5.9", "$6.4B", "1990s") or spoken ("twenty-three" as "twenty three")."""
+    found = re.findall(r"\d[\d,]*(?:\.\d+)?[a-z]*|[a-z]+", str(text).lower())
+    return sorted(w.replace(",", "") for w in found if w[0].isdigit() or w in NUMBER_WORDS)
 
 
 def problem(old: str, new: str, keep: list) -> str:
@@ -114,8 +117,9 @@ def humanize(ep: Episode) -> dict:
         except Exception as e:
             print(f"  humanize: chapter {ci} skipped ({str(e)[:120]})", flush=True)
             continue
+        ans = ans if isinstance(ans, dict) else {"lines": ans}   # (the lines alone, as a list)
         # line numbers as ints (Claude sometimes writes "3")
-        new = {int(x["line"]): str(x.get("say") or "").strip() for x in ans.get("lines") or []
+        new = {int(x["line"]): str(x.get("say") or "").strip() for x in (ans.get("lines") if isinstance(ans.get("lines"), list) else [])
                if isinstance(x, dict) and re.fullmatch(r"\s*\d+\s*", str(x.get("line")))}
         before = sum(len(_words(b["say"])) for _, b in lines)
         proposed = {i: new[i] for i in range(len(lines)) if new.get(i) and new[i] != lines[i][1]["say"]}

@@ -213,7 +213,7 @@ def outline_brief(slug: str = "") -> str:
         + "; ".join(f"{k}: {v}" for k, v in md.items())
         + ". Mark such a chapter with \"medium\": the kind. Most episodes have one or none.\n"
         + "- Time: give each chapter that is set in a particular year \"year\": 1987 (its main year; leave it out for "
-          "recent or timeless chapters). Chapters before 1999 get the picture of their time automatically (silent film, "
+          "recent or timeless chapters). Chapters before 2000 get the picture of their time automatically (silent film, "
           "film, VHS).\n"
         + "- Archival footage: where a real clip of the period or place would carry a line better than a photo (a 1950s "
           "supermarket, a rocket launch, an old factory floor), a beat's shot may be {\"kind\": \"footage\", "
@@ -232,7 +232,7 @@ def chapter_brief(script: dict) -> str:
         out += (f"FORMAT: {script['format']}: {fm['pitch']}. Visual rules for this episode: graphics only from "
                 f"{', '.join(fm['graphics'])}; board items beside photos and notes only from {', '.join(fm['items'])}; "
                 f"about {round(fm['scene_share'] * 100)}% of the narration in 3D scenes (the format's share replaces the "
-                f"15% above"
+                f"15% and the one-beat-in-five limit above"
                 + (f"; sets that fit: {', '.join(fm['sets'])}" if fm["sets"] else "")
                 + f"). Show: {fm['show']}.\n")
     dv = DELIVERY.get(script.get("delivery") or "")
@@ -425,7 +425,8 @@ def _as_note(it: dict) -> str:
         fig = f"{it.get('prefix', '')}{v:,.{d}f}{it.get('suffix', '')}"
         text = f"{fig}: {it['label']}" if it.get("label") else fig
         return text if len(text) <= 60 else ""
-    if t in ("sticky", "stamp", "strike", "article"):
+    # (a sticky's speaker, an article's outlet and headline, and a strike's crossing-out would be lost on a note)
+    if t == "stamp" or (t == "sticky" and not it.get("by")):
         text = shots._text_of(it)
         return text if text and len(text) <= 60 else ""
     return ""
@@ -502,7 +503,10 @@ def vary_scene(shot: dict, slug: str, bid: str, notes: list) -> dict:
 # ---------------------------------------------------------------- titles
 
 TITLE_STOP = {"how", "why", "what", "the", "a", "an", "of", "for", "to", "in", "on", "and", "or", "is", "are", "with",
-              "its", "that", "this", "from", "was", "were", "did", "does"}
+              "its", "that", "this", "from", "was", "were", "did", "does",
+              # the title rules ask for these in every title ("$5 Billion", "in 48 Hours"): they never wear out
+              "hundred", "thousand", "million", "billion", "trillion", "minutes", "hours", "days", "weeks", "months", "years",
+              "minute", "hour", "day", "week", "month", "year", "night", "one"}
 
 
 def overused_title_words(titles: list, n: int = 4) -> list:

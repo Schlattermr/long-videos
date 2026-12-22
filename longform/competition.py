@@ -41,7 +41,8 @@ def _insights(topic: dict, rivals: list) -> dict:
     if not text:
         return {}
     try:
-        return _ask_insights(topic, text)
+        ans = _ask_insights(topic, text)
+        return ans if isinstance(ans, dict) else {}
     except Exception as e:
         print(f"  comment insights skipped ({str(e)[:120]})", flush=True)
         return {}
@@ -79,7 +80,8 @@ def _thumb_advice(ep: Episode, rivals: list, breakouts: list) -> dict:
         '"color":"#hex accent colour for the number, unlike the competitors\'","side":"left|right (where our text '
         'goes; pick the side the competitors don\'t use)","text_tip":"what the words should say or avoid"}')})
     try:
-        return llm.ask_json("You are a YouTube thumbnail designer for documentaries.", blocks, light=True)
+        ans = llm.ask_json("You are a YouTube thumbnail designer for documentaries.", blocks, light=True)
+        return ans if isinstance(ans, dict) else {}
     except Exception as e:   # advice is a bonus: never stop the episode for it
         print(f"  thumbnail advice skipped ({str(e)[:120]})", flush=True)
         return {}

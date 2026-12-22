@@ -96,16 +96,17 @@ def comments(video_id: str, n: int = 20) -> list:
     try:
         items = _get("commentThreads", part="snippet", videoId=video_id, maxResults=n, order="relevance",
                      textFormat="plainText").get("items", [])
+        out = [[c["snippet"]["topLevelComment"]["snippet"]["textDisplay"][:500],
+                int(c["snippet"]["topLevelComment"]["snippet"].get("likeCount") or 0)] for c in items]
     except Exception:
         return []
-    out = [[c["snippet"]["topLevelComment"]["snippet"]["textDisplay"][:500],
-            int(c["snippet"]["topLevelComment"]["snippet"].get("likeCount") or 0)] for c in items]
     return sorted(out, key=lambda c: -c[1])
 
 
 def breakouts(searches: list, days: int = 90, n: int = 25) -> list:
     """Recent long videos in the niche that far outran their channel: 50k+ views and at least 2x the
-    channel's subscribers, best ratio first. About 102 units per search."""
+    channel's subscribers, best ratio first (a channel that hides its subscribers counts as 0 and can't be
+    judged: it would top every list). About 102 units per search."""
     after = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     found = {}
     for q in searches:
@@ -118,8 +119,8 @@ def breakouts(searches: list, days: int = 90, n: int = 25) -> list:
         chans = _channels({v["snippet"]["channelId"] for v in vids})
         for v in vids:
             x = _video(v, chans)
-            if x["seconds"] >= LONG_MIN and _english(x) and x["views"] >= 50_000 and x["views"] >= 2 * max(x["subs"], 1):
-                found[x["id"]] = x | {"ratio": round(x["views"] / max(x["subs"], 1), 1), "search": q}
+            if x["seconds"] >= LONG_MIN and _english(x) and x["views"] >= 50_000 and x["subs"] and x["views"] >= 2 * x["subs"]:
+                found[x["id"]] = x | {"ratio": round(x["views"] / x["subs"], 1), "search": q}
     return sorted(found.values(), key=lambda x: -x["ratio"])
 
 

@@ -107,7 +107,11 @@ def _save(stats: dict):
 
 def load() -> dict:
     p = STATE / "channel-stats.json"
-    return json.loads(p.read_text()) if p.exists() else {}
+    try:
+        stats = json.loads(p.read_text()) if p.exists() else {}
+    except (OSError, ValueError):   # a file cut off by a stopped run: no results, never no episode
+        return {}
+    return stats if isinstance(stats, dict) else {}
 
 
 def _script_for(title: str) -> dict:
@@ -158,8 +162,10 @@ def brief() -> str:
             parts.append(f"biggest drop at {v['biggest_drop_at']}" + (f", during the line \"{said[:160]}\"" if said else ""))
         if _fmt_key(script.get("title_format", "")):
             parts.append(f"title format \"{script['title_format']}\"")
-        if script.get("hook"):
-            parts.append(f"it opened with \"{script['hook']}\"")
+        # what was really said first: the humanizer and the fact-check can reword the planned hook
+        opened = next((ln["say"] for ln in script.get("lines") or [] if ln.get("say")), "") or script.get("hook")
+        if opened:
+            parts.append(f"it opened with \"{opened}\"")
         if v.get("traffic"):
             parts.append("from " + ", ".join(f"{k.lower()} {p}%" for k, p in v["traffic"].items()))
         return "- " + "; ".join(parts)
@@ -167,7 +173,7 @@ def brief() -> str:
     out = ["How this channel's own long videos have done (learn from it: repeat what the best did, "
            "avoid what the weakest did):"] + [line(v) for v in best[:6]]
     if len(best) > 6:
-        out += ["Weakest:"] + [line(v) for v in best[-3:]]
+        out += ["Weakest:"] + [line(v) for v in best[6:][-3:]]
     fmts = formats(vids)
     if fmts:
         out.append("Title formats this channel has used, best average views first (a format that works gets used "

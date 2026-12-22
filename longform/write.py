@@ -7,7 +7,7 @@ in the episode folder; a stage that already has its file is skipped.
 import json
 import re
 
-from . import channel_stats, competition, coverage, fingerprint, imagegen, llm, variety
+from . import channel_stats, competition, coverage, fingerprint, humanize, imagegen, llm, variety
 from .config import MUSIC_MOODS, NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids, num
 
@@ -144,8 +144,8 @@ MAP (animated world map, full screen; the camera flies to what the beat names, p
    "countries": [{"name": "France", "label": "optional", "on": "word"}]}
   1-6 places: real cities and towns ("in": their country or state when the name is common); a site that isn't a
   town (a park, a factory, a strait, a small place) as its own "name" with "near": "the nearest city" (a place that
-  can't be found is left off the map, and its routes with it). Routes join two of its places.
-  Countries light up. Consecutive map beats fly from one view to the next. With no places or countries it shows the
+  can't be found is left off the map, and its routes with it). Routes (up to 4) join two of its places.
+  Countries (up to 6) light up. Consecutive map beats fly from one view to the next. With no places or countries it shows the
   whole world (for "around the world" lines).
 
 TIMELINE (index cards pinned along a strip of tape; the camera tracks along it as each date lands):
@@ -178,12 +178,12 @@ STACK (piles of cash side by side, each as tall as its amount, so the scale is f
 DOCUMENT (a typed page that types itself in; lines can be highlighted or blacked out; a stamp can land):
   {"kind": "document", "style": "memo" | "letter" | "email" | "receipt" | "contract", "heading": "MEMORANDUM",
    "meta": [["From", "..."], ["Date", "March 2019"]],
-   "lines": [{"text": "...", "mark": "highlight" | "redact", "amount": "$27 (receipts only)", "on": "word"}],
+   "lines": [{"text": "...", "mark": "highlight" | "redact", "amount": "$27", "on": "word"}],   ("amount" on receipts only)
    "total": {"label": "TOTAL", "amount": "$4.9 million", "on": "word"} (optional: the items add up to it; it lands
      last, big, counting up, and the camera pushes in on it. Use it when a list of costs or losses adds up to the
      shocking number. The total must be the real figure from the fact sheet, and the lines must add up to it),
    "stamp": "CONFIDENTIAL" (optional)}
-  Up to 14 short lines. It is shown as a reconstruction: every word must be quoted from, or plainly stated in, the
+  Up to 14 short lines, amounts at most 18 characters. It is shown as a reconstruction: every word must be quoted from, or plainly stated in, the
   fact sheet (what the memo, filing, email or terms actually said); never invent a signature, a letterhead or words
   someone didn't write. A receipt lists items with amounts (a fee breakdown, what something cost).
 SPLIT (your receipt: a till receipt of everyday things prints, then each dollar of it is divided up):
@@ -237,12 +237,11 @@ CAST: the episode's recurring people, as faceless low-poly figures recognised by
 
 
 def _done() -> list:
-    p = STATE / "episodes.json"
-    return json.loads(p.read_text()) if p.exists() else []
+    return variety.history()   # (a history file that can't be read is no history: the same answer the rotation gets)
 
 
 def _done_topics() -> list:
-    return [e["topic"] for e in _done()]
+    return [e["topic"] for e in _done() if e.get("topic")]
 
 
 # Money in another currency (a viewer can't picture 800 million kroner): the US dollar figure
@@ -253,13 +252,20 @@ FOREIGN_MONEY = re.compile(
     r"francs?|marks?|deutschmarks?|lira|lire|rubles?|roubles?|reais|guilders?|pounds sterling|pesetas?)\b", re.I)
 
 
+_AMOUNT_BEFORE = re.compile(r"(?:\d[\d.,]*|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|"
+                            r"eighty|ninety|hundred|thousand|million|billion))[\s-]*(?:million|billion|thousand)?[\s-]*$", re.I)
+
+
 def foreign_money(text: str) -> bool:
-    """Whether a text mentions an amount in a currency other than US dollars. ("Marks" alone is
-    ambiguous: it only counts next to a number.)"""
+    """Whether a text mentions an amount in a currency other than US dollars. ("Marks" and "Euro" alone are
+    ambiguous (Marks & Spencer, the Euro Tunnel): they only count after an amount. One "mark" never does: a man's
+    name, "the 2 million mark".)"""
     t = str(text or "")
     for m in FOREIGN_MONEY.finditer(t):
         w = m.group(0).lower()
-        if w.startswith("mark") and not re.search(r"\d[\d.,]*\s*(?:million|billion|thousand)?\s*$", t[:m.start()]):
+        if w == "mark":
+            continue
+        if w in ("marks", "euro") and (not _AMOUNT_BEFORE.search(t[:m.start()]) or re.match(r"\s*(?:&|and\s+spencer)", t[m.end():], re.I)):
             continue
         return True
     return False
@@ -340,7 +346,7 @@ def thumb_problem(title: str, text: str) -> str:
 
 def title_problem(title: str) -> str:
     """Why a title breaks TITLE_RULES, or '' if it doesn't (the checks code can make)."""
-    import re
+    title = str(title or "")
     t = title.lower()
     nums = re.findall(r"\d[\d,.]*", t)
     if not nums and not re.search(rf"\b{_SPELLED}\b", t):
@@ -357,11 +363,17 @@ def title_problem(title: str) -> str:
         return "it has more than two words in capitals"
     if not [w for w in re.findall(r"[a-z0-9']+", t)[:3] if w not in _FILLER]:
         return "its first three words are filler: move the subject forward"
-    for n, unit in re.findall(r"(\d[\d,]*)\s*(minutes|hours|days|weeks|months)\b", t):
-        limit = {"minutes": 120, "hours": 72, "days": 14, "weeks": 8, "months": 24}[unit]
+    for n, unit in re.findall(r"(\d[\d,]*)[\s-]*(minute|hour|day|week|month)s?\b", t):   # ("40 months", "a 40-Month War")
+        limit = {"minute": 120, "hour": 72, "day": 14, "week": 8, "month": 24}[unit]
         if int(n.replace(",", "")) > limit:
-            return f"'{n} {unit}' makes the viewer convert; use a bigger unit"
+            return f"'{n} {unit}s' makes the viewer convert; use a bigger unit"
     return ""
+
+
+def _part(ans, key: str) -> list:
+    """The list Claude was asked for under a key: also when it sent the list alone; [] for null or anything else."""
+    v = ans.get(key) if isinstance(ans, dict) else ans
+    return v if isinstance(v, list) else []
 
 
 def review_coverage(result: dict, topic: str, angle: str = "") -> dict:
@@ -376,7 +388,15 @@ def review_coverage(result: dict, topic: str, angle: str = "") -> dict:
                        "on the same company or event counts even from another angle; a product review, an eating "
                        "challenge, a reaction, a news clip about something else, or a different story doesn't.\n"
                        'Reply with JSON: {"same":[indexes]}', light=True)
-    return coverage.same_story(result, [i for i in ans.get("same", []) if isinstance(i, int)])
+    return coverage.same_story(result, [i for i in _part(ans, "same") if isinstance(i, int)])
+
+
+def _best(candidates: list) -> dict:
+    """The best-scored candidate, as a pick (when Claude's reply names none)."""
+    if not candidates:
+        raise RuntimeError("No topic candidates came back to choose from")
+    best = max(candidates, key=lambda c: num(c.get("score")))
+    return {k: best.get(k, "") for k in ("topic", "angle", "working_title", "news_hook", "why")}
 
 
 def pick_topic(ep: Episode, hint: str = "") -> dict:
@@ -410,7 +430,11 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
         ans = llm.ask_json(system, brief + "Search the web, then propose 6 topics and choose the best.\n"
                            'Reply with JSON: {"candidates":[' + cand + '],"pick":{"topic":"...","angle":"...",'
                            '"working_title":"...","news_hook":"or empty"}}', web=True)
-        topic = ans["pick"] | {"candidates": ans.get("candidates", [])}
+        cands = [c for c in _part(ans, "candidates") if isinstance(c, dict) and str(c.get("topic") or "").strip()]
+        pick = ans.get("pick") if isinstance(ans, dict) else None
+        if not isinstance(pick, dict) or not str(pick.get("topic") or "").strip():
+            pick = _best(cands)
+        topic = pick | {"candidates": cands}
         ep.save("topic.json", topic)
         return topic
     checked, taken, unchecked = [], [], []
@@ -419,7 +443,7 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
                  f"variants: {json.dumps(taken)}\n" if taken else "")
         ans = llm.ask_json(system, brief + avoid + "Search the web, then propose 8 topics.\n"
                            'Reply with JSON: {"candidates":[' + cand + ']}', web=True)
-        for c in ans.get("candidates", []):
+        for c in _part(ans, "candidates"):
             if not isinstance(c, dict) or not str(c.get("topic") or "").strip():
                 continue   # a malformed candidate (no topic): nothing to check or choose
             try:
@@ -442,7 +466,7 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
         raise RuntimeError("Every proposed topic is already owned by a strong YouTube video: " + json.dumps(taken))
     if not checked:  # the owner asked for this topic: go ahead, but say so
         print("  WARNING: every angle on the requested topic is already owned by a strong video", flush=True)
-        checked = [c for c in ans.get("candidates", []) if isinstance(c, dict) and "coverage" in c]
+        checked = [c for c in _part(ans, "candidates") if isinstance(c, dict) and "coverage" in c]
     if not checked:
         raise RuntimeError("No topic candidates came back to choose from")
     ans = llm.ask_json(system, brief + "These candidates were searched on YouTube. 'coverage' says how well each is "
@@ -452,10 +476,12 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
                        + json.dumps(checked, ensure_ascii=False) +
                        '\nReply with JSON: {"pick":{"topic":"...","angle":"...","working_title":"...","news_hook":"or empty",'
                        '"why":"why this one, against its coverage"}}')
-    pick = ans["pick"]
+    pick = ans.get("pick") if isinstance(ans, dict) else None
+    if not isinstance(pick, dict) or not str(pick.get("topic") or "").strip():   # no usable pick: the best-scored candidate
+        pick = _best(checked)
     chosen = next((c for c in checked if c["topic"] == pick.get("topic")), None)
     if chosen is None:  # Claude reworded it: fall back to its closest candidate by name
-        chosen = max(checked, key=lambda c: len(set(c["topic"].lower().split()) & set(pick.get("topic", "").lower().split())))
+        chosen = max(checked, key=lambda c: len(set(str(c["topic"]).lower().split()) & set(str(pick["topic"]).lower().split())))
     topic = pick | {"coverage": chosen["coverage"], "candidates": checked, "rejected_taken": taken}
     ep.save("topic.json", topic)
     return topic
@@ -570,8 +596,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "every chapter is board evidence and graphics).\n"
                 + TITLE_RULES
                 + (f"  Recent titles (don't reuse their wording): {json.dumps(recent_titles, ensure_ascii=False)}\n" if recent_titles else "")
-                + (f"  Words the last titles have worn out (use none of them in the title or the options): "
-                   f"{', '.join(variety.overused_title_words(recent_titles))}\n" if variety.overused_title_words(recent_titles) else "")
+                + _worn_words()
                 + competition.brief(ep)
                 + channel_stats.brief()
                 + STEAL
@@ -588,15 +613,15 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
                 '"music_mood":"the music under this chapter, one of: ' + "; ".join(f"{k} ({v})" for k, v in MUSIC_MOODS.items()) + '. Chapters that share a mood share one track, so change it only when the story\'s feeling really changes",'
                 '"facts":["f1"],"sets":["office","street"]}]}')
-        out = llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True)
+        out = _tidy_plan(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True))
         others = [e for e in _done() if e.get("slug") != ep.slug]   # a redo of this episode is not a repeat
         why = fingerprint.too_close_plan(out, others)
         if why:   # a plan that repeats the last episode's choices is sent back once
             print(f"  plan too close to a recent episode: {why}; planning again", flush=True)
             try:
-                again = llm.ask_json(SCRIPT_SYSTEM, user + f"\n\nYour plan was sent back: {why}. Plan the episode again and "
+                again = _tidy_plan(llm.ask_json(SCRIPT_SYSTEM, user + f"\n\nYour plan was sent back: {why}. Plan the episode again and "
                                      "choose differently there (format, delivery, hook type, intro and ending types), "
-                                     "everything else as before. Same JSON shape.", max_tokens=24000, plan=True)
+                                     "everything else as before. Same JSON shape.", max_tokens=24000, plan=True))
                 if again.get("chapters") and not fingerprint.too_close_plan(again, others):
                     out = again
                 else:
@@ -604,7 +629,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
             except Exception as e:
                 print(f"  planning again failed ({str(e)[:120]}); keeping the first plan", flush=True)
         choose_variety(out, ep.slug)
-        if out.get("structure") not in allowed:
+        if _word(out.get("structure")) not in allowed:
             print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
         packaging(ep, out, facts)
         fix_titles(out, facts)
@@ -614,10 +639,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         for k in ("color", "side"):   # the thumbnail designer's pick, unless the outline chose
             if advice.get(k) and not th.get(k):
                 th[k] = advice[k]
-        planned = sum(int(num(ch.get("words"))) for ch in out["chapters"])
-        if planned and not .9 * words <= planned <= 1.15 * words:   # the shares should add up to the episode's length
-            for ch in out["chapters"]:
-                ch["words"] = max(60, round(num(ch.get("words")) * words / planned))
+        share_words(out["chapters"], words)
         variety.compensate(out)   # a brisk chapter gets more words, a slow one fewer: the length stays
         for ch in out["chapters"]:
             ch["beats"] = []
@@ -671,32 +693,36 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         if ci and ch.get("pace") in ("slow", "brisk"):
             first += ("Read " + ("slowly: fewer, weightier sentences. " if ch["pace"] == "slow" else "briskly: short, quick sentences. "))
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
-                + f"Write chapter {ci} (\"{ch.get('title', '')}\") in full: about {ch.get('words', 250)} spoken words, and no "
-                  f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}")
+                + (f"Write chapter {ci} (\"{ch.get('title', '')}\") in full: about {ch.get('words', 250)} spoken words, and no "
+                  f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}" if ci else
+                  # the cold open has a ceiling, not a floor (a floor above it asked for more words than its own check allows)
+                  f"Write chapter 0 (\"{ch.get('title', '')}\") in full: at most {INTRO_WORDS} spoken words. {first}"))
         user = llm.cached(shared, task)
-        ch["beats"] = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000).get("beats"))
+        ch["beats"] = _clean_beats(_part(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=32000), "beats"))
         want, got = int(num(ch.get("words"), 250)), _spoken_words(ch["beats"])
-        if got < SHORT_CHAPTER * want:
+        if got < SHORT_CHAPTER * want and (ci or not got):   # (a short cold open is a good one)
             # Chapters tend to come back short of their share, and the episode then runs minutes under
             # its length: one more pass, with more of the story (not padding).
             print(f"  chapter {ci}: {got} of about {want} words; writing it out more fully", flush=True)
-            longer = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft had only {got} spoken words:\n"
+            longer = _clean_beats(_part(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft had only {got} spoken words:\n"
                                   + json.dumps(ch["beats"], ensure_ascii=False)
                                   + f"\n\nWrite the chapter again at no fewer than {want} spoken words (count them). Add story, not padding: more "
                                   "of what happened from the fact sheet (who, the numbers, what it led to), more board "
-                                  "evidence and graphics. Same JSON shape."), max_tokens=32000).get("beats"))
+                                  "evidence and graphics. Same JSON shape."), max_tokens=32000), "beats"))
             if _spoken_words(longer) > got:
                 ch["beats"] = longer
+        if not _spoken_words(ch["beats"]):   # a cut-off or unreadable reply, twice: stop here (the next run writes it),
+            raise RuntimeError(f"chapter {ci} came back with no narration")   # never an episode with a chapter missing
         if ci == 0:
             # The intro's shape is what keeps a viewer past the first seconds, and the writer doesn't always keep
             # to it (the Dollar Tree intro grew a fourth, framing line): checked here, rewritten once if broken.
             faults = intro_faults(ch["beats"])
             if faults:
                 print(f"  intro: {'; '.join(faults)}; writing it again", flush=True)
-                again = _clean_beats(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + "\n\nYour draft of the intro:\n"
+                again = _clean_beats(_part(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + "\n\nYour draft of the intro:\n"
                                      + json.dumps(ch["beats"], ensure_ascii=False) + "\n\nIt breaks the intro's rules: "
                                      + "; ".join(faults) + ". Write it again in exactly the shape asked. Same JSON shape."),
-                                     max_tokens=32000).get("beats"))
+                                     max_tokens=32000), "beats"))
                 if again and len(intro_faults(again)) < len(faults):
                     ch["beats"] = again
                 ch["beats"] = trim_intro(ch["beats"])
@@ -723,6 +749,50 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         print(f"  fingerprint skipped ({str(e)[:120]})", flush=True)
     ep.save("script.json", out)
     return out
+
+
+def _worn_words() -> str:
+    """The words the last titles have in common, for a prompt that writes titles ('' if none)."""
+    worn = variety.overused_title_words([e.get("title", "") for e in _done()[-5:]])
+    return (f"  Words the last titles have worn out (use none of them in the title or the options, unless one belongs to "
+            f"a format above that clearly beat our others): {', '.join(worn)}\n") if worn else ""
+
+
+def _tidy_plan(out) -> dict:
+    """The outline in the shape the rest of the pipeline reads: the cast by id (a list of people is put in that form),
+    the thumbnail an object, the titles plain text, the chapters objects."""
+    if not isinstance(out, dict) or not isinstance(out.get("chapters"), list) or not any(isinstance(c, dict) for c in out["chapters"]):
+        raise RuntimeError("the outline came back without chapters")
+    out["chapters"] = [c for c in out["chapters"] if isinstance(c, dict)]
+    cast = out.get("cast")
+    if isinstance(cast, list):
+        cast = {str(c.get("id") or re.sub(r"\W+", "_", str(c.get("name") or "").lower()).strip("_") or f"p{i}"): c
+                for i, c in enumerate(cast) if isinstance(c, dict)}
+    out["cast"] = {k: v for k, v in cast.items() if isinstance(v, dict)} if isinstance(cast, dict) else {}
+    th = out.get("thumbnail")
+    out["thumbnail"] = th if isinstance(th, dict) else {"text": th} if isinstance(th, str) else {}
+    text = lambda t: str((t.get("title") if isinstance(t, dict) else t) or "").strip()
+    out["title"] = text(out.get("title"))
+    opts = out.get("title_options")
+    out["title_options"] = [text(t) for t in (opts if isinstance(opts, list) else [opts]) if text(t)]
+    return out
+
+
+def share_words(chapters: list, words: int) -> None:
+    """The chapters' word counts, adding up to the episode's length. The cold open keeps its own short length (scaling
+    it up with the others asked for more words than its check allows); the rest share what is left."""
+    if not chapters:
+        return
+    intro, rest = chapters[0], chapters[1:]
+    intro["words"] = min(INTRO_WORDS, int(num(intro.get("words"))) or INTRO_WORDS)
+    left = words - intro["words"]
+    given = [num(c.get("words")) for c in rest]
+    usual = sum(x for x in given if x > 0) / max(1, sum(x > 0 for x in given)) or 1
+    given = [x if x > 0 else usual for x in given]   # a chapter with no count gets an average share
+    planned = sum(given)
+    k = 1 if .9 * left <= planned <= 1.15 * left else left / max(1, planned)
+    for c, x in zip(rest, given):
+        c["words"] = max(60, round(x * k))
 
 
 def _badge_text(text, most: int) -> str:
@@ -781,7 +851,7 @@ def choose_variety(out: dict, slug: str) -> None:
 
 INTRO_LINES = 3      # the hook, the extra, the question
 INTRO_WORDS = 70     # about 25 seconds spoken
-FRAMING = re.compile(r"\b(let'?s|we'?ll|we will|we're going to|we are going to|in this video|join me|follow along|"
+FRAMING = re.compile(r"\b(let['’]s|we['’]ll|we will|we're going to|we are going to|in this video|join me|follow along|"
                      r"the way an? \w+ would|open the (case|file|books))\b", re.I)
 
 
@@ -853,6 +923,7 @@ def _clean_beats(beats) -> list:
     out = [b for b in (beats if isinstance(beats, list) else []) if isinstance(b, dict)]
     for b in out:
         b["say"] = str(b.get("say") or "")
+        b.pop("id", None)   # ids are given once the script is whole (ensure_ids): two chapters' "b1" would be one beat
     return out
 
 
@@ -911,7 +982,7 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     try:
         cands = llm.ask_json(PACKAGING_SYSTEM, f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\n"
                              f"Fact sheet:\n{facts}\n\n{rivals}\n{channel_stats.brief()}{TITLE_RULES}\n"
-                             + STEAL +
+                             + STEAL + _worn_words() +
                              f"Write {n} different titles and {n} different thumbnails. Vary the angle: the money, the "
                              "villain or the mistake, the twist, the human cost, the open question. A thumbnail is a picture "
                              "with one big number and up to 3 huge bold words on a coloured block on one side. "
@@ -929,14 +1000,15 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     except Exception as e:
         print(f"  packaging skipped ({str(e)[:120]})", flush=True)
         return
+    cands = cands if isinstance(cands, dict) else {}
     fmt = {}
-    for t in cands.get("titles", []):
+    for t in _part(cands, "titles"):
         if isinstance(t, dict) and str(t.get("title", "")).strip():
             fmt[str(t["title"]).strip()] = (str(t.get("format") or "new").strip(), str(t.get("from") or "").strip())
         elif isinstance(t, str) and t.strip():
             fmt[t.strip()] = ("new", "")
     titles = list(fmt)
-    thumbs = [t for t in cands.get("thumbnails", []) if isinstance(t, dict) and t.get("text")
+    thumbs = [t | {"text": str(t["text"])} for t in _part(cands, "thumbnails") if isinstance(t, dict) and t.get("text")
               and not foreign_money(f"{t.get('number', '')} {t['text']}")]   # thumbnails show US dollars only
     good = [t for t in titles if not title_problem(t)]
     if not good or not thumbs:
@@ -961,7 +1033,8 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     def order(idx, items):
         seen = [i for i in idx if isinstance(i, int) and 0 <= i < len(items)]
         return [items[i] for i in dict.fromkeys(seen)] + [x for i, x in enumerate(items) if i not in seen]
-    ranked_titles, ranked_thumbs = order(pick.get("titles", []), good), order(pick.get("thumbnails", []), thumbs)
+    pick = pick if isinstance(pick, dict) else {}
+    ranked_titles, ranked_thumbs = order(_part(pick, "titles"), good), order(_part(pick, "thumbnails"), thumbs)
     title = ranked_titles[0]
     paired = [t for t in ranked_thumbs if not thumb_problem(title, t["text"])] or ranked_thumbs
     keep = {k: v for k, v in (out.get("thumbnail") or {}).items() if k in ("color", "side")}
@@ -1005,14 +1078,15 @@ def choose_hook(out: dict, facts: str, slug: str = ""):
     except Exception as e:
         print(f"  hook round skipped ({str(e)[:120]}); keeping the outline's hook", flush=True)
         return
+    ans = ans if isinstance(ans, dict) else {}
     best = str(ans.get("best") or "").strip().strip('"')
     if best and len(best.split()) <= 16:
-        out["hook_options"] = [h for h in ans.get("hooks", []) if isinstance(h, dict)]
+        out["hook_options"] = [h for h in _part(ans, "hooks") if isinstance(h, dict)]
         if best != out.get("hook"):
             print(f"  hook: {out.get('hook')!r} -> {best!r} ({ans.get('why', '')})", flush=True)
         out["hook"] = best
         won = next((h.get("style") for h in out["hook_options"] if str(h.get("line", "")).strip().strip('"') == best), None)
-        if won in variety.HOOKS:
+        if _word(won) in variety.HOOKS:
             out["hook_type"] = won
     else:
         print(f"  hook round gave no usable line; keeping {out.get('hook')!r}", flush=True)
@@ -1060,8 +1134,8 @@ def factcheck(ep: Episode) -> dict:
     ep.beats()   # gives every beat its id (saved) before the script is loaded and edited here
     sc, sheet = ep.load("script.json"), ep.load("research.json")
     # Only the parts of a shot that can state a fact (board items and paper overlays: numbers, dates,
-    # quotes, labels); the 3D staging (set, camera, cast and poses, props) has none and is most of a
-    # shot's size. A correction to items or paper is merged back into the full shot.
+    # quotes, labels, and the words on a set's screens and signs); the 3D staging (set, camera, cast and
+    # poses, props) has none and is most of a shot's size. A correction to items or paper is merged back into the full shot.
     def checkable(shot):
         shot = shot or {}
         return ({"kind": shot["kind"]} if shot.get("kind") else {}) | screen_part(shot)
@@ -1080,19 +1154,19 @@ def factcheck(ep: Episode) -> dict:
             "than US dollars must also be given in US dollars, in the narration and on screen (on screen the dollar "
             "figure leads): add the conversion where it is missing. Reply with JSON: "
             '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{only the keys you '
-            'correct (' + ", ".join(SCREEN_KEYS) + '), each in full} or null}],'
+            'correct (' + ", ".join(SCREEN_KEYS) + ', opts), each in full} or null}],'
             '"verdict":"pass|fixed"}')
     report = llm.ask_json(system, user, max_tokens=32000, web=True)
-    fixes = {str(i["id"]): i for i in report.get("issues", []) if isinstance(i, dict) and i.get("id")}
+    report = report if isinstance(report, dict) else {"issues": _part(report, "issues")}
+    fixes = {str(i["id"]): i for i in _part(report, "issues") if isinstance(i, dict) and i.get("id")}
     for ci, ch in enumerate(sc["chapters"]):
         for bi, b in enumerate(ch["beats"]):
             fix = fixes.get(beat_id(ci, bi, b))
             if fix:
-                if fix.get("say"):
-                    b["say"] = fix["say"]
                 if isinstance(fix.get("shot"), dict) and fix["shot"]:
                     # merged, so a correction that only restates what changed keeps the shot's kind and layout
-                    b["shot"] = (b.get("shot") or {}) | fix["shot"]
+                    b["shot"] = merge_screen(b.get("shot"), fix["shot"])
+                reword(b, fix.get("say"))
     usd_pass(ep, sc, sheet)
     ep.save("script.json", sc)
     ep.save("factcheck.json", report)
@@ -1107,9 +1181,53 @@ SCREEN_KEYS = ("items", "paper", "title", "nodes", "links", "places", "routes", 
                "headline", "ticker", "windows", "panels", "caption")
 
 
+SCREEN_OPTS = ("screen", "ticker", "sign")   # the words a 3D set shows (opts): a wall screen, a crawl, a sign
+
+
 def screen_part(shot) -> dict:
     shot = shot if isinstance(shot, dict) else {}
-    return {k: shot[k] for k in SCREEN_KEYS if shot.get(k)}
+    opts = shot.get("opts") if isinstance(shot.get("opts"), dict) else {}
+    opts = {k: opts[k] for k in SCREEN_OPTS if isinstance(opts.get(k), str) and opts[k].strip()}
+    return {k: shot[k] for k in SCREEN_KEYS if shot.get(k)} | ({"opts": opts} if opts else {})
+
+
+def merge_screen(shot, part: dict) -> dict:
+    """A shot with corrected parts put in. A null is "nothing to correct" there, never "take it away", and the
+    set's other options (its time of day, its colours) stay when a sign or screen is corrected."""
+    shot = dict(shot) if isinstance(shot, dict) else {}
+    for k, v in part.items():
+        if k == "opts":
+            old = shot.get("opts") if isinstance(shot.get("opts"), dict) else {}
+            shot["opts"] = old | {x: y for x, y in (v if isinstance(v, dict) else {}).items() if x in SCREEN_OPTS and isinstance(y, str)}
+        elif v is not None:
+            shot[k] = v
+    return shot
+
+
+def reword(beat: dict, say) -> None:
+    """New narration for a beat, its pictures still landing where they did: a piece timed to a word the new line
+    no longer says is timed to where that word was in the old one instead (else it fell back to a guess)."""
+    if not isinstance(say, str) or not say.strip():
+        return
+    old = humanize._words(beat.get("say", ""))
+    beat["say"] = say
+    new = humanize._words(say)
+
+    def spot(words, cue):
+        t = humanize._words(cue)
+        return next((i for i in range(len(words)) if t and (words[i:i + len(t)] == t or (len(t) == 1 and words[i].startswith(t[0])))), None)
+
+    def walk(x):
+        if isinstance(x, dict):
+            on = x.get("on")
+            if isinstance(on, str) and "at" not in x and spot(new, on) is None and spot(old, on) is not None:
+                x["at"] = round(spot(old, on) / len(old), 2)
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(beat.get("shot"))
 
 
 def usd_pass(ep: Episode, sc: dict, sheet: dict):
@@ -1134,11 +1252,12 @@ def usd_pass(ep: Episode, sc: dict, sheet: dict):
     except Exception as e:
         print(f"  USD conversion pass failed ({str(e)[:120]})", flush=True)
         return
-    fixes = {str(f.get("id")): f for f in ans.get("beats", []) if isinstance(f, dict)}
+    fixes = {str(f.get("id")): f for f in _part(ans, "beats") if isinstance(f, dict)}
     for ci, ch in enumerate(sc["chapters"]):
         for bi, b in enumerate(ch["beats"]):
             f = fixes.get(beat_id(ci, bi, b))
-            if f and f.get("say"):
-                b["say"] = f["say"]
             if f and isinstance(f.get("screen"), dict) and isinstance(b.get("shot"), dict):
-                b["shot"].update({k: v for k, v in f["screen"].items() if k in SCREEN_KEYS and isinstance(v, (list, str, dict))})
+                b["shot"] = merge_screen(b["shot"], {k: v for k, v in f["screen"].items()
+                                                     if k in SCREEN_KEYS + ("opts",) and isinstance(v, (list, str, dict))})
+            if f:
+                reword(b, f.get("say"))

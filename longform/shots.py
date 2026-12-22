@@ -28,6 +28,7 @@ OVERLAY_TYPES = {"label", "tag", "counter", "stamp", "sticky", "checklist", "tit
 CAMERA = {"wide", "medium", "close", "two_shot", "over_shoulder", "low", "high"}
 MOVES = {"push", "pull", "pan_left", "pan_right", "orbit", "crane_up", "crane_down", "still"}
 HOLDS = {"phone", "briefcase", "newspaper", "coffee", "cash", "folder"}
+PLACES = ("top", "top_left", "top_right", "bottom", "bottom_left", "bottom_right", "left", "right", "center")   # an overlay's (Segment.tsx)
 MAX_ITEMS = 3
 MAX_NODES, MAX_LINKS = 6, 7      # a money-flow diagram stays readable
 MAX_PLACES, MAX_ROUTES, MAX_COUNTRIES = 6, 4, 6
@@ -131,22 +132,44 @@ def _number(q: dict, key: str = "value") -> bool:
     v = q.get(key)
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return True
-    m = re.match(r"\s*([^\d\-.]*)\s*(-?[\d,]*\.?\d+)\s*(.*)", _signed(v))
+    # (a hyphen right after a letter joins two words, "mid-2010s", "COVID-19": it is not a minus)
+    m = re.match(r"\s*((?:[^\d\-.]|(?<=[A-Za-z])-)*)\s*(-?[\d,]*\.?\d+)\s*(.*)", _signed(v))
     if not m:
         return False
     digits = m.group(2).replace(",", "")
     q[key] = float(digits) if "." in digits else int(digits)
     if key == "value":
         pre, suf = m.group(1).strip(), m.group(3).strip()
-        q.setdefault("prefix", pre + " " if len(pre) > 1 and pre[-1].isalpha() else pre)
-        q.setdefault("suffix", " " + suf if len(suf) > 1 and suf[0].isalpha() else suf)
+        pre = pre + " " if len(pre) > 1 and pre[-1].isalpha() else pre
+        suf = " " + suf if len(suf) > 1 and suf[0].isalpha() else suf
+        if not str(q.get("prefix") or "").strip():   # ("prefix": "" beside "$6.1B" is no prefix given: the $ stays)
+            q["prefix"] = pre
+        given = str(q.get("suffix") or "")
+        if not given.strip():
+            q["suffix"] = suf
+        elif (_amount("1" + suf) != 1 and _amount("1" + given) == 1) or ("%" in suf and "%" not in given):
+            q["suffix"] = suf + (given if given.startswith(" ") else " " + given)   # "6.1B" with "a year": the B stays
         if "." in digits:
             q.setdefault("decimals", len(digits.split(".")[1]))
     return True
 
 
+def _worded(q: dict, text: str) -> str:
+    """A number item with no digits in it, as words: its value and its label ("Zero" of "stores left" is
+    "Zero stores left", never "stores left" alone)."""
+    v = " ".join(str(q.get("value")).split()) if isinstance(q.get("value"), str) else ""
+    v = "" if v.lower() in ("none", "null", "n/a", "na", "-", "?") else v   # no value at all, written out
+    text = str(text or "").strip()
+    return text if v.lower() in text.lower() else f"{v} {text}".strip()
+
+
 def _list(xs) -> list:
     return xs if isinstance(xs, list) else []
+
+
+def _texts(xs) -> list:
+    """A list of lines; one line written as plain text is a list of one."""
+    return [xs] if isinstance(xs, str) and xs.strip() else _list(xs)
 
 
 def _dicts(xs) -> list:
@@ -158,6 +181,13 @@ def _text_of(it: dict) -> str:
         if isinstance(it.get(k), (str, int, float)) and str(it[k]).strip():
             return str(it[k]).strip()
     return ""
+
+
+def _rows(xs) -> list:
+    """A list's rows, each {text, ...}: a plain string or number is a row, and so is one that calls its text something else."""
+    rows = [{"text": str(r)} if isinstance(r, (str, int, float)) and not isinstance(r, bool) else r for r in _list(xs)]
+    rows = [r if str(r.get("text") or "").strip() else {**r, "text": _text_of(r) or str(r.get("item") or "")} for r in rows if isinstance(r, dict)]
+    return [r for r in rows if str(r["text"]).strip()]
 
 
 def _ticks(rows: list) -> list:
@@ -185,7 +215,7 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         t = it["type"]
     if t == "number" and not _number(it):
         notes.append(f"number {it.get('value')!r} has no digits: shown as a note")
-        it = {"type": "note", "text": str(it.get("label") or (it.get("value") if isinstance(it.get("value"), str) else ""))}
+        it = {"type": "note", "text": _worded(it, it.get("label"))}
     elif t == "dots":
         for k in ("count", "to"):
             if k in it and not _number(it, k):
@@ -209,26 +239,34 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
             it["points"] = pts
             notes.append("chart points put in [label, number] form")
     elif t == "timeline":
-        evs = []
-        for e in _list(it.get("events")):
+        evs, kept = [], []
+        for i, e in enumerate(_list(it.get("events"))):
             if isinstance(e, dict):
                 e = [e.get("year") or e.get("date") or e.get("label"), e.get("event") or e.get("text")]
             if isinstance(e, (list, tuple)) and len(e) >= 2 and e[1]:
                 evs.append([str(e[0]), str(e[1])])
+                kept.append(i)
         if not evs:
             notes.append("timeline without events: dropped")
             return None
         if evs != it.get("events"):
             it["events"] = evs
+        if type(it.get("focus")) is int and it["focus"] in kept:
+            it["focus"] = kept.index(it["focus"])   # still the same event when one before it was dropped
+        else:
+            it.pop("focus", None)
     elif t == "list":
-        rows = [{"text": r} if isinstance(r, str) else r for r in _list(it.get("items"))]
-        rows = [r for r in rows if isinstance(r, dict) and r.get("text")]
+        rows = _rows(it.get("items"))
         if not rows:
             notes.append("list without items: shown as a note")
             it = {"type": "note", "text": it.get("title") or ""}
         else:
             it["items"] = _ticks(rows)
     elif t == "compare":
+        for side in ("left", "right"):   # "1994: $8.4B" is a label and a value
+            if isinstance(it.get(side), (str, int, float)) and not isinstance(it[side], bool) and str(it[side]).strip():
+                a, colon, z = str(it[side]).partition(": ")
+                it[side] = {"label": a.strip(), "value": z.strip()} if colon and z.strip() else {"label": "", "value": it[side]}
         if not (isinstance(it.get("left"), dict) and isinstance(it.get("right"), dict)):
             notes.append("compare without two sides: shown as a note")
             it = {"type": "note", "text": _text_of(it)}
@@ -240,10 +278,15 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         if not text and not str(it.get("headline") or "").strip():
             notes.append("article without text or headline: dropped")
             return None
+        hl = str(it.get("highlight") or "").strip()
+        k = text.lower().find(hl.lower()) if hl else -1
+        if k >= 0 and k + len(hl) > 420:   # the words that matter come late: start from their own sentence, not the first one
+            start = max((m.end() for m in re.finditer(r"[.!?]['\"\u201d\u2019]?\s+", text[:k])), default=0)
+            start = start if k + len(hl) - start <= 418 else k
+            text = "…" + text[start:] if start else text
         if len(text) > 420:   # keep whole words, and show that it goes on
             text = text[:420].rsplit(" ", 1)[0].rstrip(",;:") + "…"
         it["text"] = text
-        hl = str(it.get("highlight") or "").strip()
         if hl and hl.lower() not in text.lower():   # the marker can only cross words that are there
             notes.append(f"article highlight {hl[:40]!r} isn't in its text: no highlight")
             it.pop("highlight", None)
@@ -256,12 +299,19 @@ def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | Non
         it.setdefault("number", chapter)
     elif t == "title" and not it.get("title"):
         it["title"] = titles["episode"]
+    elif t in ("sticky", "stamp", "quote") and not str(it.get("text") or "").strip():   # an empty sticky or stamp says nothing
+        it["text"] = str(it.get("quote") or "").strip() or _text_of(it)
+        if not it["text"]:
+            notes.append(f"dropped an empty {t}")
+            return None
+    elif t == "panel" and not str(it.get("title") or "").strip():
+        it = {"type": "note", "text": _text_of(it)}
     if it.get("type") == "note" and not str(it.get("text") or "").strip():
         return None
     return _timing(src, it)   # what became a note still lands on its word
 
 
-NAMES = {"type", "id", "from", "to", "zone", "face", "holds", "subject", "other", "query"}   # always one plain name
+NAMES = {"kind", "type", "id", "from", "to", "zone", "face", "holds", "subject", "other", "query"}   # always one plain name
 
 
 def _plain(v):
@@ -306,13 +356,15 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             notes.append("dropped the cast (the city is seen from the air)")
             shot["cast"] = []
         names = {str(v.get("name", "")).lower(): k for k, v in cast.items() if isinstance(v, dict)}
-        actors, taken = [], set()
+        actors, taken, renamed = [], set(), {}   # renamed: what the shot called someone -> their id, for the camera and "face"
         for a in _dicts(shot.get("cast")):
             a = dict(a)
             if a.get("id") not in cast:   # an id that isn't in the cast: match it by name, else drop it
                 hit = difflib.get_close_matches(str(a.get("id", "")).lower(), list(names) + list(cast), n=1, cutoff=0.6)
                 new = names.get(hit[0], hit[0]) if hit else None
                 notes.append(f"cast {a.get('id')!r} -> {new!r}" if new else f"dropped {a.get('id')!r} (not in the cast)")
+                if new:
+                    renamed[a.get("id")] = new
                 if not new or any(x["id"] == new for x in actors):
                     continue
                 a["id"] = new
@@ -366,11 +418,17 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             if not isinstance(a.get("laugh"), (dict, bool, type(None))):
                 a["laugh"] = True
             if a.get("holds") and a["holds"] not in HOLDS:
-                notes.append(f"{a['id']} can't hold {a['holds']!r}")
-                a.pop("holds")
+                h = _closest(a["holds"], HOLDS, None)
+                notes.append(f"{a['id']} holds {h!r}, not {a['holds']!r}" if h else f"{a['id']} can't hold {a['holds']!r}")
+                a["holds"] = h
+                if not h:
+                    a.pop("holds")
             actors.append(a)
         ids = {a["id"] for a in actors}
+        who = lambda x: x if x in ids else renamed.get(x) or names.get(str(x or "").lower(), x)
         for a in actors:
+            if a.get("face"):
+                a["face"] = "camera" if a["face"] == "camera" else who(a["face"])
             if a.get("face") not in (None, "camera") and a["face"] not in ids - {a["id"]}:
                 a.pop("face")
         _put_speaker_at_podium(shot, actors, notes)
@@ -404,6 +462,9 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
         cam = dict(cam) if isinstance(cam, dict) else {"preset": cam} if isinstance(cam, str) else {}
         cam["preset"] = _closest(cam.get("preset"), CAMERA, "medium" if actors else "wide")
         ids = [a["id"] for a in actors]
+        for key in ("subject", "other"):
+            if cam.get(key):
+                cam[key] = who(cam[key])
         if cam.get("subject") not in ids:
             cam["subject"] = ids[0] if ids else None
         if cam.get("other") not in ids or cam.get("other") == cam.get("subject"):
@@ -423,12 +484,16 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             if p.get("type") not in OVERLAY_TYPES:
                 p["type"] = _closest(p.get("type"), OVERLAY_TYPES, "label")
             if p["type"] in ("tag", "counter") and not _number(p):   # no number to show: a label
-                p = {"type": "label", "text": _text_of(p), "place": p.get("place", "bottom_left")}
+                p = {"type": "label", "text": _worded(p, p.get("text") or p.get("label")), "place": p.get("place", "bottom_left"),
+                     **{x: p[x] for x in ("on", "at", "until") if x in p}}
             if p["type"] == "counter" and "from" in p and not _number(p, "from"):
                 p.pop("from")
             if p["type"] == "checklist":
-                p["items"] = _ticks([{"text": r} if isinstance(r, str) else r for r in _list(p.get("items"))
-                                     if (isinstance(r, str) and r.strip()) or (isinstance(r, dict) and r.get("text"))])
+                p["items"] = _ticks(_rows(p.get("items")))
+            if p.get("place") not in PLACES + (None,):   # "centre", "upper_right"; no such place: where one of its type goes
+                p["place"] = _closest(p["place"], PLACES, None)
+                if not p["place"]:
+                    p.pop("place")
             if (p["type"] == "checklist" and p["items"]) or (p["type"] != "checklist" and (_text_of(p) or p["type"] in ("tag", "counter"))):
                 paper.append(p)
         shot["paper"] = paper
@@ -489,13 +554,26 @@ DANGLING = {"by", "the", "of", "and", "a", "an", "to", "in", "for", "with", "on"
             "was", "were", "that", "than", "its", "every", "per", "what", "but"}   # a cut text never ends on one of these
 
 
+_MAGNITUDE = re.compile(r"(hundred|thousand|million|billion|trillion|percent|%)", re.I)
+
+
+def _whole_number(kept: list, rest: list) -> list:
+    """The words kept of a cut text, without an amount cut in half: "sold for $8.5 | billion" keeps no "$8.5"."""
+    while len(kept) > 1 and rest and _MAGNITUDE.match(rest[0]) and (re.search(r"\d$", kept[-1]) or _MAGNITUDE.match(kept[-1])):
+        rest = [kept[-1]] + rest
+        kept = kept[:-1]
+        if re.search(r"\d$", rest[0]):
+            break
+    return kept
+
+
 def _short(v, n: int = 60) -> str:
     """The text, one line, at most n characters, cut at a word (never mid-word, nor just after "of the")."""
     s = " ".join(str(v if isinstance(v, (str, int, float)) and not isinstance(v, bool) else "").split())
     if len(s) <= n:
         return s
     cut = s[:n + 1].rsplit(" ", 1)[0] if " " in s[:n + 1] else s[:n]
-    ws = cut.split()
+    ws = _whole_number(cut.split(), s[len(cut):].split())
     while len(ws) > 2 and ws[-1].lower().strip(" ,;:-–—(") in DANGLING | {""}:
         ws.pop()
     return " ".join(ws).rstrip(" ,;:-–—(") or s[:n]
@@ -663,6 +741,7 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
     """The plain version of a shot that always renders: the same kind (so the segments around it
     don't change), one person standing in the same set, or one clean note on the board with the
     beat's main words."""
+    shot = _plain(shot) if isinstance(shot, dict) else {}
     if (shot or {}).get("kind") == "scene":
         who = next((a["id"] for a in _dicts(shot.get("cast")) if a.get("id") in cast), None)
         return {"kind": "scene", "set": _closest(shot.get("set"), catalogue()["sets"], "office"),
@@ -697,8 +776,8 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
         title = _short(shot.get("title"), 90) or ("" if part else line)   # the line only when nothing else is left
         return {"kind": k, **({"title": title} if title else {}), **rest, CONTENT[k]: part}
     texts = []
-    for it in (shot or {}).get("items") or []:
-        if not isinstance(it, dict) or it.get("type") in ("photo", "chapter", "title"):
+    for it in _dicts(shot.get("items")):
+        if it.get("type") in ("photo", "chapter", "title"):
             continue
         q = dict(it)
         if q.get("type") == "number" and _number(q):   # "$6.1B revenue", written by hand
@@ -724,7 +803,7 @@ def bookends(sc: dict) -> None:
         return
     ids = {b.get("id") for ch in chs for b in ch.get("beats", []) if isinstance(b, dict)}
     if "intro" not in ids:
-        th = sc.get("thumbnail") or {}
+        th = sc.get("thumbnail") if isinstance(sc.get("thumbnail"), dict) else {}
         # the picture they clicked on, when it's a 3D scene, fading up as the hook says what they clicked for
         first = dict(th["shot"], kind="scene") if th.get("kind") == "scene" and isinstance(th.get("shot"), dict) else None
         first = first or next((b.get("shot") for ch in chs for b in ch.get("beats", [])
@@ -732,14 +811,14 @@ def bookends(sc: dict) -> None:
         if first:
             cast = [{"id": a["id"], "mark": a.get("mark"), "pose": "stand" if a.get("walk") else a.get("pose", "stand"),
                      **({"holds": a["holds"]} if a.get("holds") else {})}
-                    for a in first.get("cast") or [] if isinstance(a, dict) and a.get("id")]
+                    for a in _dicts(first.get("cast")) if a.get("id")]
             intro = {"kind": "scene", "set": first.get("set"), "opts": first.get("opts") or {}, "cast": cast,
                      "props": first.get("props") or [], "camera": dict(first["camera"] if isinstance(first.get("camera"), dict) else {"preset": "wide"}, move="push"), "one_angle": True}
             chs[0].setdefault("beats", []).insert(0, {"id": "intro", "hold": INTRO_SECONDS, "shot": intro,
                                                       "edit": {"music": "swell"}})
     for b in chs[-1].get("beats", []):   # a reused script keeps its outro, at the current length
         if isinstance(b, dict) and b.get("id") == "outro":
-            b["hold"] = max(float(b.get("hold") or 0), OUTRO_SECONDS)
+            b["hold"] = max(num(b.get("hold")), OUTRO_SECONDS)
     if "outro" not in ids:
         # a breath of quiet after the last spoken line before the closing picture, and the music rising under it
         last = next((b for b in reversed(chs[-1].get("beats", [])) if isinstance(b, dict) and str(b.get("say") or "").strip()), None)
@@ -756,13 +835,14 @@ def lint(ep: Episode) -> list:
     """Fix every shot in script.json; returns (and saves to shots.json) what was changed."""
     sc = ep.load("script.json")
     bookends(sc)
-    cast = sc.get("cast") or {}
+    cast = sc.get("cast") if isinstance(sc.get("cast"), dict) else {}
     titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
     report = []
     try:
         research = ep.load("research.json")
     except (OSError, ValueError):
         research = {}
+    research = research if isinstance(research, dict) else {}
     moved = fewer_scenes(sc, research)
     for ci, ch in enumerate(sc.get("chapters", [])):
         for bi, b in enumerate(ch.get("beats", [])):
@@ -802,10 +882,10 @@ def as_board(shot: dict, say: str) -> dict:
     for p in _dicts(shot.get("paper")):
         t, timing = p.get("type"), {k: p[k] for k in ("on", "at") if k in p}
         if t in ("tag", "counter"):
-            q = {"value": p.get("value")}
+            q = {k: p[k] for k in ("value", "prefix", "suffix") if k in p}
             if _number(q):
-                items.append({"type": "number", "value": q["value"], "prefix": p.get("prefix", q.get("prefix", "")),
-                              "suffix": p.get("suffix", q.get("suffix", "")), "label": _short(p.get("text"), 40), **timing})
+                items.append({"type": "number", "value": q["value"], "prefix": q.get("prefix") or "",
+                              "suffix": q.get("suffix") or "", "label": _short(p.get("text"), 40), **timing})
                 continue
         if t == "sticky" and p.get("text"):
             items.append({"type": "sticky", "text": p["text"], **({"by": p["by"]} if p.get("by") else {}), **timing})
@@ -866,7 +946,7 @@ def _clip_event(t: str) -> str:
     """An event short enough for an index card: its first clause, at most 8 words, not ending on 'by'."""
     t = re.sub(r"\s*\(.*?\)", "", str(t))
     t = re.split(r"[;,]\s", t)[0]
-    ws = t.split()[:8]
+    ws = _whole_number(t.split()[:8], t.split()[8:])
     while len(ws) > 2 and ws[-1].lower() in DANGLING:
         ws.pop()
     return " ".join(ws)
@@ -877,10 +957,10 @@ def as_graphic(b: dict, research: dict, used: set) -> dict | None:
     series it talks about as a chart, the dates it names on a timeline among their neighbours, or its
     dollar amounts as stacks of cash. None when it has nothing to draw (it goes on the board then)."""
     sh, say = b.get("shot") or {}, str(b.get("say") or "")
-    facts = {f.get("id"): f for f in _dicts(research.get("facts"))}
-    mine = [facts[i] for i in _list(b.get("facts")) if i in facts]
+    facts = {str(f.get("id")): f for f in _dicts(research.get("facts"))}
+    mine = [facts[str(i)] for i in _list(b.get("facts")) if str(i) in facts]
     text = " ".join([say] + [str(f.get("claim", "")) for f in mine])
-    urls, spoken = {f.get("url") for f in mine if f.get("url")}, _words(say)
+    urls, spoken = {str(f.get("url")) for f in mine if f.get("url")}, _words(say)
     # (only what the line itself says counts: its fact notes are about the whole paragraph, and a line
     # with no number in it ("the second shelf is made of data") is not a chart)
     numeric = bool(re.search(r"\d", say)) or bool(set(re.findall(r"[a-z]+", say.lower())) & (_AMOUNT_WORDS | set(_TENS)))
@@ -985,11 +1065,21 @@ def _amount(v):
     if not m:
         return None
     x = float(m.group(0).replace(",", ""))
-    rest = v[m.end():].strip().lower()
+    # "3-4 million", "5 to 6 billion": the size after the range is the size of its first figure too
+    rest = re.sub(r"^\s*(?:-|–|—|to)\s*[$£€]?\d[\d,]*\.?\d*(?=\s*[a-z])", "", v[m.end():], flags=re.I).strip().lower()
     for word, k in (("thousand", 1e3), ("million", 1e6), ("billion", 1e9), ("trillion", 1e12), ("bn", 1e9), ("mn", 1e6), ("tn", 1e12), ("k", 1e3), ("m", 1e6), ("b", 1e9), ("t", 1e12)):
         if rest.startswith(word) and (len(word) > 1 or not rest[1:2].isalpha()):
             return x * k
     return x
+
+
+def _dollars(v, text):
+    """An amount's plain number, held to how it is written on screen: 225 beside "$225K", or 282.8 beside "$282.8B",
+    is that many thousands or billions (drawn as 225 dollars, the pile was next to nothing)."""
+    n, t = _amount(v), _amount(text) if text else None
+    if n and t and n > 0 and any(abs(t / n / k - 1) < .001 for k in (1e3, 1e6, 1e9, 1e12)):
+        return t
+    return n
 
 
 def _timing(src: dict, out: dict) -> dict:
@@ -1008,8 +1098,8 @@ def _title(shot: dict, out: dict) -> dict:
 def _fix_timeline(shot: dict, notes: list) -> dict:
     """Dated events along a strip of tape: {date, text, value?}; "focus" names one of them."""
     out = _title(shot, {"kind": "timeline"})
-    events = []
-    for e in _list(shot.get("events")):
+    events, kept = [], []
+    for i, e in enumerate(_list(shot.get("events"))):
         if isinstance(e, (list, tuple)) and len(e) >= 2:
             e = {"date": e[0], "text": e[1]}
         if not isinstance(e, dict):
@@ -1025,10 +1115,12 @@ def _fix_timeline(shot: dict, notes: list) -> dict:
         if _short(e.get("value"), 24):
             ev["value"] = _short(e.get("value"), 24)
         events.append(_timing(e, ev))
+        kept.append(i)
     out["events"] = events
     f = shot.get("focus")
-    if isinstance(f, int) and not isinstance(f, bool) and 0 <= f < len(events):
-        out["focus"] = f
+    if isinstance(f, int) and not isinstance(f, bool):
+        if f in kept:   # the same event still, when one before it was dropped
+            out["focus"] = kept.index(f)
     elif f is not None:
         hit = next((i for i, e in enumerate(events) if str(f).strip().lower() in (e["date"].lower(), e["text"].lower())), None)
         if hit is not None:
@@ -1042,14 +1134,14 @@ def _fix_chart(shot: dict, notes: list) -> dict:
     for key in ("prefix", "suffix"):
         if _short(shot.get(key), 12):
             out[key] = _short(shot.get(key), 12)
-    pts = []
+    pts, kept = [], []
     dates = [str(p.get("label") or p.get("x") or p.get("date")) if isinstance(p, dict) else str(p) for p in _list(shot.get("points"))]
     if out["style"] == "bars" and len(dates) > MAX_BARS and all(re.search(r"\d", d) for d in dates):
         out["style"] = "line"   # too many years for bars: a line keeps them all (the latest were the ones cut)
         notes.append(f"chart: more than {MAX_BARS} bars: drawn as a line")
     cap = MAX_BARS if out["style"] == "bars" else MAX_POINTS
     room = 28 if len(_list(shot.get("points"))) <= 4 else 16   # a few points have room for whole labels
-    for p in _list(shot.get("points")):
+    for i, p in enumerate(_list(shot.get("points"))):
         if isinstance(p, (list, tuple)) and len(p) >= 2:
             p = {"label": p[0], "value": p[1]}
         if not isinstance(p, dict):
@@ -1066,12 +1158,22 @@ def _fix_chart(shot: dict, notes: list) -> dict:
             notes.append(f"chart: more than {cap} points, {label!r} dropped")
             continue
         pts.append(_timing(p, {"label": label, "value": v}))
+        kept.append(i)
     out["points"] = pts
     labels = [p["label"].lower() for p in pts]
+    done = shot.get("indexed") is True   # checked before: its notes and highlight are places in the list, not labels
+    if done or any(x.isdigit() and int(x) < len(pts) for x in labels):   # (only said when a label could be taken for a place)
+        out["indexed"] = True
+
+    def point(v):
+        """Which point a note or the highlight names: a label, else its place in the list as written."""
+        key = _short(v, room).lower()   # cut as the labels are, so it still matches
+        if key in labels and not (done and isinstance(v, int)):
+            return labels.index(key)
+        return kept.index(int(key)) if key.isdigit() and int(key) in kept else None
     marks = []
     for n_ in _dicts(shot.get("notes")):
-        at = _short(n_.get("point", n_.get("label", "")), room).lower()   # cut as the labels are, so it still matches
-        i = int(at) if at.isdigit() and int(at) < len(pts) and at not in labels else labels.index(at) if at in labels else None
+        i = point(n_.get("point", n_.get("label", "")))
         if i is None or not _short(n_.get("text"), 40):
             notes.append(f"chart: note {n_!r} dropped (\"point\" must be one of the labels)")
             continue
@@ -1079,10 +1181,8 @@ def _fix_chart(shot: dict, notes: list) -> dict:
             marks.append(_timing(n_, {"point": i, "text": _short(n_.get("text"), 40)}))
     out["notes"] = marks
     hl = shot.get("highlight")
-    if hl is not None and _short(hl, room).lower() in labels:
-        out["highlight"] = labels.index(_short(hl, room).lower())
-    elif isinstance(hl, int) and not isinstance(hl, bool) and 0 <= hl < len(pts):
-        out["highlight"] = hl
+    if hl is not None and point(hl) is not None:
+        out["highlight"] = point(hl)
     return out
 
 
@@ -1148,6 +1248,7 @@ def _fix_stack(shot: dict, notes: list) -> dict:
             if n is not None and not x.get("text"):
                 x = dict(x, text=v)
             v = n
+        v = _dollars(v, x.get("text"))
         if not label or not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0:
             notes.append(f"stack: {x!r} needs a label and a positive number")
             continue
@@ -1177,7 +1278,9 @@ def _fix_document(shot: dict, notes: list) -> dict:
             meta.append([_short(m[0], 14), _short(m[1], 60)])
     out["meta"] = meta
     lines = []
-    for ln in _list(shot.get("lines")):
+    for ln in _texts(shot.get("lines")):
+        if isinstance(ln, (list, tuple)) and len(ln) >= 2:   # ["Booking fee", "$4"]
+            ln = {"text": ln[0], "amount": ln[1]}
         ln = {"text": ln} if isinstance(ln, str) else dict(ln) if isinstance(ln, dict) else None
         text = _short((ln or {}).get("text"), 110)
         if not text:
@@ -1202,8 +1305,9 @@ def _fix_document(shot: dict, notes: list) -> dict:
     tot = {"amount": tot} if isinstance(tot, (str, int, float)) and not isinstance(tot, bool) else tot
     if isinstance(tot, dict) and _short(tot.get("amount"), 18):
         out["total"] = _timing(tot, {"label": _short(tot.get("label"), 24) or "TOTAL", "amount": _short(tot.get("amount"), 18)})
-    if _short(shot.get("stamp"), 18):
-        out["stamp"] = _short(shot.get("stamp"), 18).upper()
+    stamp = shot["stamp"].get("text") if isinstance(shot.get("stamp"), dict) else shot.get("stamp")
+    if _short(stamp, 18):
+        out["stamp"] = _short(stamp, 18).upper()
     return out
 
 
@@ -1216,8 +1320,9 @@ def _fix_split(shot: dict, notes: list) -> dict:
     if _short(shot.get("heading"), 30):
         out["heading"] = _short(shot.get("heading"), 30).upper()
     items = []
-    for x in _dicts(shot.get("items")):
-        if not _short(x.get("text"), 30) or not _short(x.get("amount"), 12):
+    for x in _list(shot.get("items")):
+        x = {"text": x[0], "amount": x[1]} if isinstance(x, (list, tuple)) and len(x) >= 2 else x   # ["Cereal", "$4.99"]
+        if not isinstance(x, dict) or not _short(x.get("text"), 30) or not _short(x.get("amount"), 12):
             continue
         if len(items) >= MAX_RECEIPT:
             notes.append(f"split: more than {MAX_RECEIPT} items")
@@ -1239,13 +1344,14 @@ def _fix_split(shot: dict, notes: list) -> dict:
             notes.append(f"split: more than {MAX_PARTS} parts")
             break
         part = {"label": _short(x.get("label"), 32), "value": v}
-        if _short(x.get("text"), 14):
-            part["text"] = _short(x.get("text"), 14)
+        text = _short(x.get("text"), 14) or (_short(x["value"], 14) if isinstance(x.get("value"), str) else "")
+        if text:   # ("15¢" written as the value is how it is shown)
+            part["text"] = text
         parts.append(_timing(x, part))
     if parts:
         out["split"] = {"title": _short(sp.get("title"), 50) or "Where each dollar goes", "parts": parts}
     if not items and parts:   # nothing to print: the parts are the receipt
-        out["items"] = [{"text": p["label"], "amount": p.get("text") or str(p["value"])} for p in parts]
+        out["items"] = [{"text": p["label"], "amount": p.get("text") or f"{p['value']:g}"} for p in parts]
     return out
 
 
@@ -1305,7 +1411,7 @@ def _fix_fineprint(shot: dict, notes: list) -> dict:
     if _short(shot.get("source"), 60):
         out["source"] = _short(shot.get("source"), 60)
     lines = []
-    src = _list(shot.get("lines")) or ([shot["clause"]] if shot.get("clause") else [])
+    src = _texts(shot.get("lines")) or ([shot["clause"]] if shot.get("clause") else [])
     for x in src:
         x = {"text": x} if isinstance(x, str) else dict(x) if isinstance(x, dict) else {}
         text = _short(x.get("text"), 220)
@@ -1361,7 +1467,7 @@ def _fix_scale(shot: dict, notes: list) -> dict:
     out = _title(shot, {"kind": "scale"})
     am = []
     for x in _dicts(shot.get("amounts")) or ([shot] if shot.get("value") is not None else []):
-        v = _amount(x.get("value"))
+        v = _dollars(x.get("value"), x.get("text"))
         if v is None or v < 1000:
             notes.append(f"scale: {x.get('value')!r} needs to be a dollar amount of at least $1,000")
             continue
@@ -1380,8 +1486,8 @@ def _fix_blueprint(shot: dict, notes: list) -> dict:
     for x in _dicts(shot.get("zones")):
         zid, label = str(x.get("id") or x.get("label") or "").strip(), _short(x.get("label"), 30)
         try:
-            X, Y, Wd, Ht = (float(x.get(k)) for k in ("x", "y", "w", "h"))
-        except (TypeError, ValueError):
+            X, Y, Wd, Ht = (float(num(x.get(k), None)) for k in ("x", "y", "w", "h"))
+        except TypeError:
             notes.append(f"blueprint: zone {x!r} needs x, y, w, h on the 100 x 60 grid")
             continue
         X, Y = max(0, min(96, X)), max(0, min(56, Y))
@@ -1398,12 +1504,25 @@ def _fix_blueprint(shot: dict, notes: list) -> dict:
         ids.add(zid)
         zones.append(_timing(x, {"id": zid, "label": label, "x": X, "y": Y, "w": Wd, "h": Ht}))
     out["zones"] = zones
-    out["arrows"] = [_timing(a, {"from": a["from"], "to": a["to"], "label": _short(a.get("label"), 24)})
-                     for a in _dicts(shot.get("arrows")) if a.get("from") in ids and a.get("to") in ids and a["from"] != a["to"]][:MAX_ARROWS]
-    out["notes"] = [_timing(n, {"zone": n["zone"], "text": _short(n.get("text"), 40)})
-                    for n in _dicts(shot.get("notes")) if n.get("zone") in ids and _short(n.get("text"), 40)][:3]
-    if str(shot.get("highlight")) in ids:
-        out["highlight"] = shot["highlight"]
+    by_label = {z["label"].lower(): z["id"] for z in zones}
+
+    def zone(v):   # arrows and notes may name a zone by its label, or by an id written as a number
+        v = str(v or "").strip()
+        return v if v in ids else by_label.get(_short(v, 30).lower())
+    out["arrows"], out["notes"] = [], []
+    for a in _dicts(shot.get("arrows")):
+        i, j = zone(a.get("from")), zone(a.get("to"))
+        if not i or not j or i == j or len(out["arrows"]) >= MAX_ARROWS:
+            notes.append(f"blueprint: arrow {a.get('from')!r} -> {a.get('to')!r} dropped")
+            continue
+        out["arrows"].append(_timing(a, {"from": i, "to": j, "label": _short(a.get("label"), 24)}))
+    for n in _dicts(shot.get("notes")):
+        if not zone(n.get("zone")) or not _short(n.get("text"), 40) or len(out["notes"]) >= 3:
+            notes.append(f"blueprint: note on {n.get('zone')!r} dropped")
+            continue
+        out["notes"].append(_timing(n, {"zone": zone(n["zone"]), "text": _short(n.get("text"), 40)}))
+    if zone(shot.get("highlight")):
+        out["highlight"] = zone(shot["highlight"])
     return out
 
 
@@ -1427,9 +1546,9 @@ def _fix_broadcast(shot: dict, notes: list) -> dict:
     """A TV news broadcast: a channel bug, an anchor name, a ticker, a headline and chyron lines."""
     out = _title(shot, {"kind": "broadcast", "channel": _short(shot.get("channel"), 18).upper() or "NEWS",
                         "anchor": _short(shot.get("anchor"), 30)})
-    out["ticker"] = [t for t in (_short(x, 90) for x in _list(shot.get("ticker"))) if t][:6]
+    out["ticker"] = [t for t in (_short(x, 90) for x in _texts(shot.get("ticker"))) if t][:6]
     lines = []
-    for x in _list(shot.get("lines")):
+    for x in _texts(shot.get("lines")):
         x = x if isinstance(x, dict) else {"text": x}
         text = _short(x.get("text"), 70)
         if text and len(lines) < 4:
@@ -1447,7 +1566,7 @@ def _fix_desktop(shot: dict, notes: list) -> dict:
     out = _title(shot, {"kind": "desktop", "os": "win98"})
     wins = []
     for x in _dicts(shot.get("windows")):
-        lines = [t for t in (_short(l, 60) for l in _list(x.get("lines"))) if t][:5]
+        lines = [t for t in (_short(l, 60) for l in _texts(x.get("lines"))) if t][:5]
         if not lines and not _short(x.get("title"), 30):
             continue
         if len(wins) >= MAX_WINDOWS:
@@ -1470,7 +1589,7 @@ def _fix_comic(shot: dict, notes: list) -> dict:
         if len(panels) >= MAX_PANELS:
             notes.append(f"comic: more than {MAX_PANELS} panels")
             break
-        icon = x.get("icon") if x.get("icon") in icons() else ""
+        icon = _closest(x.get("icon"), icons(), "") if x.get("icon") else ""
         panels.append(_timing(x, {"caption": cap, "balloon": _short(x.get("balloon"), 60), "icon": icon}))
     out["panels"] = panels
     return out
