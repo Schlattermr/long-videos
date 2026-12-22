@@ -95,6 +95,9 @@ def start(samples: int | None = None) -> bpy.types.Scene:
     s.eevee.use_volumetric_shadows = True
     s.eevee.volumetric_tile_size = "8"   # world()/haze_box() refine this when there is haze
     s.eevee.volumetric_samples = 64
+    # the steps spread over the set, not over the camera's whole 1000 m: without this a beam in kit.world's haze
+    # never showed in EEVEE at all (Cycles drew it), and the picture came out darker
+    s.eevee.use_volume_custom_range, s.eevee.volumetric_start, s.eevee.volumetric_end = True, 0.1, 100
     s.eevee.use_shadows = True
     s.view_settings.view_transform = "AgX"
     s.view_settings.look = "AgX - Medium High Contrast"
@@ -177,6 +180,8 @@ def material(name: str, colour=(0.8, 0.8, 0.8), rough: float = 0.5, metal: float
     b.inputs["Roughness"].default_value = rough
     b.inputs["Metallic"].default_value = metal
     b.inputs["Transmission Weight"].default_value = transmission
+    if transmission:   # EEVEE shows glass as a dark block unless it traces what is behind it (as Cycles always does)
+        m.use_raytrace_refraction = bpy.context.scene.eevee.use_raytracing = True
     if emit:
         b.inputs["Emission Color"].default_value = (*(emit_colour or colour)[:3], 1)
         b.inputs["Emission Strength"].default_value = emit
@@ -258,8 +263,8 @@ def plane(size=(1, 1), at=(0, 0, 0), rot=(0, 0, 0), mat=None, name: str = "plane
 
 
 def sheet(size=(0.21, 0.297), at=(0, 0, 0), rot_z: float = 0.0, mat=None, curl: float = 0.004, image=None, name="sheet"):
-    """A sheet of paper with a little thickness and curl, so it catches light (A4 by default).
-    image puts a picture or printed page on it."""
+    """A sheet of paper with a little thickness and curl, so it catches light (A4 by default; its waves dip up to half
+    of curl below `at`: lay it 0.004 above a desk, or the desk shows through). image puts a picture or printed page on it."""
     o = plane(size, at, (0, 0, rot_z), name=name)
     o.modifiers.new("thick", "SOLIDIFY").thickness = 0.0006
     sub = o.modifiers.new("sub", "SUBSURF")   # simple: more vertices to bend, corners stay square
@@ -290,7 +295,7 @@ def text(body: str, size: float = 0.1, at=(0, 0, 0), rot=(90, 0, 0), font: str =
     desk. emit > 0 for glowing interface text (1-4). width > 0 wraps lines to that many metres.
     Every text is checked by check_frame()."""
     c = bpy.data.curves.new(name, "FONT")
-    c.body, c.size, c.align_x, c.extrude = body, size, align, depth
+    c.body, c.size, c.align_x, c.extrude = str(body), size, align, depth
     c.font = bpy.data.fonts.load(str(FONTS.get(font, font)), check_existing=True)
     if width:
         c.text_boxes[0].width = width
@@ -321,7 +326,9 @@ def line(points, width: float = 0.003, colour=(1, 1, 1), emit: float = 3.0, name
 def callout(point, label_at, title: str, sub: str = "", frame: int = 1, size: float = 0.06, colour=(1, 1, 1)):
     """A documentary callout: a small marker on the subject at `point`, a thin white leader line
     drawing out to `label_at`, and a label card there (a bold first line, a lighter sub-line beneath, on its own
-    solid backing), kept square to the camera. Appears from `frame`. Returns the objects."""
+    solid backing) running on from `label_at` away from the subject, kept square to the camera. (To the left when it is
+    left of `point` and fits the frame there, else to the right: see _place_callouts.) Appears from `frame`. Returns the
+    objects."""
     bpy.ops.mesh.primitive_uv_sphere_add(radius=size * 0.12, location=point)
     dot = bpy.context.object
     paint(dot, material("dot", colour, emit=4))
@@ -347,7 +354,31 @@ def callout(point, label_at, title: str, sub: str = "", frame: int = 1, size: fl
         if o:
             pop(o, frame + (0 if o is dot else 10))
     hold["callout"] = json.dumps([o.name for o in (dot, ln, card, t1, t2) if o])   # (drop_texts takes it out whole)
+    hold["width"], hold["shown"] = w, frame + 25   # (for _place_callouts)
     return [o for o in (dot, ln, card, t1, t2) if o]
+
+
+def _place_callouts():
+    """A callout left of what it points at gets its card on the far side of the line's end: running right from
+    there, the leader line was drawn straight across the card and its words. Left as it is where the card would
+    then leave the frame. Run by done(), when the camera and its move are known."""
+    from bpy_extras.object_utils import world_to_camera_view
+    s = bpy.context.scene
+    for hold in [o for o in s.objects if "callout" in o and "width" in o]:
+        dot, _, *parts = json.loads(hold["callout"])
+        dot, parts = bpy.data.objects.get(dot), [bpy.data.objects[n] for n in parts if n in bpy.data.objects]
+        if dot is None or not parts:
+            continue
+        w, left, fits = hold["width"], True, True
+        for f in {min(FRAMES, max(1, int(hold["shown"]))), FRAMES}:
+            s.frame_set(f)
+            see = lambda p: world_to_camera_view(s, s.camera, p)
+            left = left and see(hold.matrix_world.translation).x < see(dot.matrix_world.translation).x
+            fits = fits and see(hold.matrix_world @ Vector((-w, 0, 0))).x > 0.05
+        if left and fits:
+            for o in parts:
+                o.location.x -= w
+    s.frame_set(1)
 
 
 # ------------------------------------------------------------------ light
@@ -391,7 +422,7 @@ def flicker(obj, frame: int, prop: str = "energy"):
     for f, on in ((frame - 1, 0), (frame, 1), (frame + 2, 0), (frame + 3, 1), (frame + 5, .3), (frame + 6, 1)):
         setattr(target, path, full * on)
         target.keyframe_insert(path, frame=f)
-    _constant(target)
+    _constant(target, path)
 
 
 # ------------------------------------------------------------------ camera and motion
@@ -409,7 +440,12 @@ def camera(at=(0, -6, 2), aim=(0, 0, 1), lens: float = 50, fstop: float = 2.8, f
     target = empty("aim", aim)
     con = o.constraints.new("TRACK_TO")
     con.target, con.track_axis, con.up_axis = target, "TRACK_NEGATIVE_Z", "UP_Y"
-    cam.dof.focus_object = focus if isinstance(focus, bpy.types.Object) else empty("focus", focus or aim)
+    # (by default the aim itself, so the focus goes with it when the aim is moved)
+    cam.dof.focus_object = focus if isinstance(focus, bpy.types.Object) else empty("focus", focus) if focus else target
+    for x in bpy.context.scene.objects:   # labels made before the camera, or facing an earlier one
+        for c in x.constraints:
+            if c.name.startswith("face_camera"):
+                c.target = o
     return o
 
 
@@ -426,7 +462,8 @@ def aim_at(obj, point):
 
 def move(obj, prop: str, keys: dict, ease: str = "EASE_IN_OUT"):
     """Keyframes {frame: value} on obj.<prop> ("location", "rotation_euler" in radians, "scale",
-    or a data path like 'data.energy'), eased. The house rule: the camera always moves."""
+    or a data path like 'data.energy'), eased: EASE_IN_OUT, EASE_IN (starts slowly), EASE_OUT (ends slowly) or
+    LINEAR. The house rule: the camera always moves."""
     target, attr = obj, prop
     if "." in prop:
         *path, attr = prop.split(".")
@@ -435,12 +472,16 @@ def move(obj, prop: str, keys: dict, ease: str = "EASE_IN_OUT"):
     for f, v in sorted(keys.items()):
         setattr(target, attr, v)
         target.keyframe_insert(attr, frame=f)
-    _ease(target, ease)
+    _ease(target, ease, attr)
 
 
 def push(cam, to, start: int = 1, end: int | None = None):
-    """A slow push-in (or any glide) of the camera from where it is to `to` over the shot."""
-    move(cam, "location", {start: tuple(cam.location), end or FRAMES: tuple(to)})
+    """A slow push-in (or any glide) of the camera from where it is (at `start`, after any earlier push) to `to`
+    over the shot."""
+    at = list(cam.location)   # (after a depsgraph update that is where it is on frame 1, not where the last push left it)
+    for fc in _fcurves(cam, "location"):
+        at[fc.array_index] = fc.evaluate(start)
+    move(cam, "location", {start: tuple(at), end or FRAMES: tuple(to)})
 
 
 def orbit(cam, degrees: float = 20, centre=None, start: int = 1, end: int | None = None):
@@ -448,10 +489,13 @@ def orbit(cam, degrees: float = 20, centre=None, start: int = 1, end: int | None
     10-40 degrees reads as cinema, more as a turntable. Labels stay square with face_camera()."""
     centre = Vector(centre or bpy.data.objects["aim"].location)
     pivot = empty("orbit", centre)
-    bpy.context.view_layer.update()   # both matrices are stale until then: the camera jumped onto the aim point
-    world = cam.matrix_world.copy()
-    cam.parent = pivot
-    cam.matrix_world = world
+    bpy.context.view_layer.update()   # the pivot's matrix is stale until then: the camera jumped onto the aim point
+    # an orbit made earlier swings inside this one; and with the parent's inverse the camera's own location stays in
+    # the scene's coordinates, so kit.push before or after an orbit still means the same places
+    top = cam
+    while top.parent is not None and top.parent.name.startswith("orbit"):
+        top = top.parent
+    top.parent, top.matrix_parent_inverse = pivot, pivot.matrix_world.inverted()
     move(pivot, "rotation_euler", {start: (0, 0, 0), end or FRAMES: (0, 0, math.radians(degrees))})
     return pivot
 
@@ -460,7 +504,7 @@ def drift(obj, amount=(0.02, 0.02, 0.01), period: int = 90, offset: int = 0):
     """A small slow wander (floating panels, a hanging lamp): never perfectly still."""
     base = Vector(obj.location)
     keys = {}
-    for i, f in enumerate(range(1 + offset, FRAMES + period, period // 2)):
+    for i, f in enumerate(range(1 + offset, FRAMES + period, max(1, period // 2))):
         s = 1 if i % 2 else -1
         keys[f] = tuple(base + Vector((amount[0] * s, amount[1] * -s * .6, amount[2] * s * .8)))
     move(obj, "location", keys)
@@ -470,6 +514,9 @@ def pop(obj, frame: int, overshoot: float = 1.12, out: int | None = None):
     """Pop in at `frame` (scale 0, past full size, settle over half a second); with `out`,
     shrink away over the last quarter second before that frame."""
     full = tuple(obj.scale)
+    if not any(full) and "popped" in obj:   # popped out before: back to the size it had
+        full = tuple(obj["popped"])
+    obj["popped"] = full
     if frame > 2:   # (a piece already there when the shot opens makes no sound)
         body = str(getattr(obj.data, "body", "")) if obj.type == "FONT" else ""
         _cues.append([int(frame), ("cash" if "$" in body else "click") if obj.type == "FONT" else "slap", obj.name])
@@ -478,7 +525,7 @@ def pop(obj, frame: int, overshoot: float = 1.12, out: int | None = None):
         keys[frame - 1] = (0, 0, 0)
     if out:
         keys[out - 8], keys[out] = full, (0, 0, 0)
-    move(obj, "scale", keys, ease="EASE_OUT")
+    move(obj, "scale", keys)
 
 
 def draw_on(curve_obj, start: int, end: int):
@@ -490,11 +537,17 @@ def draw_on(curve_obj, start: int, end: int):
 def face_camera(obj):
     """Keep obj square to the camera during any move (labels, cards, floating panels)."""
     con = obj.constraints.new("COPY_ROTATION")
+    con.name = "face_camera"   # (kit.camera points it at itself when it is made later)
     con.target = bpy.context.scene.camera
     return con
 
 
-def _fcurves(idblock):
+def _fcurves(idblock, attr: str = ""):
+    """The animation curves of a datablock; with attr, only the ones of that property of it (or of a part of it,
+    such as a node's input)."""
+    if attr:
+        path = idblock.path_from_id(attr)
+        return [fc for fc in _fcurves(idblock.id_data) if fc.data_path == path]
     ad = getattr(idblock, "animation_data", None)
     act = ad and ad.action
     if not act:
@@ -506,25 +559,38 @@ def _fcurves(idblock):
     return list(bag.fcurves) if bag else []
 
 
-def _ease(idblock, ease: str):
-    # LINEAR is a kind of curve in Blender, not an easing: asked for as one, it stopped the whole script (two shots lost)
-    kind = "LINEAR" if ease == "LINEAR" else "BEZIER"
+def _ease(idblock, ease: str, attr: str):
+    """Only the curves of the property just keyed: a kit.pop used to turn a LINEAR move of the same thing into an
+    eased one."""
+    # LINEAR is a kind of curve in Blender, not an easing: asked for as one, it stopped the whole script (two shots lost).
+    # And an easing does nothing to a BEZIER curve: EASE_IN and EASE_OUT came out the same as EASE_IN_OUT.
+    kind = "LINEAR" if ease == "LINEAR" else "SINE" if ease in ("EASE_IN", "EASE_OUT") else "BEZIER"
     ease = ease if ease in ("EASE_IN", "EASE_OUT", "AUTO") else "EASE_IN_OUT"
-    owner = getattr(idblock, "id_data", idblock)
-    for fc in _fcurves(owner):
+    for fc in _fcurves(idblock, attr):
         for k in fc.keyframe_points:
             k.interpolation, k.easing = kind, ease
             k.handle_left_type = k.handle_right_type = "AUTO_CLAMPED"
 
 
-def _constant(idblock):
-    owner = getattr(idblock, "id_data", idblock)
-    for fc in _fcurves(owner):
+def _constant(idblock, attr: str):
+    for fc in _fcurves(idblock, attr):
         for k in fc.keyframe_points:
             k.interpolation = "CONSTANT"
 
 
 # ------------------------------------------------------------------ checking and finishing
+
+def _live(objs) -> list:
+    """The objects still in the file: one the script made and then deleted stopped the whole shot at its check."""
+    out = []
+    for o in objs:
+        try:
+            if o.name in bpy.data.objects:
+                out.append(o)
+        except ReferenceError:
+            pass
+    return out
+
 
 def check_frame(objs=None, margin: float = 0.04) -> list:
     """Every text (and any objects given) fully inside the frame, in front of the camera, and not hidden
@@ -538,9 +604,9 @@ def check_frame(objs=None, margin: float = 0.04) -> list:
         s.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
         cam = s.camera.matrix_world.translation
-        for o in (objs or []) + _labels:
-            if o.name not in bpy.data.objects or not any(o.evaluated_get(dg).scale):
-                continue
+        for o in _live((objs or []) + _labels):
+            if max(abs(v) for v in o.evaluated_get(dg).matrix_world.to_scale()) < 1e-4 or not _shown(o):
+                continue   # not there at this frame (itself, or the card it is on)
             ev = o.evaluated_get(dg)
             pts = [ev.matrix_world @ Vector(c) for c in ev.bound_box]
             for p in pts:
@@ -568,9 +634,7 @@ def check_frame(objs=None, margin: float = 0.04) -> list:
     # still coming on in the last 0.4 s: the shot cuts away mid-reveal, before it can be read (a text that
     # leaves at the end, down to nothing, is meant)
     late = max(1, FRAMES - 12)
-    for o in (objs or []) + _labels:
-        if o.name not in bpy.data.objects:
-            continue
+    for o in _live((objs or []) + _labels):
         s.frame_set(FRAMES)
         end = max(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).scale)
         s.frame_set(late)
@@ -975,7 +1039,7 @@ def conveyor(start=(-3, 0, 0), end=(3, 0, 0), height: float = 0.8, width: float 
         rail.rotation_euler = (0, 0, yaw)
     bl, bw, bh = box_size
     inner_w, inner_h = max(width + 0.2, bw + 0.3), height + bh + 0.35
-    opening = (bw + 0.2, bh + 0.1, height)
+    opening = (bw + 0.2, bh + 0.12, height - 0.02)   # the sill just under the belt: level with it, the two flickered
     tunnels = (_tunnel(a, -u, inner_w, inner_h, T, opening=opening, name=f"{name}_in")
                + _tunnel(b, u, inner_w, inner_h, T, opening=opening, name=f"{name}_out"))
     # each box loops: drawn only from well inside the first tunnel to well inside the last
@@ -1174,6 +1238,11 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
         _fit_camera()
     except Exception as e:   # the shot is rendered with the camera as written
         print(f"camera not fitted ({type(e).__name__}: {e})", flush=True)
+        bpy.context.scene.frame_set(1)
+    try:
+        _place_callouts()
+    except Exception as e:   # the cards stay where the script put them
+        print(f"callouts not placed ({type(e).__name__}: {e})", flush=True)
         bpy.context.scene.frame_set(1)
     check_frame()
     try:   # when each text first shows (a tenth of its final size), every third frame
