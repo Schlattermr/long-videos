@@ -27,7 +27,7 @@ Settings (environment variables; GitHub secrets and repository variables in CI):
   YOUTUBE_PLAYLIST  optional playlist id to add the video to
   SYNTHETIC         "true" (default) ticks YouTube's altered or synthetic content box (AI voice)
   POSTED_FILE       record of what was posted (default EPISODE_DIR/zernio-post.json): a rerun
-                    for an episode already posted does nothing
+                    for an episode already posted does nothing (one whose publishing failed is posted again)
 """
 import hashlib
 import json
@@ -35,7 +35,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -51,11 +51,19 @@ class ZernioError(RuntimeError):
 
 
 def _call(method: str, path: str, key: str, tries: int = 4, full: bool = False, **kw):
-    """One v2 request. Retries only what v2 marks retryable (429, 503...), waiting Retry-After.
+    """One v2 request. Retries what v2 marks retryable (429, 503...), waiting Retry-After, and a lost
+    connection, a timeout or a gateway's own error page: every POST here carries an Idempotency-Key, so
+    one that did get through isn't done twice.
     With full=True returns (status, headers, body)."""
     headers = {"Authorization": f"Bearer {key}", **kw.pop("headers", {})}
     for attempt in range(tries):
-        r = requests.request(method, f"{API}{path}", headers=headers, timeout=120, **kw)
+        try:
+            r = requests.request(method, f"{API}{path}", headers=headers, timeout=120, **kw)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if attempt == tries - 1:
+                raise ZernioError(f"{method} {path}: no answer from Zernio after {tries} tries ({type(e).__name__})") from e
+            time.sleep(5 * 2 ** attempt)
+            continue
         try:
             data = r.json()
         except ValueError:
@@ -63,7 +71,7 @@ def _call(method: str, path: str, key: str, tries: int = 4, full: bool = False, 
         if r.status_code < 400:
             return (r.status_code, r.headers, data) if full else data
         err = data.get("error") if isinstance(data.get("error"), dict) else {}
-        if err.get("retryable") and attempt < tries - 1:
+        if (err.get("retryable") or (r.status_code in (502, 503, 504) and not err)) and attempt < tries - 1:
             try:
                 wait = float(r.headers.get("Retry-After") or 0)
             except ValueError:
@@ -123,15 +131,24 @@ def upload(path: Path, content_type: str, key: str) -> str:
     idem = hashlib.sha256(f"upload|{path.name}|{size}|{path.stat().st_mtime_ns}".encode()).hexdigest()[:40]
     target = _call("POST", "/media/uploads", key, headers={"Idempotency-Key": idem},
                    json={"filename": path.name, "contentType": content_type, "size": size})
-    with open(path, "rb") as f:
-        r = requests.put(target["uploadUrl"], data=f, headers={"Content-Type": content_type}, timeout=3600)
-    if r.status_code >= 400:
-        raise ZernioError(f"upload of {path.name} failed: {r.status_code} {r.text[:200]}")
+    for attempt in range(3):   # a dropped upload starts again from the first byte, to the same place
+        try:
+            with open(path, "rb") as f:
+                r = requests.put(target["uploadUrl"], data=f, headers={"Content-Type": content_type}, timeout=3600)
+            if r.status_code < 400:
+                break
+            why = f"{r.status_code} {r.text[:200]}"
+        except (requests.ConnectionError, requests.Timeout) as e:
+            why = type(e).__name__
+        if attempt == 2:
+            raise ZernioError(f"upload of {path.name} failed: {why}")
+        print(f"  upload of {path.name} failed ({why[:120]}); trying again", flush=True)
+        time.sleep(10 * (attempt + 1))
     _call("POST", f"/media/uploads/{target['id']}/complete", key, headers={"Idempotency-Key": idem + "-done"})
     return target["url"]
 
 
-YOUTUBE_THUMB_LIMIT = 2 * 1024 * 1024   # YouTube refuses custom thumbnails over 2 MB
+YOUTUBE_THUMB_LIMIT = 2_000_000   # YouTube refuses custom thumbnails over 2 MB
 
 
 def _thumbnail_file(png: Path) -> tuple:
@@ -164,7 +181,9 @@ def when(post_at: str, tz: ZoneInfo, review_hours: float, now: datetime = None, 
     if not m:
         raise ValueError(f"POST_TIME={s!r} is not a clock time (like 15:00) or an exact ISO time")
     hour = int(m.group(1)) % 12 + (12 if m.group(4) and m.group(4)[0] == "p" else 0) if m.group(4) else int(m.group(1))
-    clock, earliest = dtime(hour, int(m.group(2) or 0), int(m.group(3) or 0)), now + timedelta(hours=review_hours)
+    clock = dtime(hour, int(m.group(2) or 0), int(m.group(3) or 0))
+    # counted in real hours: the night the clocks change, wall-clock hours are one more or one fewer
+    earliest = (now.astimezone(timezone.utc) + timedelta(hours=review_hours)).astimezone(tz)
     weekday = None
     if day.strip():
         matches = [i for i, d in enumerate(DAYS) if d.startswith(day.strip().lower()[:3])]
@@ -195,6 +214,14 @@ def youtube_tags(tags) -> list:
     return out
 
 
+def _fit(text: str, limit: int = 5000) -> str:
+    """The description within YouTube's 5,000 bytes (not characters), cut at the end of a line."""
+    if len(text.encode()) <= limit:
+        return text
+    cut = text.encode()[:limit].decode(errors="ignore")
+    return cut.rsplit("\n", 1)[0]
+
+
 def build_post(meta: dict, description: str, urls: dict, account_id: str, at, tz: ZoneInfo, opts: dict,
                captions: bool = True) -> dict:
     video = {"type": "video", "url": urls["video"]}
@@ -210,7 +237,7 @@ def build_post(meta: dict, description: str, urls: dict, account_id: str, at, tz
     tags = youtube_tags(meta.get("tags"))
     if tags:
         yt["tags"] = tags
-    body = {"content": description.replace("<", "").replace(">", "")[:5000], "mediaItems": [video],
+    body = {"content": _fit(description.replace("<", "").replace(">", "")), "mediaItems": [video],
             "platforms": [{"platform": "youtube", "accountId": account_id, "platformOptions": yt}]}
     if at is None:
         body["publishNow"] = True
@@ -235,9 +262,14 @@ def main() -> int:
     folder = Path(os.getenv("EPISODE_DIR") or _newest_episode())
     meta = json.loads((folder / "meta.json").read_text())
     record_path = Path(os.getenv("POSTED_FILE") or folder / "zernio-post.json")
+    failed = 0   # how many times Zernio has already reported that it couldn't publish this episode
     if record_path.exists():
-        print(f"Already posted: {record_path.read_text()}")
-        return 0
+        old = json.loads(record_path.read_text())
+        if old.get("publish") != "failed":
+            print(f"Already posted: {json.dumps(old)}")
+            return 0
+        failed = old.get("failed") or 1
+        print("The last attempt failed at Zernio; posting it again", flush=True)
     tz = ZoneInfo(os.getenv("POST_TIMEZONE") or "America/Chicago")
     at = when(os.getenv("POST_AT", ""), tz, float(os.getenv("REVIEW_HOURS") or 18), day=os.getenv("POST_DAY", ""))
     opts = {"visibility": (os.getenv("YOUTUBE_VISIBILITY") or "public").strip(),
@@ -256,7 +288,7 @@ def main() -> int:
         urls["captions"] = upload(folder / "captions.srt", "application/x-subrip", key)
     desc_file = folder / "description.txt"
     description = desc_file.read_text() if desc_file.exists() else meta.get("description", "")
-    idem = hashlib.sha256(f"longform|{meta['title']}|{meta.get('seconds')}".encode()).hexdigest()[:32]
+    idem = hashlib.sha256(f"longform|{meta['title']}|{meta.get('seconds')}{f'|retry {failed}' if failed else ''}".encode()).hexdigest()[:32]
     post_id, job = create_post(key, lambda captions: build_post(meta, description, urls, account["id"], at, tz,
                                                                   opts, captions), idem)
     record = {"postId": post_id, "scheduledFor": at.isoformat() if at else "now",
@@ -268,6 +300,8 @@ def main() -> int:
         record["publish"] = status
         record_path.write_text(json.dumps(record, indent=2))
         if status == "failed":
+            record["failed"] = failed + 1
+            record_path.write_text(json.dumps(record, indent=2))
             return 1
     print(f"  {'Sent' if at is None else 'Scheduled'} (Zernio post {post_id}). "
           "Cancel or move it in Zernio's dashboard before then if needed.", flush=True)

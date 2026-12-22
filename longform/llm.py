@@ -6,7 +6,8 @@ Two ways to reach Claude, tried in this order (LLM_BACKEND=auto, the default):
    usage, no API bill. Runs with no tools and our own system prompt: a plain Claude call.
 2. The API, with ANTHROPIC_API_KEY. Used when there's no subscription token, and as the
    fallback when a Claude Code call fails (e.g. your plan's usage limit is reached); after
-   two failures in a row the rest of the run sticks to the API.
+   two failures in a row the rest of the run sticks to the API. Without an API key there is
+   nothing to stick to, so every call goes on trying Claude Code.
 LLM_BACKEND=api or claude-code forces one.
 
 web=True lets Claude search and read the web (research for the news and Joshua Project
@@ -165,7 +166,7 @@ def _backends() -> list:
     if LLM_BACKEND in ("claude-code", "claude_code", "subscription"):
         return [("Claude Code", _claude_code)]
     order = []
-    if have_cc and _cc_failures < 2:
+    if have_cc and (_cc_failures < 2 or not have_api):
         order.append(("Claude Code", _claude_code))
     if have_api or not order:
         order.append(("API", _api))
@@ -197,30 +198,36 @@ def _ask(system: str, user, max_tokens: int, light: bool, web: bool) -> str:
             errors.append(f"{name}: {why}")
             if name == "Claude Code":
                 _cc_failures += 1
-                print(f"Claude Code call failed ({why[:300]}); trying the API", flush=True)
+                print(f"Claude Code call failed ({why[:300]})" + ("; trying the API" if os.getenv("ANTHROPIC_API_KEY") else ""), flush=True)
     raise RuntimeError("; ".join(errors) or "No way to reach Claude: set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY")
 
 
 def parse_json(text: str):
     """The JSON in a reply. Claude sometimes writes prose (with [markdown](links)) before it, so
-    every { and [ is tried as a start, objects first, and the longest value that parses wins."""
+    every { and [ is tried as a start and the longest value that parses wins. A reply that was cut
+    off (or broken) in the middle of its JSON is an error, not the one piece of it that still parses."""
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.M).strip()
     dec = json.JSONDecoder(strict=False)   # strict=False tolerates raw newlines inside strings
     try:
-        return dec.raw_decode(text)[0]   # raw_decode stops at the end of the value: a note after it is fine
+        val, end = dec.raw_decode(text)
+        if isinstance(val, dict) or (isinstance(val, list) and end == len(text)):
+            return val   # raw_decode stops at the end of the value: a note after it is fine
     except ValueError:
         pass
-    best = None
-    for opener in "{[":
-        for m in re.finditer(re.escape(opener), text):
-            try:
-                val, end = dec.raw_decode(text, m.start())
-            except ValueError:
-                continue
-            if isinstance(val, (dict, list)) and val and (best is None or end - m.start() > best[1]):
-                best = (val, end - m.start())
-        if best:
-            return best[0]
+    best, broken, at = None, None, 0
+    for m in re.finditer(r"[{\[]", text):
+        if m.start() < at:   # inside a value already read
+            continue
+        try:
+            val, at = dec.raw_decode(text, m.start())
+        except ValueError:
+            if broken is None and re.match(r"(\[\s*)?\{\s*\"[^\"]*\"\s*:", text[m.start():]):
+                broken = m.start()   # it began like the JSON asked for
+            continue
+        if isinstance(val, (dict, list)) and val and (best is None or at - m.start() > best[1]):
+            best = (val, at - m.start(), m.start())
+    if best and (broken is None or best[2] < broken):
+        return best[0]
     raise ValueError(f"no JSON found in the reply ({len(text)} characters)")
 
 
@@ -295,7 +302,9 @@ def require():
 
 
 def available() -> bool:
-    """Whether any way to reach Claude is configured (LLM_BACKEND=none turns Claude off)."""
+    """Whether a way to reach Claude that LLM_BACKEND allows is configured (none turns Claude off)."""
     if LLM_BACKEND == "none":
         return False
-    return bool(os.getenv("ANTHROPIC_API_KEY")) or (bool(os.getenv("CLAUDE_CODE_OAUTH_TOKEN")) and bool(_claude_bin()))
+    api = bool(os.getenv("ANTHROPIC_API_KEY"))
+    code = bool(os.getenv("CLAUDE_CODE_OAUTH_TOKEN")) and bool(_claude_bin())
+    return api if LLM_BACKEND == "api" else code if LLM_BACKEND in ("claude-code", "claude_code", "subscription") else api or code

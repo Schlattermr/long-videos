@@ -1,6 +1,6 @@
-anthropic
+anthropic>=2,<3
 edge-tts
-requests
-pillow
-numpy
-pyspellchecker
+requests>=2.32,<3
+pillow>=12,<14
+numpy>=2,<3
+pyspellchecker>=0.8,<1

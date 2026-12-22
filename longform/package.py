@@ -32,7 +32,10 @@ def chapters(ep: Episode) -> list:
         at = 0.0 if ci == 0 else starts.get(ci, 0.0)
         if out and at - out[-1][0] < 10:
             continue
-        out.append((at, ch.get("title") or ("Intro" if ci == 0 else f"Part {ci}")))
+        out.append((at, " ".join(str(ch.get("title") or "").split()) or ("Intro" if ci == 0 else f"Part {ci}")))
+    end = max((t["start"] + t["seconds"] for t in tl), default=0.0)
+    if len(out) > 1 and end - out[-1][0] < 10:   # the last one runs to the end of the video
+        out.pop()
     return out
 
 
@@ -61,12 +64,16 @@ MAX_RENDERED = 6   # thumbnail ideas rendered per episode (an image takes second
 
 
 def _photo_background(ep: Episode, sc: dict, th: dict):
-    files = []
+    """A real photo for the idea; the credit its licence asks for goes in th["credit"]."""
+    files, credit = [], {}
     for c in photos.search(th.get("photo_query") or sc["title"], n=4):
         f = photos.download(c, ep.dir / "media")
         if f:
             files.append(f)
-    return _best_thumb_photo(files, sc, th) if len(files) > 1 else (files[0] if files else None)
+            credit[f] = f"{photos.credit(c)}: {c['landing']}" if photos.needs_credit(c) else ""
+    pick = _best_thumb_photo(files, sc, th) if len(files) > 1 else (files[0] if files else None)
+    th["credit"] = credit.get(pick, "")
+    return pick
 
 
 def _background(ep: Episode, sc: dict, th: dict, i: int):
@@ -139,21 +146,33 @@ def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.I
     font = str(FONTS / "Anton-Regular.ttf")
     margin, y = 48, 40
     style = STYLES.get(th.get("style") or "yellow_block", STYLES["yellow_block"])
-    yellow = os.getenv("THUMB_YELLOW", "#FFD400")
+    yellow = os.getenv("THUMB_YELLOW") or "#FFD400"
     col = lambda c: {"yellow": yellow, "accent": accent}.get(c, c)
     from .write import foreign_money
     number = str(th.get("number") or "")
     if number and not foreign_money(number):   # thumbnails show US dollars only
         fn = ImageFont.truetype(font, 210)
+        wide = d.textlength(number, font=fn)
+        if wide > 1280 - 2 * margin:   # a long number shrinks to the frame
+            fn = ImageFont.truetype(font, int(210 * (1280 - 2 * margin) / wide))
         x = 1280 - margin - d.textlength(number, font=fn) if right else margin
         d.text((x, y), number, font=fn, fill=col(style["number"]), stroke_width=9, stroke_fill="black")
         y += 255
-    words = (th.get("text") or title).upper()
-    lines = textwrap.wrap(words, 12)[:3]
+    words = " ".join(str(th.get("text") or "").split() or title.split()).upper()
+    # at most 3 lines, every word whole: more words than fit at 12 letters a line get longer lines
+    lines = next((x for x in (textwrap.wrap(words, w, break_long_words=False) for w in range(12, len(words) + 13)) if len(x) <= 3))
     size = 120 if max(len(x) for x in lines) <= 9 else 96
     if not style["block"]:
         size = int(size * 1.12)   # bare words get a little bigger to hold their own
-    f = ImageFont.truetype(font, size)
+    # shrunk when too wide, or when they would run off the bottom or, on the right, under YouTube's duration badge
+    gap, floor = (44, 22) if style["block"] else (22, 0), 636 if right else 700
+    while size > 40:
+        f = ImageFont.truetype(font, size)
+        boxes = [d.textbbox((0, 0), x, font=f) for x in lines]
+        if (max(b[2] for b in boxes) <= 1280 - 2 * margin
+                and y + sum(b[3] + gap[0] for b in boxes) - gap[1] <= floor):
+            break
+        size -= 4
     for n, line in enumerate(lines):
         w = d.textlength(line, font=f)
         x = 1280 - margin - w if right else margin
@@ -188,7 +207,7 @@ STYLES = {
     "red_block": {"block": "#E3201B", "words": ["white"], "number": "yellow"},
     "white_block": {"block": "#FFFFFF", "words": ["ink"], "number": "yellow"},
 }
-ROTATION = [x.strip() for x in os.getenv("THUMB_STYLES", "yellow_text,yellow_block,white_then_yellow,red_block,"
+ROTATION = [x.strip() for x in (os.getenv("THUMB_STYLES") or "yellow_text,yellow_block,white_then_yellow,red_block,"
                                                           "yellow_number,white_block").split(",") if x.strip() in STYLES] or list(STYLES)
 
 
@@ -229,6 +248,8 @@ def thumbnail(ep: Episode, theme: dict) -> list:
     """The episode's thumbnails, best first: final/thumbnail.png, thumbnail-2.png, thumbnail-3.png
     (the extra two for YouTube's Test & Compare). Several of packaging's ranked ideas are rendered
     (3D scene or photo), finished with the words, then ranked by Claude against the competition."""
+    from . import llm
+    llm.STAGE["name"] = "thumbnails"   # (its usage was counted under whichever stage ran before)
     sc = ep.load("script.json")
     chosen = sc.get("thumbnail", {})
     ideas = [chosen] + [t for t in (sc.get("packaging") or {}).get("thumbnails", [])[1:] if isinstance(t, dict)]
@@ -242,7 +263,7 @@ def thumbnail(ep: Episode, theme: dict) -> list:
         return kept
     accent = theme.get("vars", {}).get("accent", "#e8b04a")
     start = int(hashlib.sha1(ep.slug.encode()).hexdigest(), 16) % len(ROTATION)   # each episode starts elsewhere
-    files = []
+    files, credit = [], {}
     for i, th in enumerate(ideas[:MAX_RENDERED], 1):
         th = dict(th)
         for k in ("color", "side"):   # the competition study's colour and side unless the idea set its own
@@ -253,13 +274,15 @@ def thumbnail(ep: Episode, theme: dict) -> list:
         f = ep.path("final", f"thumb-candidate-{i}.png")
         img.save(f)
         files.append(f)
+        credit[f] = th.get("credit", "")
     ranked = _rank(ep, sc, files)
     out = []
     for n, f in enumerate(ranked[:3], 1):
         dest = ep.path("final", "thumbnail.png" if n == 1 else f"thumbnail-{n}.png")
         Image.open(f).save(dest)
         out.append(str(dest))
-    ep.save("final/thumbs.json", {"sig": sig, "files": [str(Path(f).relative_to(ep.dir)) for f in out]})
+    ep.save("final/thumbs.json", {"sig": sig, "files": [str(Path(f).relative_to(ep.dir)) for f in out],
+                                 "credits": [c for c in dict.fromkeys(credit[f] for f in ranked[:3]) if c]})
     return out
 
 
@@ -279,7 +302,8 @@ def description(ep: Episode, music_credit: str) -> str:
             srcs.append(f"- {s.get('source', 'Source')}: {s['url']}")
     if srcs:
         parts += ["", "Sources:"] + srcs
-    creds = media.credits(ep)
+    thumbs = ep.load("final/thumbs.json") if ep.has("final/thumbs.json") else {}
+    creds = list(dict.fromkeys(media.credits(ep) + thumbs.get("credits", [])))   # a thumbnail can be a photo the video doesn't show
     if creds:
         parts += ["", "Photo credits:"] + [f"- {c}" for c in creds]
     from . import footage
@@ -300,6 +324,8 @@ def description(ep: Episode, music_credit: str) -> str:
         last = clean(srcs.pop())
         if last in parts:
             parts.remove(last)
+    if not srcs and "Sources:" in parts:   # none fitted: no heading over nothing
+        parts.remove("Sources:")
     text = "\n".join(parts).strip()
     ep.path("final", "description.txt").write_text(text)
     return text
@@ -309,11 +335,11 @@ def hashtags(sc: dict, n: int = 3) -> list:
     """Up to n hashtags: the outline's own, else the shortest-worded of its tags, CamelCased, with
     the channel's (CHANNEL_HASHTAG, from the private settings) last."""
     def tag(x):
-        words = re.findall(r"[A-Za-z0-9]+", str(x))
+        words = re.findall(r"[^\W_]+", re.sub(r"['\u2019]", "", str(x)))   # accented letters stay: YouTube takes them
         t = "".join(w if w.isupper() and len(w) > 1 else w[:1].upper() + w[1:] for w in words)
         return t if 2 < len(t) <= 30 and not t.isdigit() else ""
     channel = tag(os.getenv("CHANNEL_HASHTAG", ""))
-    pool = sc.get("hashtags") or sorted(sc.get("tags", []), key=lambda x: len(str(x).split()))
+    pool = sc.get("hashtags") or sorted(sc.get("tags") or [], key=lambda x: len(str(x).split()))
     out = []
     for x in pool:
         t = tag(x)

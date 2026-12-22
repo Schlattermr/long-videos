@@ -16,8 +16,8 @@ on:
         description: "What the episode is about (blank = Claude picks a topic in the niche)"
         default: ""
       minutes:
-        description: "Target spoken length in minutes (12-16; 8+ allows mid-roll ads)"
-        default: "14"
+        description: "Target spoken length in minutes (12-16; 8+ allows mid-roll ads); blank = the TARGET_MINUTES variable, or 14"
+        default: ""
       machines:
         description: "How many machines render at once (1-12)"
         default: "12"
@@ -65,6 +65,12 @@ env:
   ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}      # posting, and the channel's own results (analytics)
   YOUTUBE_ACCOUNT: ${{ vars.YOUTUBE_ACCOUNT }}
   CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-6' }}
+  CLAUDE_MODEL_PLAN: ${{ vars.CLAUDE_MODEL_PLAN }}     # these four blank = the defaults in longform/config.py
+  CLAUDE_MODEL_LIGHT: ${{ vars.CLAUDE_MODEL_LIGHT }}
+  CLAUDE_EFFORT: ${{ vars.CLAUDE_EFFORT }}
+  LLM_BACKEND: ${{ vars.LLM_BACKEND }}
+  YOUTUBE_CATEGORY: ${{ vars.YOUTUBE_CATEGORY }}     # blank = 27, Education
+  SYNTHETIC: ${{ vars.SYNTHETIC }}     # YouTube's altered or synthetic content box: blank = ticked
   TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
   VOICE: ${{ vars.VOICE || 'en-US-ChristopherNeural' }}
   TARGET_MINUTES: ${{ inputs.minutes || vars.TARGET_MINUTES || '14' }}
@@ -100,7 +106,7 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
       - name: Load the private settings
-        run: grep -E '^[A-Z_]+=' private/settings.env >> "$GITHUB_ENV" || true
+        run: grep -E '^[A-Z_][A-Z0-9_]*=' private/settings.env >> "$GITHUB_ENV" || true
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - uses: actions/setup-node@v4
@@ -119,6 +125,10 @@ jobs:
           REUSE: ${{ inputs.reuse }}
         run: |
           PART="${PART:-all}"
+          if [ -n "$REUSE" ] && [ "$PART" != "all" ]; then
+            # a reuse run has its script already: it must not be saved as a plan, nor replace the planned episode
+            echo "reuse: making the whole episode in this run (part '$PART' ignored)"; PART=all
+          fi
           if [ "$PART" = "auto" ]; then
             if [ -f private/work/next ]; then PART=make; else PART=plan; fi
             echo "auto: this run is '$PART'"
@@ -150,7 +160,12 @@ jobs:
             git config user.email "41898+github-actions[bot]@users.noreply.github.com"
             mkdir -p state && git add -A work state   # (state/ may not exist yet on a first run)
             git commit -q -m "Planned episode $SLUG"
-            git pull --rebase -q && git push -q
+            PUSHED=""
+            for i in 1 2 3 4 5; do   # another run may push in between; --autostash: files changed but not committed don't stop it
+              if git pull --rebase --autostash -q && git push -q; then PUSHED=1; break; fi
+              git rebase --abort 2>/dev/null || true; sleep $((i * 3))
+            done
+            [ -n "$PUSHED" ] || { echo "::error::Could not save the plan to the private repository"; exit 1; }
             echo "go=false" >> "$GITHUB_OUTPUT"
             echo "shards=[0]" >> "$GITHUB_OUTPUT"   # unused (render is skipped), but keeps the matrix valid
             echo "Planned. Read private/work/$SLUG/plan.md; the 'make' run finishes it."
@@ -185,7 +200,12 @@ jobs:
             git config user.email "41898+github-actions[bot]@users.noreply.github.com"
             git add takes
             git commit -q -m "Voice takes saved: $SLUG" || true
-            git pull --rebase -q && git push -q || echo "::warning::Could not save the voice takes to the private repository"
+            PUSHED=""
+            for i in 1 2 3 4 5; do   # another run may push in between; --autostash: files changed but not committed don't stop it
+              if git pull --rebase --autostash -q && git push -q; then PUSHED=1; break; fi
+              git rebase --abort 2>/dev/null || true; sleep $((i * 3))
+            done
+            [ -n "$PUSHED" ] || echo "::warning::Could not save the voice takes to the private repository"
           else
             echo "No voice takes to keep yet"
           fi
@@ -215,7 +235,7 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
       - name: Load the private settings
-        run: grep -E '^[A-Z_]+=' private/settings.env >> "$GITHUB_ENV" || true
+        run: grep -E '^[A-Z_][A-Z0-9_]*=' private/settings.env >> "$GITHUB_ENV" || true
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - uses: actions/setup-node@v4
@@ -263,22 +283,23 @@ jobs:
 
   blender-2:
     needs: [prepare, blender]
-    if: always() && needs.blender.outputs.more == 'true'
+    if: ${{ !cancelled() && needs.blender.outputs.more == 'true' }}
     uses: ./.github/workflows/cinema.yml
     with: {slug: "${{ needs.prepare.outputs.slug }}"}
     secrets: inherit
 
   blender-3:
     needs: [prepare, blender-2]
-    if: always() && needs.blender-2.outputs.more == 'true'
+    if: ${{ !cancelled() && needs.blender-2.outputs.more == 'true' }}
     uses: ./.github/workflows/cinema.yml
     with: {slug: "${{ needs.prepare.outputs.slug }}"}
     secrets: inherit
 
   finish:
     needs: [prepare, render, blender, blender-2, blender-3]
-    # always(): the 3D shots are optional; the render machines are not
-    if: always() && needs.prepare.outputs.go == 'true' && needs.render.result == 'success'
+    # !cancelled(): the 3D shots are optional (skipped or failed is fine), the render machines are not, and a run
+    # you cancel must not go on to publish and post
+    if: ${{ !cancelled() && needs.prepare.outputs.go == 'true' && needs.render.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -289,7 +310,7 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
       - name: Load the private settings
-        run: grep -E '^[A-Z_]+=' private/settings.env >> "$GITHUB_ENV" || true
+        run: grep -E '^[A-Z_][A-Z0-9_]*=' private/settings.env >> "$GITHUB_ENV" || true
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - uses: actions/setup-node@v4
@@ -368,7 +389,12 @@ jobs:
           # The first night's plan is done with.
           if [ -d "work/$SLUG" ]; then git rm -r -q "work/$SLUG"; [ "$(cat work/next 2>/dev/null)" = "$SLUG" ] && git rm -q work/next; fi
           git commit -q -m "Episode made: $TITLE" || true
-          git pull --rebase -q && git push -q || echo "::warning::Could not record the episode in the private repository (it was still published)"
+          PUSHED=""
+          for i in 1 2 3 4 5; do   # another run may push in between; --autostash: files changed but not committed don't stop it
+            if git pull --rebase --autostash -q && git push -q; then PUSHED=1; break; fi
+            git rebase --abort 2>/dev/null || true; sleep $((i * 3))
+          done
+          [ -n "$PUSHED" ] || echo "::warning::Could not record the episode in the private repository (it was still published)"
       - name: Post to YouTube (Zernio)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -400,10 +426,17 @@ jobs:
           fi
           if [ "$MODE" = "now" ]; then export POST_AT=now; else export POST_AT="$POST_TIME"; fi
           export EPISODE_DIR="episodes/$SLUG/final"
-          python -u -m longform.zernio_post
-          gh release upload "episode-$SLUG" "$EPISODE_DIR/zernio-post.json" --clobber
+          RC=0; python -u -m longform.zernio_post || RC=$?
+          # The record goes on the release even when the step failed after Zernio took the post, so "Post episode" can't post it twice.
+          if [ -f "$EPISODE_DIR/zernio-post.json" ]; then
+            SAVED=""
+            for i in 1 2 3; do gh release upload "episode-$SLUG" "$EPISODE_DIR/zernio-post.json" --clobber && { SAVED=1; break; }; sleep 5; done
+            [ -n "$SAVED" ] || echo "::warning::Could not attach the posting record to the release: check Zernio's dashboard before posting this episode again"
+          fi
+          [ "$RC" = 0 ] || exit "$RC"
           WHEN=$(python -c "import json;print(json.load(open('$EPISODE_DIR/zernio-post.json'))['scheduledFor'])")
-          { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube (Zernio):** scheduled for $WHEN. To stop it, cancel the post in Zernio's dashboard before then."; } > notes2.md
+          if [ "$WHEN" = "now" ]; then WHEN="sent to YouTube right away."; else WHEN="scheduled for $WHEN. To stop it, cancel the post in Zernio's dashboard before then."; fi
+          { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube (Zernio):** $WHEN"; } > notes2.md
           gh release edit "episode-$SLUG" --notes-file notes2.md
       # On a public repository, logged-in GitHub users can download a run's artifacts (here the
       # narration, photos and rendered segments) until they expire, so remove them now.

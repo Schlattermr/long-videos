@@ -46,10 +46,13 @@ jobs:
           [ -n "$TAG" ] || { echo "::error::No episode release found"; exit 1; }
           echo "Release: $TAG"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-          gh release download "$TAG" --dir final --pattern episode.mp4 --pattern thumbnail.png --pattern captions.srt \
-            --pattern description.txt --pattern meta.json --pattern zernio-post.json || \
-          gh release download "$TAG" --dir final --pattern episode.mp4 --pattern thumbnail.png --pattern captions.srt \
-            --pattern description.txt --pattern meta.json
+          # zernio-post.json is there when the episode was posted already (a pattern that matches nothing is fine)
+          for i in 1 2 3; do
+            gh release download "$TAG" --dir final --clobber --pattern episode.mp4 --pattern thumbnail.png --pattern captions.srt \
+              --pattern description.txt --pattern meta.json --pattern zernio-post.json && break
+            [ "$i" != 3 ] || { echo "::error::Could not download the release $TAG"; exit 1; }
+            sleep 10
+          done
       - name: Post
         env:
           ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
@@ -60,9 +63,14 @@ jobs:
           YOUTUBE_ACCOUNT: ${{ vars.YOUTUBE_ACCOUNT }}
           YOUTUBE_VISIBILITY: ${{ inputs.visibility }}
           YOUTUBE_PLAYLIST: ${{ vars.YOUTUBE_PLAYLIST }}
+          YOUTUBE_CATEGORY: ${{ vars.YOUTUBE_CATEGORY }}
+          SYNTHETIC: ${{ vars.SYNTHETIC }}
         run: python -u -m longform.zernio_post
       - name: Remember it was posted (so a rerun skips it)
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: '[ -f final/zernio-post.json ] && gh release upload "$TAG" final/zernio-post.json --clobber || true'
+        run: |
+          [ -f final/zernio-post.json ] || exit 0
+          for i in 1 2 3; do gh release upload "$TAG" final/zernio-post.json --clobber && exit 0; sleep 5; done
+          echo "::warning::Could not attach the posting record to $TAG: check Zernio's dashboard before posting this episode again"
