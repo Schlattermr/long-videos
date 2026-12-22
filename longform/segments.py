@@ -153,7 +153,7 @@ def _word_key(w: str) -> str:
 
 def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actors: list, before: str = None) -> list:
     """Split one beat's shot into pieces: [shot, ...] with times in segment seconds. A new angle at a
-    clause or sentence break every 2-3.5 s, and a detail insert (1.3-1.8 s) on the word that names a
+    clause or sentence break every 2-3.5 s (3.2-5 s with one person on screen), and a detail insert (1.3-1.8 s) on the word that names a
     prop in the shot. A beat the script marks "one_angle" (or the city, or the map room) stays whole
     but can still get its insert. before: the preset of the shot just before, in this set: the beat
     does not open on the same one (a jump cut)."""

@@ -49,7 +49,7 @@ long stretch of evidence, a board beat can add "recap": true to pull back over t
 Keep the screen moving: in every scene beat give the people something to do: 1-3 pose changes
 on the words that carry the meaning, a walk in or out, a turn to face someone, a laugh. Walks
 around furniture are routed automatically. The editing is automatic too: a scene beat cuts to a new
-angle at each sentence or clause (every 2-3.5 s; "one_angle": true keeps one angle) and cuts to a
+angle at each sentence or clause (every 2-3.5 s, or 3.2-5 s with one person on screen; "one_angle": true keeps one angle) and cuts to a
 close insert of a prop when the narrator names it (a line saying "paid in cash" with a cash prop in
 the scene). So put the props the line talks about in the scene. Background life (passers-by, shoppers,
 traders, traffic) is added by the set.

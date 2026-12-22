@@ -469,7 +469,6 @@ def enforce(shot: dict, script: dict, say: str, notes: list) -> dict:
 # only calm, neutral poses: the line decides whether anyone is shocked or despairing, never a hash of the beat's id
 POSES_MORE = ("think", "point", "lean", "present", "clasp", "pockets", "crossed", "nod")
 MOVES_ROTATE = ("push", "pull", "orbit", "pan_left", "pan_right", "crane_up", "crane_down")
-PRESETS_ROTATE = ("medium", "close", "wide", "two_shot", "over_shoulder", "low", "high")
 
 
 def _h(*parts) -> int:
