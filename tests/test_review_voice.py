@@ -185,5 +185,6 @@ def test_blank_settings_count_as_unset(tmp_path, monkeypatch):
     ep = episode(tmp_path, monkeypatch, [["One two three."]])
     monkeypatch.setenv("CHAPTER_WORKERS", "")
     monkeypatch.setattr(voice, "TTS_PROVIDER", "edge")
-    monkeypatch.setattr(voice, "voice_chapter", lambda *a, **kw: [(1.0, [])])
+    monkeypatch.setattr(voice, "speak", mock.Mock(side_effect=AssertionError("voiced for real")))
+    monkeypatch.setattr(voice, "voice_chapter", lambda texts, wavs, *a, **kw: [(write(w, tone(1)), (1.0, []))[1] for w in wavs])
     assert voice.voice_episode(ep)["c00b000"]["seconds"] == 1.0
