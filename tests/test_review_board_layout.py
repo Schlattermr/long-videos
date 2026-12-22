@@ -28,7 +28,7 @@ const { chromium } = require("playwright");
         if (q.width) texts.push({ text: n.textContent, x: q.left, y: q.top, r: q.right, b: q.bottom, in: q.left >= box.left - 1 && q.right <= box.right + 1 && q.top >= box.top - 1 && q.bottom <= box.bottom + 1 });
       }
     }
-    return { texts, inks: document.querySelectorAll(".item svg.ink path").length };
+    return { texts, wide: document.getElementById("world").offsetWidth, far: Math.max(...[...document.querySelectorAll(".item")].map(e => e.offsetLeft + e.offsetWidth)), inks: document.querySelectorAll(".item svg.ink path").length };
   }, +process.argv[2]);
   await b.close();
   console.log(JSON.stringify({ ...out, errors }));
@@ -45,8 +45,9 @@ def has_browser():
 pytestmark = pytest.mark.skipif(not has_browser(), reason="no Playwright browser")
 
 
-def lay_out(tmp_path, items, seconds=6.0, t=None):
-    data = {"duration": seconds, "beats": [{"start": 0, "end": seconds, "items": [{"at": .3 + .3 * i, **it} for i, it in enumerate(items)]}],
+def lay_out(tmp_path, items, seconds=6.0, t=None, beats=1):
+    data = {"duration": seconds * beats, "beats": [{"start": k * seconds, "end": (k + 1) * seconds,
+                                                    "items": [{"at": k * seconds + .3 + .3 * i, **it} for i, it in enumerate(items)]} for k in range(beats)],
             "surface": "slate", "surface_ink": "#f0ece0", "print_style": "none"}
     (tmp_path / "assets").mkdir(parents=True)
     shutil.copytree(SCENES / "assets" / "fonts", tmp_path / "assets" / "fonts")
@@ -114,3 +115,15 @@ def test_a_long_list_title_keeps_off_the_first_row(tmp_path):
 def test_more_things_than_dots_still_fall_and_say_how_many_are_left(tmp_path):
     out = lay_out(tmp_path, [{"type": "dots", "count": 60000, "to": 20000, "label": "60,000 people"}], seconds=8)
     assert "20,000" in {x["text"] for x in out["texts"]}
+
+
+def test_a_long_run_of_beats_never_reaches_the_end_of_the_surface(tmp_path):
+    out = lay_out(tmp_path, [{"type": "title", "title": "T"}], seconds=2, beats=16)
+    assert out["far"] > 26000 and out["wide"] > out["far"]
+
+
+def test_words_in_a_comparison_are_big_enough_to_read(tmp_path):
+    out = lay_out(tmp_path, [{"type": "compare", "left": {"label": "If it works", "value": "smartest kid on the block"},
+                              "right": {"label": "If it doesn't", "value": "dumbest thing they could have ever done"}}])
+    words = next(x for x in out["texts"] if x["text"].startswith("dumbest"))
+    assert words["b"] - words["y"] > 160 and words["in"]   # on two lines or more

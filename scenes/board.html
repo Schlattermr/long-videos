@@ -365,6 +365,7 @@ const R = {
       const show = () => { if (count) n.textContent = signed(s.prefix, fmt(o.v, s.decimals ?? decOf(s.value, s.prefix, s.suffix)), s.suffix); };
       show();   // the final figure fits its card on one line, as number's does
       n.style.fontSize = Math.min(parseFloat(n.style.fontSize), Math.floor(parseFloat(n.style.fontSize) * (w - 70) / textWidth(n.textContent, parseFloat(n.style.fontSize), "Anton"))) + "px";
+      if (!count && parseFloat(n.style.fontSize) < 76 && /\s/.test(String(s.value).trim())) n.style.cssText += ";font-size:76px;line-height:1.12;padding:10px 35px";   // words, not a figure: big on several lines, not tiny on one
       grow(el, {});
       if (count) { o.v = 0; show(); tl.to(o, { v: s.value, duration: count1, ease: "power2.out", onUpdate: show }, it.at + i * gapT + .2); }
     });
@@ -540,6 +541,8 @@ for (const beat of DATA.beats) {
   clusters.push(c);
   X = E[2] + Math.max(500, c.bleed);
 }
+// a long run of beats goes past the world's 20,000 pixels: the surface grows with it (its edge came into frame)
+world.style.width = Math.max(20000, X + 1000) + "px";
 let prev = CAM.length ? CAM[CAM.length - 1] : null;
 clusters.forEach((c, k) => {
   // an article's highlighted line: once the marker is across it, the camera pushes in to read it

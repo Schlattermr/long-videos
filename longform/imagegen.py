@@ -14,12 +14,12 @@ import json
 import os
 from pathlib import Path
 
-MODEL = os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-2-klein-4b")
-WIDTH, HEIGHT = int(os.getenv("CF_IMAGE_WIDTH", "1024")), int(os.getenv("CF_IMAGE_HEIGHT", "576"))   # 16:9
-STEPS = int(os.getenv("CF_IMAGE_STEPS", "8"))   # FLUX.1 schnell only
+MODEL = os.getenv("CF_IMAGE_MODEL") or "@cf/black-forest-labs/flux-2-klein-4b"
+WIDTH, HEIGHT = int(os.getenv("CF_IMAGE_WIDTH") or 1024), int(os.getenv("CF_IMAGE_HEIGHT") or 576)   # 16:9
+STEPS = int(os.getenv("CF_IMAGE_STEPS") or 8)   # FLUX.1 schnell only
 # The channel's thumbnail look (from research/thumbnails in the private repo: the small
 # channels that break out use one polished, saturated poster image with a single visual metaphor).
-STYLE = os.getenv("THUMB_STYLE", "glossy cinematic 3D render, dramatic rim lighting, rich saturated colours, very high "
+STYLE = os.getenv("THUMB_STYLE") or ("glossy cinematic 3D render, dramatic rim lighting, rich saturated colours, very high "
                                  "detail, crisp edges, clean uncluttered background, one bold subject, YouTube thumbnail, "
                                  "poster composition")
 NEVER = ("absolutely no text, no letters, no words, no numbers, no signs, no labels, no price tags, no logos, "
