@@ -55,6 +55,14 @@ def test_a_wikipedia_photo_is_credited_by_its_own_name():
     assert photos.credit(c) == '"A shop" by Ann Lee, CC BY 4.0'
 
 
+@pytest.mark.parametrize("value,name", [
+    ('Unknown author<span style="display: none;">Unknown author</span>', "unknown"), ("Unknown authorUnknown author", "unknown"),
+    ("", "unknown"), ("<a href='x'>Ann Lee</a>", "Ann Lee"), ("Anna", "Anna"), ("Unknown Pleasures Studio", "Unknown Pleasures Studio")])
+def test_the_author_is_named_once_or_not_at_all(value, name):
+    assert photos._artist(value) == name
+    assert "nknown author" not in photos.credit({"title": "T", "creator": photos._artist(value), "license": "CC BY 4.0"})
+
+
 def test_one_file_under_two_spellings_is_one_picture():
     a = {"url": "https://upload.wikimedia.org/wikipedia/commons/e/ea/Ship_%282019%29.jpg"}
     b = {"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/ea/Ship_(2019).jpg/960px-Ship_(2019).jpg"}

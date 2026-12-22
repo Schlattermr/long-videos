@@ -172,6 +172,16 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", text or ""))).strip()
 
 
+def _artist(value: str) -> str:
+    """Commons' author field as a name, "unknown" when it says so. Its templates repeat the text in a hidden
+    element ("Unknown authorUnknown author" was printed in a description)."""
+    name = _clean(re.sub(r"<(\w+)[^>]*display:\s*none[^>]*>.*?</\1>", "", value or "", flags=re.S | re.I))
+    half = len(name) // 2
+    if name and name[:half].strip() == name[half:].strip():   # said twice without the hidden mark
+        name = name[:half].strip()
+    return "unknown" if not name or re.fullmatch(r"(author )?(unknown|anonymous)( (author|artist|photographer))?", name, re.I) else name
+
+
 def commons(query: str, n: int = 8, allow_sa: bool = False) -> list:
     """Wikimedia Commons file search, often better than Openverse for named people and places."""
     try:
@@ -207,7 +217,7 @@ def _commons_files(pages, n: int, allow_sa: bool, prefix: str = "") -> list:
             continue
         work = p.get("title", "").removeprefix("File:").rsplit(".", 1)[0]
         out.append({"url": sized(ii.get("url") or "", ii.get("width") or 0), "title": prefix + work, "work": work,   # (credited by its own name)
-                    "creator": _clean(meta.get("Artist", {}).get("value", "")) or "unknown",
+                    "creator": _artist(meta.get("Artist", {}).get("value", "")),
                     "license": "Public domain" if "public domain" in low else lic,
                     "landing": ii.get("descriptionurl") or ii.get("url"), "source": "wikimedia"})
     return out
