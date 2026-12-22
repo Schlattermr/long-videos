@@ -55,7 +55,7 @@ about 18 hours in all. The finish waits for them. Shots still not built keep the
 | `CINEMA_MODAL_GPU` | L4 | the Modal GPU (T4 is cheaper and slower) |
 | `CINEMA_OUTRO` | 1 | the outro always gets its own shot, designed for the episode (its title as the end card), even with `CINEMA_SHOTS` at 0; `0` keeps the plain board outro |
 | `CINEMA_INTRO` | 1 | the cold open gets its own shots (`CINEMA_INTRO_SHOTS`, 3: one per line, the opening sting included, up to `CINEMA_INTRO_MAX_S`, 24 s, in all) showing what the episode is about, in place of the 1.2 s cartoon-scene sting; `0` keeps the old opening |
-| `CINEMA_SHARE` | 0 (unused) | share of the episode to cover, up to 0.9; wins over `CINEMA_SHOTS` (0.5 of 14 minutes is about 47 shots) |
+| `CINEMA_SHARE` | 0 (unused) | share of the episode to cover, up to 0.9, the cold open's and the outro's own shots included; wins over `CINEMA_SHOTS` (0.5 of 14 minutes is about 47 shots in all) |
 | `CINEMA_MODEL` | claude-sonnet-5-6 | the model that builds shots |
 | `CINEMA_FIX_ROUNDS` | 3 | fix rounds after the first test |
 | `CINEMA_MIN_S` / `CINEMA_MAX_S` | 6 / 12 | a shot's length in seconds |

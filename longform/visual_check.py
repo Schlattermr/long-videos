@@ -718,6 +718,7 @@ def _check(ep: Episode, group: list | None, only: set | None = None, minutes: fl
             print(f"  visual repair failed ({str(e)[:200]})", flush=True)
     except Exception as e:
         print(f"  visual check failed ({str(e)[:160]})", flush=True)
+        report["failed"] = str(e)[:160] or type(e).__name__
     return report
 
 
@@ -864,7 +865,11 @@ def _check_late(ep: Episode, report: dict, late: set | None = None) -> None:
         r = _check(ep, group, late, min(LATE_MINUTES, REPAIR_MINUTES))
     except Exception as e:   # (a segment that can't be rendered stops the join itself, with its own error)
         print(f"  visual check of the late beats failed ({str(e)[:160]})", flush=True)
+        report["failed"] = str(e)[:160] or type(e).__name__
         return
+    for key in ("failed", "scan_only"):
+        if r.get(key):
+            report[key] = r[key]
     for key in ("problems", "first", "repairs"):
         report[key] = (report.get(key) or []) + (r.get(key) or [])
     for key in ("checked", "unseen"):
@@ -900,9 +905,13 @@ def merge(ep: Episode) -> dict | None:
         for key in ("checked", "unseen"):
             report[key] = (report.get(key) or 0) + (r.get(key) or 0)
         report["scan_only"] = report.get("scan_only") or r.get("scan_only", False)
+        if r.get("failed") or not r:
+            report["failed"] = r.get("failed") or "a render machine sent no report"
         report["systemic"] = report.get("systemic") or r.get("systemic", False)
         report["shards"].append(d.get("shard"))
         llm.USAGE.extend(d.get("usage") or [])
+    if ep.has("shards.json") and sum(1 for g in ep.load("shards.json") if g) > len(parts):
+        report["failed"] = "a render machine sent no report"
     ep.save("script.json", sc)
     ep.save("media/index.json", media)
     _check_late(ep, report)
@@ -932,6 +941,8 @@ def summary(ep: Episode) -> str:
     if r.get("scan_only"):
         lines += ["**Visual check:** Claude was not available on every machine: there only a scan for black and frozen "
                   "picture was done.", ""]
+    if r.get("failed"):
+        lines += [f"**Visual check:** it broke off on part of the video, which nobody has looked at ({r['failed']}).", ""]
     if r.get("unseen"):
         lines += [f"**Visual check:** {r['unseen']} frame(s) could not be looked at (Claude gave no answer for them).", ""]
     if not probs:
@@ -952,3 +963,29 @@ def serious(ep: Episode) -> int:
     if not ep.has("final/visual-check.json"):
         return 0
     return sum(p["severity"] == "serious" for p in ep.load("final/visual-check.json").get("problems", []))
+
+
+UNSEEN_HOLD = .2   # more of the frames than this without an answer from Claude: the video wasn't looked at
+
+
+def hold(ep: Episode) -> str:
+    """Why the episode must not go out before a person has watched it ('' when it may): the check found serious problems
+    it couldn't repair, or it could not look at the video (or a good part of it). Switched off (VISUAL_CHECK=0): never."""
+    if os.getenv("VISUAL_CHECK", "1") == "0":
+        return ""
+    try:
+        r = ep.load("final/visual-check.json")
+        n, seen, unseen = serious(ep), r.get("checked") or 0, r.get("unseen") or 0
+    except Exception:
+        return "The visual check left no result, so nobody has looked at this video."
+    if n:
+        return f"After its repairs, the visual check still found {n} serious problem(s)."
+    if not seen:
+        return "The visual check could not run, so nobody has looked at this video."
+    if r.get("scan_only"):
+        return "Claude was not available to look at this video (or part of it): only black and frozen picture was looked for."
+    if r.get("failed"):
+        return "The visual check broke off, so part of this video has not been looked at."
+    if unseen > UNSEEN_HOLD * (seen + unseen):
+        return f"{unseen} of the {seen + unseen} frames sent to the visual check could not be looked at."
+    return ""

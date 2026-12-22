@@ -414,8 +414,16 @@ def test_the_device_rotates_like_the_other_choices(tmp_path, monkeypatch):
     monkeypatch.setattr(variety, "STATE", tmp_path)
     (tmp_path / "episodes.json").write_text(json.dumps([{"slug": "a", "device": "counter"}, {"slug": "b", "device": "jar"}]))
     said = variety.outline_brief("c")
-    said = said[said.index("Choose a kind: "):said.index("Give it a label")]
-    assert "meter" in said and "clock" in said and "counter (" not in said and "jar (" not in said
+    offered = dict(re.findall(r"^  (\w+): .*; its device: (.+)$", said, re.M))
+    assert offered["trial"] == "meter" and offered["map_led"] == "clock" and offered["scene_led"] == "meter or clock"
+    assert offered["ledger"] == "counter or jar"   # both used lately: all of the format's, never another format's
+
+
+def test_a_device_the_format_does_not_use_is_replaced_by_one_it_does(tmp_path, monkeypatch):
+    monkeypatch.setattr(variety, "STATE", tmp_path)
+    out = {"format": "trial", "device": {"kind": "jar", "label": "x", "stops": [{"chapter": 1, "level": .5, "text": "1"}]}, "chapters": [{}, {}]}
+    write.choose_variety(out, "s")
+    assert out["device"]["kind"] in variety.FORMATS["trial"]["devices"] and out["device"]["stops"]
 
 
 @pytest.mark.parametrize("raw,name", [

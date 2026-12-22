@@ -152,11 +152,12 @@ def enabled() -> bool:
     return SHOTS > 0 or SHARE > 0 or OUTRO or INTRO
 
 
-def target(ep: Episode) -> int:
-    """How many shots this episode gets: CINEMA_SHARE of its length in average-length shots, else CINEMA_SHOTS."""
+def target(ep: Episode, taken: float = 0.0) -> int:
+    """How many shots the story gets: CINEMA_SHARE of the episode's length, less the seconds the cold open's and the
+    outro's own shots already cover (taken), in average-length shots; else CINEMA_SHOTS."""
     if SHARE > 0:
         total = sum(t["seconds"] for t in ep.load("timeline.json"))
-        return max(1, round(SHARE * total / ((MIN_S + MAX_S) / 2)))
+        return max(0 if taken else 1, round((SHARE * total - taken) / ((MIN_S + MAX_S) / 2)))
     return SHOTS
 
 
@@ -282,8 +283,9 @@ def plan(ep: Episode) -> dict:
     (made for every episode, whatever the shot count) comes last."""
     if ep.has("cinema/plan.json"):
         return ep.load("cinema/plan.json")
-    n = target(ep)
     first = _intro(ep) if INTRO else []
+    last = next((t for t in ep.load("timeline.json") if t["id"] == "outro"), None) if OUTRO else None
+    n = target(ep, (sum(s["frames"] for s in first) + (last["frames"] if last else 0)) / FPS)
     out = {"shots": [], "model": MODEL, "target": n}
     try:
         if n > 0:

@@ -153,6 +153,11 @@ jobs:
             export VOICE_NO_NEW=1   # every chapter must come from a kept take: a reuse run never pays ElevenLabs
           elif [ -n "$REUSE" ]; then
             echo "::error::No saved takes for $REUSE in the private repository (takes/)"; exit 1
+          elif [ "$PART" != "plan" ] && [ -d "private/takes/$SLUG" ]; then
+            # This same episode was started before (a re-run after a failure): its script and the chapters already voiced
+            # are used again, so only a chapter ElevenLabs never read is paid for.
+            mkdir -p "episodes/$SLUG" && cp -r "private/takes/$SLUG/." "episodes/$SLUG/"
+            echo "Going on with $SLUG: its script and voice takes from the earlier attempt are used again"
           fi
           if [ "$PART" = "plan" ]; then
             python -u -m longform plan --slug "$SLUG" --topic "$TOPIC"
@@ -188,7 +193,8 @@ jobs:
         run: |
           SLUG="${{ steps.prep.outputs.slug }}"
           D="episodes/$SLUG"
-          if ls "$D"/audio/*.raw.mp3 > /dev/null 2>&1 && [ -f "$D/script.json" ]; then
+          # (*.raw.lost.json: a request whose answer never came; the next attempt looks for its audio before asking again)
+          if ls "$D"/audio/*.raw.* > /dev/null 2>&1 && [ -f "$D/script.json" ]; then
             cd private
             mkdir -p "takes/$SLUG/audio"
             # the script and the stages that shape it: a reuse run then skips them (a fact check run again
@@ -196,7 +202,8 @@ jobs:
             for f in script.json topic.json competition.json research.json factcheck.json; do
               if [ -f "../$D/$f" ]; then cp "../$D/$f" "takes/$SLUG/"; fi
             done
-            cp ../"$D"/audio/*.raw.mp3 ../"$D"/audio/*.raw.json "takes/$SLUG/audio/"
+            rm -f "takes/$SLUG/audio/"*.raw.lost.json
+            cp ../"$D"/audio/*.raw.* "takes/$SLUG/audio/"
             # the audio tags the takes were voiced with (a reuse run then doesn't ask Claude for them again)
             if [ -f "../$D/audio/delivery.json" ]; then cp "../$D/audio/delivery.json" "takes/$SLUG/audio/"; fi
             ls -1d takes/*/ | sort | head -n -8 | xargs -r git rm -r -q
@@ -420,11 +427,12 @@ jobs:
             exit 0
           fi
           if [ -z "$ZERNIO_API_KEY" ]; then echo "::error::Posting is on but the ZERNIO_API_KEY secret is missing"; exit 1; fi
-          # A serious problem from the visual check holds the post: the episode waits as a draft.
-          SERIOUS=$(python -c "from longform.episode import Episode; from longform import visual_check; print(visual_check.serious(Episode('$SLUG')))" 2>/dev/null || echo 0)
-          if [ "$HOLD_ON_VISUAL_PROBLEMS" != "false" ] && [ "${SERIOUS:-0}" -gt 0 ]; then
-            echo "::warning::After its repairs, the visual check still found $SERIOUS serious problem(s), so the episode was not sent to YouTube. Look at visual-check.jpg in the draft release, then post it with 'Post episode (Zernio)' (or set HOLD_ON_VISUAL_PROBLEMS=false to post anyway)."
-            { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube: held.** After its repairs, the visual check still found $SERIOUS serious problem(s) (above). Once you've looked, post it with the 'Post episode (Zernio)' workflow."; } > notes2.md
+          # A serious problem from the visual check, or a check that could not look, holds the post: the episode waits as a draft.
+          HOLD=$(python -c "from longform.episode import Episode; from longform import visual_check; print(visual_check.hold(Episode('$SLUG')))" 2>/dev/null) \
+            || HOLD="The visual check's result could not be read, so nobody has looked at this video."
+          if [ "$HOLD_ON_VISUAL_PROBLEMS" != "false" ] && [ -n "$HOLD" ]; then
+            echo "::warning::$HOLD The episode was not sent to YouTube. Watch it, and look at visual-check.jpg in the draft release, then post it with 'Post episode (Zernio)' (or set HOLD_ON_VISUAL_PROBLEMS=false to post anyway)."
+            { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube: held.** $HOLD Once you've looked, post it with the 'Post episode (Zernio)' workflow."; } > notes2.md
             gh release edit "episode-$SLUG" --notes-file notes2.md
             exit 0
           fi

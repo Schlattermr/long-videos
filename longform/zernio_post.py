@@ -53,7 +53,7 @@ class ZernioError(RuntimeError):
 def _call(method: str, path: str, key: str, tries: int = 4, full: bool = False, **kw):
     """One v2 request. Retries what v2 marks retryable (429, 503...), waiting Retry-After, and a lost
     connection, a timeout or a gateway's own error page: every POST here carries an Idempotency-Key, so
-    one that did get through isn't done twice.
+    one that did get through isn't done twice (Zernio remembers a key for 24 hours; for longer, see already_there).
     With full=True returns (status, headers, body)."""
     headers = {"Authorization": f"Bearer {key}", **kw.pop("headers", {})}
     for attempt in range(tries):
@@ -71,7 +71,7 @@ def _call(method: str, path: str, key: str, tries: int = 4, full: bool = False, 
         if r.status_code < 400:
             return (r.status_code, r.headers, data) if full else data
         err = data.get("error") if isinstance(data.get("error"), dict) else {}
-        if (err.get("retryable") or (r.status_code in (502, 503, 504) and not err)) and attempt < tries - 1:
+        if (err.get("retryable") or err.get("code") == "idempotency_conflict" or (r.status_code in (502, 503, 504) and not err)) and attempt < tries - 1:
             try:
                 wait = float(r.headers.get("Retry-After") or 0)
             except ValueError:
@@ -280,6 +280,19 @@ def main() -> int:
     print(f"{meta['title']}: {'now' if at is None else at.strftime('%a %b %d %H:%M %Z')} -> YouTube "
           f"{account.get('displayName') or account.get('username')}", flush=True)
 
+    # Zernio is asked first whether it already has this episode: the record beside it can be lost (a run that stopped after
+    # Zernio took the post), and an Idempotency-Key is only remembered for a day and only for the very same request.
+    ident = lambda: "longform-" + hashlib.sha256(  # noqa: E731
+        f"{meta['title']}|{meta.get('seconds')}{f'|retry {failed}' if failed else ''}".encode()).hexdigest()[:32]
+    while (post := already_there(key, ident())):
+        if post.get("status") not in ("failed", "cancelled"):
+            record_path.write_text(json.dumps({"postId": post.get("id"), "scheduledFor": post.get("scheduledFor") or "now",
+                                               "channel": account.get("displayName") or account.get("username"),
+                                               "title": meta["title"], "api": "v2"}, indent=2))
+            print(f"Already at Zernio (post {post.get('id')}, {post.get('status')}): not posted again", flush=True)
+            return 0
+        failed += 1   # that one never went out: this is a new try
+
     urls = {"video": upload(folder / "episode.mp4", "video/mp4", key)}
     print("  video uploaded", flush=True)
     if (folder / "thumbnail.png").exists():
@@ -290,7 +303,7 @@ def main() -> int:
     description = desc_file.read_text() if desc_file.exists() else meta.get("description", "")
     idem = hashlib.sha256(f"longform|{meta['title']}|{meta.get('seconds')}{f'|retry {failed}' if failed else ''}".encode()).hexdigest()[:32]
     post_id, job = create_post(key, lambda captions: build_post(meta, description, urls, account["id"], at, tz,
-                                                                  opts, captions), idem)
+                                                                  opts, captions) | {"externalId": ident()}, idem)
     record = {"postId": post_id, "scheduledFor": at.isoformat() if at else "now",
               "channel": account.get("displayName") or account.get("username"), "title": meta["title"],
               "api": "v2"}
@@ -308,12 +321,32 @@ def main() -> int:
     return 0
 
 
+def already_there(key: str, external_id: str) -> dict | None:
+    """The post Zernio already has under our own id for this episode, or None. (Failing to ask stops the posting: better
+    no post than two.)"""
+    return next((p for p in _pages("/posts", key, {"externalId": external_id})
+                 if p.get("externalId") in (None, external_id)), None)
+
+
 def create_post(key: str, body_for, idem: str):
     """POST /posts. Returns (post id, job id or None). A post due now answers 202 with a publish job.
     If Zernio refuses the captions field, posts once more without captions (and says so)."""
     try:
-        status, headers, data = _call("POST", "/posts", key, json=body_for(True),
-                                      headers={"Idempotency-Key": idem}, full=True)
+        try:
+            status, headers, data = _call("POST", "/posts", key, json=body_for(True),
+                                          headers={"Idempotency-Key": idem}, full=True)
+        except ZernioError as e:
+            if e.code != "idempotency_key_reused":
+                raise
+            # An earlier try today used this key with other upload links or another time. main has just asked: no post came
+            # of it (or it was deleted since), so this is a new request. Asked once more in case it was still being saved.
+            time.sleep(30)
+            body = body_for(True)
+            there = already_there(key, body["externalId"]) if body.get("externalId") else None
+            if there:
+                return there.get("id"), None
+            idem = hashlib.sha256(f"{idem}|{json.dumps(body, sort_keys=True)}".encode()).hexdigest()[:32]
+            status, headers, data = _call("POST", "/posts", key, json=body, headers={"Idempotency-Key": idem}, full=True)
     except ZernioError as e:
         if not (e.code in ("unknown_field", "invalid_field_value") and "subtitle" in (e.param + str(e)).lower()):
             raise

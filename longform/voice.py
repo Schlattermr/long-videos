@@ -55,6 +55,11 @@ class TTSFatal(RuntimeError):
     model). The run stops at once: no retries to spend, and no other voice stepped in."""
 
 
+class LostReply(TTSFatal):
+    """ElevenLabs probably made (and billed) the audio, but its answer never arrived and it isn't in the account's
+    history yet. Sending the words again could pay for them twice, so the run stops."""
+
+
 ELEVEN_API = os.getenv("ELEVENLABS_API_URL") or "https://api.elevenlabs.io"
 ELEVEN_MAX_TEXT = {"eleven_v4": 100000, "eleven_v3": 5000, "eleven_multilingual_v2": 10000}   # characters a request
 _used = {"characters": 0}   # sent to ElevenLabs by this run (what the plan bills)
@@ -113,7 +118,19 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
     body = {"text": text, "model_id": ELEVENLABS_MODEL,
             "voice_settings": {"stability": ELEVENLABS_STABILITY, "speed": ELEVENLABS_SPEED}}
     context = {k: v for k, v in (("previous_text", previous_text), ("next_text", next_text)) if v}
-    last, unanswered = "", 0
+    last, since = "", time.time()
+
+    def lost(why):   # the words may be paid for already: look for them, never send them again
+        print(f"  ElevenLabs' answer was lost ({why[:120]}); looking for the audio in the account's history", flush=True)
+        got, readable = eleven_history(text, voice, since, waits=HISTORY_WAITS)
+        if got:
+            with _used_lock:
+                _used["characters"] += len(text)
+            return got
+        raise LostReply(f"ElevenLabs' answer was lost ({why[:160]}) and the audio "
+                        + ("is not in the account's history yet" if readable else "could not be looked up (the API key needs "
+                           "the History: read permission)") + "; not sending the same words again, which could pay for them twice")
+
     for attempt in range(4):
         wait = 3 * (attempt + 1) ** 2
         try:
@@ -122,26 +139,29 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
                               json=body | context, timeout=300)
         except requests.RequestException as e:
             last = str(e)[:160]
-            # The request got there and the audio was probably made (and billed), but the reply was lost: one more try,
-            # then stop, rather than pay for the same words again and again (and then once more beat by beat).
-            if (isinstance(e, (requests.ReadTimeout, requests.exceptions.ChunkedEncodingError))
-                    or "Read timed out" in str(e)):
-                unanswered += 1
-                if unanswered > 1:
-                    raise TTSFatal(f"ElevenLabs' reply was lost twice ({last}): not sending these words a third time")
+            if not _never_sent(e):
+                return lost(last or type(e).__name__)
         else:
             if r.ok:
-                data = r.json()
+                try:
+                    data = r.json()
+                    audio = base64.b64decode(data["audio_base64"])
+                    if len(audio) < 1000:
+                        raise ValueError("no audio in it")
+                    words = _alignment_words(data.get("alignment") or data.get("normalized_alignment") or {})
+                except (ValueError, KeyError, TypeError, AttributeError) as e:   # made and billed, but unreadable here
+                    return lost(f"unreadable answer: {e}")
                 with _used_lock:
                     _used["characters"] += len(text)
-                return (base64.b64decode(data["audio_base64"]),
-                        _alignment_words(data.get("alignment") or data.get("normalized_alignment") or {}))
+                return audio, words
             code, msg = _eleven_problem(r)
             last = f"{r.status_code} {code}: {msg}"[:240]
             if context and r.status_code in (400, 422) and re.search(r"previous_text|next_text", msg):
                 context = {}   # this model doesn't take them: the same request without
                 continue
-            if r.status_code not in (429, 500, 502, 503, 504):
+            if r.status_code in (502, 504):   # a gateway gave up waiting: the voice behind it may well have finished
+                return lost(last)
+            if r.status_code not in (429, 500, 503):
                 raise TTSFatal(f"ElevenLabs refused the request ({last})")
             if r.status_code == 429:   # too many at once, or too fast
                 try:
@@ -150,6 +170,51 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
                     pass
         time.sleep(wait)
     raise RuntimeError(f"ElevenLabs failed after retries ({last})")
+
+
+HISTORY_WAITS = (0, 15, 45, 90, 150)   # seconds before each look for a lost answer (a long chapter may still be being read)
+
+
+def _never_sent(e: Exception) -> bool:
+    """Whether a request failed before it reached the service, so nothing can have been made or billed."""
+    return (isinstance(e, (requests.exceptions.ConnectTimeout, requests.exceptions.ProxyError))
+            or bool(re.search(r"NewConnectionError|NameResolutionError|Failed to establish a new connection|"
+                              r"CERTIFICATE_VERIFY_FAILED", str(e))))
+
+
+def eleven_history(text: str, voice: str, since: float, waits: tuple = (0,)) -> tuple:
+    """((mp3 bytes, [(word, start)]) or None, whether the history could be read): the audio ElevenLabs already made of
+    this text with this voice since a time. Reading the history costs nothing. The word times are [] when it has none."""
+    head, readable = {"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, False
+    voice = voice or ELEVENLABS_VOICE_ID
+    for wait in waits:
+        time.sleep(wait)
+        try:
+            after = ""
+            for _ in range(10):   # pages of 100, newest first
+                r = requests.get(f"{ELEVEN_API}/v1/history?page_size=100&voice_id={voice}&date_after_unix={int(since) - 120}{after}",
+                                 headers=head, timeout=60)
+                page = r.json() if r.ok else {}
+                if not isinstance(page.get("history"), list):
+                    break
+                for it in page["history"]:
+                    if (" ".join(str(it.get("text") or "").split()) == " ".join(text.split())
+                            and it.get("voice_id") in (None, voice) and it.get("model_id") in (None, ELEVENLABS_MODEL)
+                            and (it.get("date_unix") or since) >= since - 120):
+                        a = requests.get(f"{ELEVEN_API}/v1/history/{it['history_item_id']}/audio", headers=head, timeout=300)
+                        if a.ok and len(a.content) >= 1000:
+                            al = it.get("alignments") or {}
+                            print("  found it: using the audio that was already made", flush=True)
+                            return (a.content, _alignment_words(al.get("alignment") or al.get("normalized_alignment") or {})), True
+                        raise RuntimeError(f"its audio could not be downloaded ({a.status_code})")
+                if not page.get("has_more") or not page.get("last_history_item_id"):
+                    readable = True
+                    break
+                after = f"&start_after_history_item_id={page['last_history_item_id']}"
+        except Exception as e:
+            readable = False
+            print(f"  history not read ({str(e)[:120]})", flush=True)
+    return None, readable
 
 
 def eleven_remaining():
@@ -165,16 +230,15 @@ def eleven_remaining():
 
 
 def _eleven_words(text: str, out: Path, voice: str, before: str = "", after: str = "") -> list:
-    """One take with ElevenLabs saved to out, returning each spoken word's start: [(word, start)]."""
+    """One take with ElevenLabs saved to out, returning each spoken word's start: [(word, start)] ([] when the service
+    sent no times: the audio is paid for all the same, so voice_chapter keeps it and times it another way)."""
     audio, words = eleven_speech(text, voice, before, after)
     out.write_bytes(audio)
-    if not words:
-        raise RuntimeError("ElevenLabs returned no word times")
     return words
 
 
 def _eleven(text: str, out: Path, voice: str, rate: str):
-    """One beat (the fallback when a chapter can't be voiced in one take); rate is Edge's, unused here."""
+    """One piece of text; rate is Edge's, unused here. (An episode is only ever voiced a whole chapter at a time.)"""
     out.write_bytes(eleven_speech(text, voice)[0])
 
 
@@ -474,6 +538,50 @@ def kept_take(folder: Path, name: str, texts: list, key: str = "", voice: str = 
     return []
 
 
+def _untimed(folder: Path, name: str, texts: list, key: str = "", voice: str = "", extra: str = "") -> bool:
+    """Whether the chapter's audio is here and paid for but without its word times (time_take finds them)."""
+    raw, meta = folder / f"{name}.raw.mp3", folder / f"{name}.raw.json"
+    try:
+        saved = json.loads(meta.read_text())
+        return (raw.exists() and not saved.get("words") and bool(saved.get("text"))
+                and (saved.get("key") == key or (saved.get("voice") == _voice_settings(voice, extra)
+                                                 and _said(saved["text"]) == _said(" ".join(texts)))))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def time_take(take: Path, texts: list) -> list:
+    """Word times for audio that came without them, for free: Whisper (voice_check's, on Cloudflare) says when it hears
+    each word, and the script's words are lined up with those. A word it wrote its own way (a figure) is placed
+    between its neighbours. Raises when too little of the script is heard to trust it."""
+    import difflib
+
+    from . import voice_check
+    heard = voice_check.word_times(take)
+    script = [w for t in texts for w in t.split() if _norm(w)]
+    at = {}
+    for a, b, n in difflib.SequenceMatcher(None, [_norm(w) for w in script], [_norm(w) for w, _ in heard],
+                                           autojunk=False).get_matching_blocks():
+        at.update({a + k: heard[b + k][1] for k in range(n)})
+    last = 0.0
+    for i in sorted(at):   # times only go forward
+        if at[i] < last:
+            del at[i]
+        else:
+            last = at[i]
+    if not script or len(at) < .6 * len(script):
+        raise RuntimeError(f"only {len(at)} of {len(script)} words could be timed")
+    known = [(-1, 0.0)] + sorted(at.items()) + [(len(script), max(duration(take) - .3, last))]
+    out = []
+    for (i, t0), (j, t1) in zip(known, known[1:]):
+        if i >= 0:
+            out.append((script[i], round(t0, 3)))
+        size = [len(script[k]) for k in range(max(i, 0), j)]   # the unmatched words' share of the time, by their letters
+        for k in range(i + 1, j):
+            out.append((script[k], round(t0 + (t1 - t0) * sum(size[:k - max(i, 0)]) / sum(size), 3)))
+    return out
+
+
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
                   before: str = "", after: str = "", spoken: list = None, closing: bool = False,
                   delivery: tuple = None) -> list:
@@ -483,7 +591,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     with, or None for the default. Returns each beat's length and its words with their times from
     the start of the beat (so pictures can land on a word)."""
     take = folder / f"{name}.mp3"   # one file per chapter, so chapters can be voiced at the same time
-    words = []
+    words, eleven = [], TTS_PROVIDER == "elevenlabs"
     # The raw take (what the voice service sent back) is kept beside the beats, with its word times: cutting it up
     # again (a fix to the cutting, a check that failed) never means paying for the voice a second time.
     full = " ".join(spoken or texts)
@@ -496,20 +604,66 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     if words:
         take.write_bytes(raw.read_bytes())
         print(f"  {name}: re-cutting the kept take (no new voicing)", flush=True)
-    elif os.getenv("VOICE_NO_NEW") == "1":   # a run redoing an episode: never pays for voice
+    stamp = {"key": key, "voice": _voice_settings(voice, extra)}
+    gone = folder / f"{name}.raw.lost.json"   # an earlier run's request whose answer never came
+
+    def keep():   # what the service sent, on disk before anything else can fail
+        raw.write_bytes(take.read_bytes())
+        meta.write_text(json.dumps(stamp | {"words": words} | ({} if words else {"text": " ".join(texts)})))
+        gone.unlink(missing_ok=True)
+
+    def by_ear():
+        try:
+            return time_take(raw, texts)
+        except Exception as e:
+            raise TTSFatal(f"{name}: the audio is paid for and kept, but ElevenLabs sent no word times with it and they "
+                           f"could not be found by ear ({str(e)[:160]}). Running this episode again tries only the timing: "
+                           "it is not voiced (or paid for) again") from e
+
+    if not words and eleven and gone.exists():
+        try:
+            was = json.loads(gone.read_text())
+        except (OSError, ValueError):
+            was = {}
+        if was.get("voice") == stamp["voice"] and _said(was.get("text", "")) == _said(" ".join(texts)):
+            print(f"  {name}: an earlier request's answer was lost; looking for its audio first", flush=True)
+            got, readable = eleven_history(was["text"], voice, was.get("since") or 0)
+            if got:
+                take.write_bytes(got[0])
+                words = got[1]
+                keep()
+            elif not readable:
+                raise TTSFatal(f"{name}: an earlier request for these words may have been paid for, and the account's history "
+                               "can't be read to find out. Give the ElevenLabs API key the History: read permission, then run it again")
+            else:   # the history can be read and doesn't have it: it was never made, so nothing was paid
+                gone.unlink(missing_ok=True)
+    if not words and eleven and _untimed(folder, name, texts, key, voice, extra):
+        print(f"  {name}: the kept take has no word times; timing it by ear (no new voicing)", flush=True)
+        words = by_ear()
+        take.write_bytes(raw.read_bytes())
+        keep()
+    if not words and os.getenv("VOICE_NO_NEW") == "1":   # a run redoing an episode: never pays for voice
         raise TTSFatal(f"{name}: no kept take says this chapter's words, and this run may not voice anything new "
                        "(VOICE_NO_NEW=1: an episode redone from its saved takes)")
-    for attempt in range(0 if words else (1 if TTS_PROVIDER == "elevenlabs" else 4)):   # ElevenLabs bills each request: no blind retries
+    for attempt in range(0 if words else (1 if eleven else 4)):   # ElevenLabs bills each request: no blind retries
+        since = time.time()
         try:
             words = (_take_words(full, take, voice, before, after, rate, pitch) if delivery
                      else _take_words(full, take, voice, before, after))   # spoken: the same beats with audio tags
+            if eleven and not words:
+                keep()
+                words = by_ear()
             if take.stat().st_size > 1000 and words:
-                raw.write_bytes(take.read_bytes())
-                meta.write_text(json.dumps({"key": key, "voice": _voice_settings(voice, extra), "words": words}))
+                keep()
                 break
+        except LostReply:   # remembered, so a later run looks for it before it sends the words again
+            gone.write_text(json.dumps(stamp | {"text": full, "since": since}))
+            raise
         except TTSFatal:
             raise
         except Exception as e:
+            if eleven:
+                raise
             print(f"  chapter take failed ({str(e)[:120]}); retrying", flush=True)
         time.sleep(3 * (attempt + 1) ** 2)
     if not words:
@@ -598,7 +752,8 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     """audio/<beat>.wav for every beat, and audio/timing.json: each beat's spoken length.
 
     Each chapter is voiced in one take and cut per beat at the word boundaries, so the narration flows
-    like one read with no stitched-in pauses; a chapter whose take fails is voiced beat by beat."""
+    like one read with no stitched-in pauses. A chapter whose take fails is voiced beat by beat with Edge (free); with
+    ElevenLabs the run stops instead, keeping every take, so the same words are never paid for twice."""
     check_provider()
     timing_path = "audio/timing.json"
     timing = ep.load(timing_path) if ep.has(timing_path) else {}
@@ -650,11 +805,12 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
             fatal.append(e)
             return ci, items, key, None
         except Exception as e:
-            if eleven and (ep.dir / "audio" / f"take-{ci:02d}.raw.mp3").exists():
-                # The take was voiced (and billed) and kept: what failed is the cutting. Voicing the chapter again
-                # beat by beat would pay for the same words twice, so stop; fixing the cut costs no credits.
-                fatal.append(TTSFatal(f"chapter {ci}: cutting the voiced take failed ({str(e)[:200]}); not voicing it "
-                                      "again (the raw take is kept, so re-cutting it costs no credits)"))
+            if eleven:
+                # Never beat by beat with ElevenLabs: whatever failed, the chapter may be paid for already, and beats voiced
+                # one by one aren't kept for a later run. Stop; every take made so far is kept and used again.
+                kept = (ep.dir / "audio" / f"take-{ci:02d}.raw.mp3").exists()
+                fatal.append(TTSFatal(f"chapter {ci}: " + (f"cutting the voiced take failed ({str(e)[:200]}); the raw take is "
+                                      "kept, so cutting it again costs no credits" if kept else str(e)[:300])))
                 return ci, items, key, None
             print(f"  chapter {ci}: one-take voicing failed ({str(e)[:160]}); voicing it beat by beat", flush=True)
             return ci, items, key, None
@@ -672,7 +828,8 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     if eleven and jobs:
         # chapters whose kept take is used again cost nothing
         need = sum(len(" ".join(tagged.get(b, t) for b, t in items)) for ci, items, _ in jobs
-                   if not kept_take(ep.dir / "audio", f"take-{ci:02d}", [t for _, t in items], voice=voice))
+                   if not kept_take(ep.dir / "audio", f"take-{ci:02d}", [t for _, t in items], voice=voice)
+                   and not _untimed(ep.dir / "audio", f"take-{ci:02d}", [t for _, t in items], voice=voice))
         left = eleven_remaining()
         _credits_before[0] = left[0] if left else None
         # A character costs less than a credit on some models (episode 8: 12,889 characters took 5,156 credits).
@@ -704,6 +861,8 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
         speak(text, wav, voice=voice, **({"rate": edge_rate(dv[0]), "pitch": edge_pitch(dv[1])} if dv else {}))
         return bid, {"seconds": round(duration(wav) + BEAT_GAP, 3), "text": text, "voice": beat_tag + chapter_tag.get(ci, "")}
 
+    if todo and eleven:
+        raise TTSFatal(f"{len(todo)} beat(s) have no voice ({', '.join(b for _, b, _, _ in todo[:5])}); the takes are kept")
     if todo:
         print(f"Voicing {len(todo)} beats one by one with {voice}", flush=True)
     try:

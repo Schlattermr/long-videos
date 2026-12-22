@@ -45,7 +45,7 @@ def _words(text: str) -> list:
     return out
 
 
-def transcribe(audio_path) -> str:
+def _whisper(audio_path) -> dict:
     import requests
     url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/run/{MODEL}"
     body = {"audio": base64.b64encode(open(audio_path, "rb").read()).decode(), "language": "en"}
@@ -54,7 +54,26 @@ def transcribe(audio_path) -> str:
     reply = r.json()
     if not reply.get("success", r.ok):
         raise RuntimeError(f"Workers AI: {reply.get('errors')}")
-    text = (reply.get("result") or {}).get("text") or ""
+    return reply.get("result") or {}
+
+
+def word_times(audio_path) -> list:
+    """[(word, start_seconds)] as Whisper hears the file (sent as a small mono copy)."""
+    import tempfile
+    from pathlib import Path
+    if not available():
+        raise RuntimeError("the transcriber's Cloudflare credentials aren't set")
+    with tempfile.TemporaryDirectory() as d:
+        small = Path(d) / "a.mp3"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(audio_path), "-ac", "1", "-ar", "16000", "-b:a", "32k",
+                        str(small)], check=True)
+        r = _whisper(small)
+    words = r.get("words") or [w for s in r.get("segments") or [] for w in s.get("words") or []]
+    return [(str(w["word"]).strip(), float(w["start"])) for w in words if w.get("start") is not None and str(w.get("word") or "").strip()]
+
+
+def transcribe(audio_path) -> str:
+    text = _whisper(audio_path).get("text") or ""
     if not text.strip():   # silent beats were caught when the take was cut: this is the transcriber's failure, not the voice's
         raise RuntimeError("Whisper returned no words")
     return text

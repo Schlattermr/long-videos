@@ -7,7 +7,7 @@ python -m longform prepare [--topic ...] --slug S --shards N   everything up to 
 python -m longform render-shard <slug> <k>                     render one machine's share of the segments, then
                                                                look at them and repair broken shots there
 python -m longform finish <slug>                               the machines' repairs merged in; join, mix, package
-python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck shots
+python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck shots sums
                                                           voice voicecheck media plan segments assemble
 """
 import argparse
@@ -16,7 +16,7 @@ import sys
 import time
 from datetime import date
 
-from . import channel_stats, cinema, competition, fingerprint, humanize, looks, shots, visual_check, voice_check, media, package, render, scenes, voice, write
+from . import channel_stats, cinema, competition, fingerprint, humanize, looks, shots, visual_check, voice_check, media, package, render, scenes, sums, voice, write
 from .config import STATE
 from .episode import Episode, slugify
 
@@ -77,7 +77,7 @@ def save_usage(ep: Episode):
 def produce(ep: Episode) -> dict:
     t0 = time.time()
     theme = scenes.pick_theme(ep.slug, ep.load("script.json").get("theme_name", ""))
-    steps = [("shot check", lambda: shots.lint(ep)), ("voice", lambda: voice.voice_episode(ep)), ("narration check", lambda: voice_check.check(ep)),
+    steps = [("shot check", lambda: shots.lint(ep)), ("sums check", lambda: sums.check(ep)), ("voice", lambda: voice.voice_episode(ep)), ("narration check", lambda: voice_check.check(ep)),
              ("photos", lambda: media.gather(ep)),
              ("timeline", lambda: render.plan(ep))]
     for name, fn in steps:
@@ -181,6 +181,7 @@ def main(argv=None):
         humanize.humanize(ep)
         write.factcheck(ep)
         shots.lint(ep)
+        sums.check(ep)
         voice.voice_episode(ep)
         voice_check.check(ep)
         media.gather(ep)
@@ -225,7 +226,7 @@ def main(argv=None):
               "script": lambda: write.script(ep), "humanize": lambda: humanize.humanize(ep),
               "factcheck": lambda: write.factcheck(ep),
               "voice": lambda: voice.voice_episode(ep), "voicecheck": lambda: voice_check.check(ep),
-              "media": lambda: media.gather(ep), "shots": lambda: shots.lint(ep),
+              "media": lambda: media.gather(ep), "shots": lambda: shots.lint(ep), "sums": lambda: sums.check(ep),
               "plan": lambda: render.plan(ep), "segments": lambda: __import__("longform.segments").segments.render_all(ep),
               "assemble": lambda: render.assemble(ep)}.get(a.stage)
         if not fn:

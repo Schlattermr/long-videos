@@ -187,12 +187,14 @@ DOCUMENT (a typed page that types itself in; lines can be highlighted or blacked
   fact sheet (what the memo, filing, email or terms actually said); never invent a signature, a letterhead or words
   someone didn't write. A receipt lists items with amounts (a fee breakdown, what something cost).
 SPLIT (your receipt: a till receipt of everyday things prints, then each dollar of it is divided up):
-  {"kind": "split", "heading": "YOUR WEEKLY SHOP", "items": [{"text": "Cereal", "amount": "$4.99", "on": "word"}],
+  {"kind": "split", "heading": "YOUR WEEKLY SHOP", "items": [{"text": "Cereal", "amount": "$4.99", "on": "word"},
+             {"text": "Everything else", "amount": "$145.01"}],
    "total": {"label": "TOTAL", "amount": "$150.00"},
    "split": {"title": "Where each dollar goes", "parts": [{"label": "The farmer", "value": 15, "text": "15¢", "on": "word"},
              {"label": "The store keeps", "value": 1.6, "text": "1.6¢"}]}}
   1-8 items (typical prices, labelled as an example in the narration: "a typical weekly shop"), 2-6 parts that add up
-  to the whole (cents of a dollar or percents; every share from the fact sheet). Make it the viewer's money.
+  to the whole (cents of a dollar or percents; every share from the fact sheet). The items must add up to the total
+  exactly as printed (use a last line such as "Everything else"); so must a receipt document's. Make it the viewer's money.
 SHEET (the maths on a spreadsheet: rows fill in, each formula is typed in the bar and the cells it uses light up):
   {"kind": "sheet", "title": "What the store keeps",
    "rows": [{"label": "Your weekly shop", "value": "$150", "on": "word"},
@@ -884,7 +886,11 @@ def choose_variety(out: dict, slug: str) -> None:
                 stops.append({"chapter": int(num(st["chapter"])), "level": min(1.0, max(0.0, num(st.get("level"), .5))),
                               "text": _badge_text(st.get("text"), 14)})
         if stops:
-            out["device"] = {"kind": dev["kind"], "label": _badge_text(dev.get("label"), 22).upper(), "stops": sorted(stops, key=lambda x: x["chapter"])}
+            kinds = sorted(variety.allowed_devices(out["format"], slug))   # one this format uses, and not the last episodes'
+            kind = _word(dev.get("kind"))
+            if kind not in kinds:
+                kind = kinds[variety._h(slug, "device") % len(kinds)]
+            out["device"] = {"kind": kind, "label": _badge_text(dev.get("label"), 22).upper(), "stops": sorted(stops, key=lambda x: x["chapter"])}
         else:
             out.pop("device", None)
     else:

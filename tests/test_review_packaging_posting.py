@@ -137,6 +137,7 @@ def test_a_failed_publish_can_be_posted_again_and_a_good_one_cannot(tmp_path, mo
     monkeypatch.delenv("POSTED_FILE", raising=False)
     monkeypatch.setattr(zernio_post, "youtube_account", lambda *a: {"id": "a", "displayName": "C"})
     monkeypatch.setattr(zernio_post, "upload", lambda *a: "url")
+    monkeypatch.setattr(zernio_post, "already_there", lambda *a: None)
     keys, ends = [], ["failed", "failed", "succeeded"]
     monkeypatch.setattr(zernio_post, "create_post", lambda key, body, idem: (keys.append(idem), ("p", "job"))[1])
     monkeypatch.setattr(zernio_post, "wait_for_job", lambda *a: ends.pop(0))

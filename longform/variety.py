@@ -165,6 +165,13 @@ def allowed(options: dict, key: str, slug: str = "") -> dict:
     return out or dict(options)
 
 
+def allowed_devices(fmt: str, slug: str = "") -> dict:
+    """The devices a format uses, without those of the last episodes (all of the format's if that would leave none)."""
+    own = {k: v for k, v in DEVICES.items() if k in (FORMATS.get(fmt) or {}).get("devices", DEVICES)}
+    fresh = set(allowed(DEVICES, "device", slug))
+    return {k: v for k, v in own.items() if k in fresh} or own
+
+
 def allowed_media(slug: str = "") -> dict:
     """Media not used by the last episode (the one before is fair game: a medium is a chapter, not the episode)."""
     last = set()
@@ -184,17 +191,17 @@ def outline_brief(slug: str = "") -> str:
     ex = allowed(INTRO_EXTRAS, "intro_type", slug)
     en = allowed(ENDINGS, "ending_type", slug)
     md = allowed_media(slug)
-    devs = allowed(DEVICES, "device", slug)
     return (
         "- The format (the container the story is told in, so no two episodes look like the same video with a new story "
         "in it; the recent ones used the others): choose the one that suits this story:\n"
         + "".join(f"  {k}: {v['pitch']}. Uses mostly {', '.join(v['graphics'])}"
-                  f"{'; scenes about ' + str(round(v['scene_share'] * 100)) + '% of the narration'}\n" for k, v in fm.items())
+                  f"{'; scenes about ' + str(round(v['scene_share'] * 100)) + '% of the narration'}; its device: {' or '.join(allowed_devices(k, slug))}\n" for k, v in fm.items())
         + "  The format's graphics and board items replace the default mix in the visuals section: use only what it lists "
           "(plus photos, notes and the chapter and title cards), and its share of 3D scenes.\n"
         + "- The device: one signature on-screen element that exists only in this episode, a small piece in a corner that "
-          "changes at every chapter and tells the story's running number or tension. Choose a kind: "
-        + "; ".join(f"{k} ({v})" for k, v in devs.items())
+          "changes at every chapter and tells the story's running number or tension. Choose one of the kinds "
+          "listed with the format you chose: "
+        + "; ".join(f"{k} ({v})" for k, v in DEVICES.items())
         + ". Give it a label and one stop per chapter: {\"kind\":\"meter\",\"label\":\"CASH LEFT\",\"stops\":"
           "[{\"chapter\":1,\"level\":0.9,\"text\":\"$4.1B\"}, ...]} where level is 0 to 1 (for a counter it only sets "
           "the size; for a clock it is the fraction of a full turn) and text is what is written on it (up to 12 characters, "

@@ -1,4 +1,5 @@
 """Faults found reviewing the narrator: cuts at the wrong word, stale takes, paying twice, the narration check."""
+import base64
 import os
 import subprocess
 import sys
@@ -56,30 +57,109 @@ def test_a_take_with_another_number_is_not_reused():
 
 # ---- paying
 
-def test_a_lost_reply_is_asked_for_once_more_only(monkeypatch):
+MP3 = b"x" * 5000
+
+
+def cut(mp3, words, pause):
+    wav = mp3.with_suffix(".wav")
+    write(wav, tone(4))
+    return wav, words
+
+
+def eleven(monkeypatch, post, history=None):
+    """ElevenLabs faked: post(...) per request; history: its items, or None for a key that may not read it."""
+    for k, v in (("TTS_PROVIDER", "elevenlabs"), ("ELEVENLABS_VOICE_ID", "v"), ("DELIVERY_TAGS", False)):
+        monkeypatch.setattr(voice, k, v)
     monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
-    post = mock.Mock(side_effect=voice.requests.ReadTimeout("read timed out"))
-    with mock.patch.object(voice.requests, "post", post), mock.patch.object(voice.time, "sleep"), pytest.raises(voice.TTSFatal):
-        voice.eleven_speech("Hello.", "v")
-    assert post.call_count == 2
-
-
-def test_a_chapter_paid_for_beat_by_beat_is_not_paid_for_again(tmp_path, monkeypatch):
-    ep = episode(tmp_path, monkeypatch, [["One two three.", "Four five six."]])
-    monkeypatch.setattr(voice, "TTS_PROVIDER", "elevenlabs")
-    monkeypatch.setattr(voice, "ELEVENLABS_VOICE_ID", "v")
-    monkeypatch.setattr(voice, "DELIVERY_TAGS", False)
+    monkeypatch.delenv("VOICE_NO_NEW", raising=False)
+    monkeypatch.setattr(voice.time, "sleep", lambda s: None)
     monkeypatch.setattr(voice, "eleven_remaining", lambda: None)
-    chapter = mock.Mock(side_effect=RuntimeError("no word times"))
-    speak = mock.Mock(side_effect=lambda text, wav, **kw: write(wav, tone(1)))
-    monkeypatch.setattr(voice, "voice_chapter", chapter)
-    monkeypatch.setattr(voice, "speak", speak)
+    monkeypatch.setattr(voice, "tighten", cut)
+    monkeypatch.setattr(voice, "speak", mock.Mock(side_effect=AssertionError("voiced beat by beat")))
+    sent = mock.Mock(side_effect=post)
+
+    def get(url, headers=None, timeout=None):
+        if "/audio" in url:
+            return mock.Mock(ok=True, status_code=200, content=MP3)
+        return mock.Mock(ok=history is not None, status_code=200, json=lambda: {} if history is None else {"history": history})
+    monkeypatch.setattr(voice.requests, "post", sent)
+    monkeypatch.setattr(voice.requests, "get", get)
+    return sent
+
+
+def answer(text, times=True):
+    n = [i for i, c in enumerate(text)]
+    al = {"characters": list(text), "character_start_times_seconds": [i * .1 for i in n]} if times else None
+    return mock.Mock(ok=True, status_code=200, json=lambda: {"audio_base64": base64.b64encode(MP3).decode(), "alignment": al})
+
+
+def lose(*a, **k):
+    raise voice.requests.ReadTimeout("read timed out")
+
+
+SAID = "One two three. Four five six."
+ITEM = {"history_item_id": "h", "text": SAID, "voice_id": "v", "model_id": voice.ELEVENLABS_MODEL}
+
+
+@pytest.mark.parametrize("lost", [lose, lambda *a, **k: mock.Mock(ok=False, status_code=504, text="", json=lambda: {}),
+                                  lambda *a, **k: mock.Mock(ok=True, status_code=200, json=lambda: {}),
+                                  mock.Mock(side_effect=voice.requests.ConnectionError("Connection aborted."))])
+def test_a_lost_answer_is_fetched_from_the_history_never_sent_again(tmp_path, monkeypatch, lost):
+    ep = episode(tmp_path, monkeypatch, [["One two three.", "Four five six."]])
+    times = {"alignment": {"characters": list(SAID), "character_start_times_seconds": [i * .1 for i in range(len(SAID))]}}
+    sent = eleven(monkeypatch, lost, [dict(ITEM, text="Something else."), dict(ITEM, alignments=times)])
+    timing = voice.voice_episode(ep)
+    assert sent.call_count == 1 and [w for w, _ in timing["c00b001"]["words"]] == ["Four", "five", "six."]
+
+
+def test_a_lost_answer_nobody_can_find_stops_and_is_looked_for_first_next_time(tmp_path, monkeypatch):
+    ep = episode(tmp_path, monkeypatch, [["One two three.", "Four five six."]])
+    sent = eleven(monkeypatch, lose, None)
+    with pytest.raises(voice.LostReply):
+        voice.voice_episode(ep)
+    with pytest.raises(voice.TTSFatal, match="History: read"):   # still can't tell: still not sent
+        voice.voice_episode(ep)
+    assert sent.call_count == 1
+    sent = eleven(monkeypatch, lambda *a, **k: answer(SAID), [])   # the history can be read and hasn't got it: never made
     voice.voice_episode(ep)
+    assert sent.call_count == 1
+
+
+def test_a_request_that_never_left_is_tried_again(monkeypatch):
+    replies = [voice.requests.ConnectionError("NewConnectionError: Failed to establish a new connection"), answer("Hello.")]
+    sent = eleven(monkeypatch, replies)
+    assert voice.eleven_speech("Hello.", "v")[1] == [("Hello.", 0.0)] and sent.call_count == 2
+
+
+def test_audio_without_word_times_is_kept_and_timed_by_ear(tmp_path, monkeypatch):
+    ep = episode(tmp_path, monkeypatch, [["One two three.", "Four five six."]])
+    sent = eleven(monkeypatch, lambda *a, **k: answer(SAID, times=False))
+    monkeypatch.setattr(voice_check, "word_times", mock.Mock(side_effect=RuntimeError("Whisper is down")))
+    with pytest.raises(voice.TTSFatal, match="paid for and kept"):
+        voice.voice_episode(ep)
+    monkeypatch.setenv("VOICE_NO_NEW", "1")   # a later run only times it
+    heard = [("One", .1), ("two", .5), ("3", 1.0), ("four,", 2.0), ("five", 2.4), ("six", 2.8)]
+    monkeypatch.setattr(voice_check, "word_times", lambda p: heard)
+    timing = voice.voice_episode(ep)
+    assert sent.call_count == 1 and [w for w, _ in timing["c00b001"]["words"]] == ["Four", "five", "six."]
+    take = voice.kept_take(ep.dir / "audio", "take-00", ["One two three.", "Four five six."], voice="v")
+    assert take[2][0] == "three." and .5 < take[2][1] < 2.0   # heard as a figure: placed between its neighbours
+
+
+def test_elevenlabs_is_never_voiced_beat_by_beat(tmp_path, monkeypatch):
+    ep = episode(tmp_path, monkeypatch, [["One two three."], ["Four five six."]])
+
+    def post(url, json=None, **k):
+        if json["text"].startswith("Four"):
+            return mock.Mock(ok=False, status_code=503, text="down", headers={}, json=lambda: {})
+        return answer(json["text"])
+    monkeypatch.setenv("CHAPTER_WORKERS", "1")
+    sent = eleven(monkeypatch, post)
+    with pytest.raises(voice.TTSFatal):
+        voice.voice_episode(ep)
+    sent = eleven(monkeypatch, lambda url, json=None, **k: answer(json["text"]))
     voice.voice_episode(ep)
-    assert (chapter.call_count, speak.call_count) == (1, 2)
-    monkeypatch.setattr(voice, "ELEVENLABS_SPEED", 1.1)   # but a changed setting is voiced again
-    voice.voice_episode(ep)
-    assert speak.call_count == 4
+    assert [c.kwargs["json"]["text"] for c in sent.call_args_list] == ["Four five six."]   # only the one not made
 
 
 # ---- delivery

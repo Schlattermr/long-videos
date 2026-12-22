@@ -27,9 +27,9 @@ NICHE = os.getenv("NICHE") or "business and money documentaries"
 BREAKOUT_SEARCHES = [q.strip() for q in (os.getenv("BREAKOUT_SEARCHES") or "business documentary").split(",") if q.strip()]
 TARGET_MINUTES = float(os.getenv("TARGET_MINUTES") or "14")   # spoken length of an episode (12-16 is the plan)
 # The narrator's pace, which sets how many words a script gets. Edge: Christopher at +15% is 163 a minute with Edge's own
-# pauses, 196 capped at MAX_PAUSE. ElevenLabs reads at a natural pace, slower: 160 is an estimate until a real episode
-# is timed (set WORDS_PER_MINUTE to the measured figure: episode minutes = words / this).
-WORDS_PER_MINUTE = int(os.getenv("WORDS_PER_MINUTE") or (160 if (os.getenv("TTS_PROVIDER") or "").strip().lower() == "elevenlabs" else 190))
+# pauses, 196 capped at MAX_PAUSE. ElevenLabs reads at a natural pace, slower: 167,
+# timed on finished episodes (episode minutes = words / this).
+WORDS_PER_MINUTE = int(os.getenv("WORDS_PER_MINUTE") or (167 if (os.getenv("TTS_PROVIDER") or "").strip().lower() == "elevenlabs" else 190))
 
 # Voice: edge (Microsoft's free read-aloud voices, the default) or elevenlabs (ElevenLabs' API, a far more
 # natural voice: needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID).
