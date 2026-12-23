@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {glass} from './Finish';
 import * as D from './Detail';
 import {chartTex, boardTex} from './Surfaces';
-import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, scrollTex, flat, glow, Bg, Fog, SKY} from './Sets';
+import {Sign, Light, Floor, Wall, Room, Chair, Tree, textTex, scrollTex, flat, glow, Bg, Fog, SKY, readable} from './Sets';
 import type {SetDef, V3} from './Sets';
 import {Concept} from './Concept';
 
@@ -99,7 +99,7 @@ const PressCamera: React.FC<{p: V3; r?: number; t: number; seed: number}> = ({p,
 const backdropTex = (text: string, bg: string) => {
 	const W = 1024, H = 512, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
 	const g = cv.getContext('2d')!; g.fillStyle = bg; g.fillRect(0, 0, W, H);
-	g.fillStyle = 'rgba(255,255,255,.85)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+	g.fillStyle = readable(bg, '#ffffff'); g.globalAlpha = .85; g.textAlign = 'center'; g.textBaseline = 'middle';
 	// the name repeated in rows, spaced by its own width so a long name never runs into the next
 	// (a fixed spacing overlapped 'FEDERAL TRADE COMMISSION' with itself)
 	let size = 30; g.font = `bold ${size}px Inter, sans-serif`;
@@ -238,13 +238,14 @@ const Newsroom: SetDef['C'] = ({o, t}) => {
 			<spotLight position={[0, 5.5, 4]} angle={.6} penumbra={.7} intensity={70} distance={14} castShadow />
 			{/* the key lights on the desk: the spot's beam lands in front of it, and whoever read the news was a dark shape */}
 			{[-1, 1].map((s) => <pointLight key={`key${s}`} position={[s * 1.7, 2.6, .1]} intensity={7} distance={6} color="#eef2ff" />)}
+			<pointLight position={[-2.3, 2.5, -1.1]} intensity={4} distance={4} color="#eef2ff" />   {/* (whoever presents at the wall, to the side of the desk) */}
 			<Floor c="#141a2c" kind="tile" />
 			{/* the video wall behind the desk: the headline, a chart, a city */}
 			<D.B s={[9, 4.2, .2]} p={[0, 2.1, -3.6]} c="#0a0d18" />
 			<Sign text={o.screen ?? 'BREAKING NEWS'} p={[0, 2.55, -3.48]} w={4.6} h={2.2} bg={o.accent ?? '#0f2a5a'} ink="#ffffff" />
 			<D.Screen p={[-3.4, 2.55, -3.48]} w={2.0} h={2.2} map={chartTex(4, true)} />
 			<D.Screen p={[3.4, 2.55, -3.48]} w={2.0} h={2.2} map={boardTex(['LIVE', 'NEW YORK', 'MARKETS', 'DEVELOPING'], '#ffffff', '#101a34')} />
-			<mesh position={[0, 1.22, -3.47]}><planeGeometry args={[8.8, .32]} /><meshBasicMaterial map={tick} toneMapped={false} /></mesh>
+			<mesh position={[0, 1.22, -3.47]}><planeGeometry args={[8.8, .32]} /><meshBasicMaterial map={tick} /></mesh>
 			{/* the anchor desk, curved, glowing along its edge */}
 			{[-1, 0, 1].map((k) => <group key={k} position={[k * 1.45, 0, -1.6 + Math.abs(k) * .35]} rotation={[0, -k * .35, 0]}>
 				<D.B s={[1.5, .78, .6]} p={[0, .39, 0]} c="#1b2442" rough={.3} />
@@ -317,6 +318,7 @@ const Interrogation: SetDef['C'] = ({o, t}) => {
 		</group>
 		{/* a soft light from the camera's side: whoever stands outside the lamp's cone was a black shape */}
 		<pointLight position={[.4, 2.4, 3]} intensity={13} distance={8} color="#c9d4ee" />
+		<pointLight position={[1.5, 2.3, -.8]} intensity={3.5} distance={3.6} color="#c9d4ee" />   {/* (it hardly reaches the door) */}
 		<D.B s={[1.6, .06, .9]} p={[0, .76, -.6]} c="#8a9099" rough={.35} />
 		{[-.75, .75].map((x) => [-1, -.2].map((z) => <D.Cy key={`${x}${z}`} r={.025} h={.74} p={[x, .37, z]} c="#5a606b" n={8} />))}
 		<D.SideChair p={[0, 0, -1.4]} c="#5a606b" />
