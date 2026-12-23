@@ -66,7 +66,7 @@ def _calc(node, cells: list):
 
 
 def _formula(text: str, cells: list, row: int) -> tuple:
-    """The result of a row's formula, (lowest, highest); raises when it can't be worked out."""
+    """The result of a row's formula, (lowest, highest, [the rows it uses, from 0]); raises when it can't be worked out."""
     f = str(text).lstrip("=").replace("$", "").replace("×", "*").replace("÷", "/").replace("−", "-").replace(",", ";").upper()
 
     def total(m):
@@ -81,11 +81,16 @@ def _formula(text: str, cells: list, row: int) -> tuple:
     if any(cells[n - 1] is None for n in used):
         raise ValueError("a cell it uses isn't a plain figure")
     lo, hi = _calc(ast.parse(f, mode="eval"), cells)
-    return lo, hi, [cells[n - 1] for n in used]
+    return lo, hi, sorted(n - 1 for n in used)
 
 
 _LOSS = re.compile(r"\b(?:loss|losses|lost|loses|losing|shortfall|short|gap|deficit|debt|drop|dropped|fall|fell|down|decline|cut|less|fewer|behind|"
                    r"owed|owes|burned|hole|difference)\b", re.I)
+
+
+_IN_SIZES = re.compile(r"\b(?:thousands?|millions?|billions?|trillions?|bn|mn|[kmbt])\b", re.I)
+_IN_SHARES = re.compile(r"%|¢|\b(?:percent|per cent|percentage|cents?|share|rate|margin|interest|tax|growth|commission|cut|off|discount|increase|"
+                        r"rise|change|fee)\b", re.I)
 
 
 def _round_spare(value, unit: float) -> float:
@@ -107,11 +112,13 @@ def _sheet(shot: dict) -> list:
         except (ValueError, SyntaxError, ZeroDivisionError, IndexError, RecursionError):
             continue
         a, b, unit, how = cells[k]
-        # the sign or size is sometimes in the label ("percent of visitors", "in millions"): then only the digits are judged
-        kinds = {c[3] for c in used} | {how}
+        # the sign or size of a figure printed without one is sometimes in its label or the title ("percent of visitors",
+        # "in millions"): then only the digits are judged. Said nowhere, it is a sum a thousand times out
+        kinds = {cells[u][3] for u in used} | {how}
+        bare = " ".join([str(shot.get("title") or "")] + [str(rows[u].get("label") or "") for u in used + [k] if not cells[u][3]])
         # (or the formula itself turns a share into a percent, "=B1/B2*100")
-        factors = [1.0] + ([100.0, .01] if len(kinds & {"%", "¢"}) != 1 or "" in kinds or re.search(r"[*/×÷]\s*100\b", str(r["formula"])) else []) \
-            + ([1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9] if "size" in kinds and "" in kinds else [])
+        factors = [1.0] + ([100.0, .01] if len(kinds & {"%", "¢"}) == 2 or ("" in kinds and _IN_SHARES.search(bare)) or re.search(r"[*/×÷]\s*100\b", str(r["formula"])) else []) \
+            + ([1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9] if "size" in kinds and "" in kinds and _IN_SIZES.search(bare) else [])
         if a >= 0 and _LOSS.search(str(r.get("label") or "")):   # "Loss  $4.3B" is shown without its minus
             factors += [-f for f in factors]
         spare = max(unit / 2, _round_spare(r.get("value"), unit))
@@ -121,12 +128,21 @@ def _sheet(shot: dict) -> list:
     return bad
 
 
+_SUBTOTAL = re.compile(r"\bsub[\s-]?total\b", re.I)
+_OFF = re.compile(r"\b(?:discount|coupon|refund|refunded|rebate|credit|savings|saved|less|minus|off)\b", re.I)
+
+
 def _adds_up(lines: list, total: dict, what: str) -> list:
-    """A receipt's printed lines against its total."""
+    """A receipt's printed lines against its total. A subtotal is not one more amount, and money off may be printed
+    without its minus."""
+    lines = [x for x in lines if not _SUBTOTAL.search(str(x.get("text") or ""))]
     amounts, tot = [figure(x.get("amount")) for x in lines], figure((total or {}).get("amount"))
     if not tot or not amounts or None in amounts or any((a[3] == "%") != (tot[3] == "%") for a in amounts):   # ("Tax  13%": not an amount to add)
         return []
     lo, hi = sum(a[0] for a in amounts), sum(a[1] for a in amounts)
+    off = [(-a[1], -a[0]) if a[0] > 0 and _OFF.search(str(x.get("text") or "")) else a[:2] for x, a in zip(lines, amounts)]
+    if sum(a[0] for a in off) <= tot[1] + tot[2] / 2 and sum(a[1] for a in off) >= tot[0] - tot[2] / 2:
+        return []
     short = hi < tot[0] - tot[2] / 2 and len(amounts) > 1   # (one line alone is an example from a longer receipt)
     if lo > tot[1] + tot[2] / 2 or short:
         return [f"{what}: the lines add up to about {(lo + hi) / 2:,.6g} but the total shows {total.get('amount')}"]
@@ -236,13 +252,21 @@ def check(ep: Episode) -> list:
                 b["shot"] = shots.fix_shot(dict(new, kind=b["shot"]["kind"]), cast, titles, ci)[0]
             except Exception as e:   # (its old sum is still wrong, so it is dropped below)
                 print(f"  sums check: the correction could not be used ({str(e)[:120]})", flush=True)
-    still = {id(b): why for _, _, b, why in wrong(sc)}
-    for ci, bi, b, why in bad:
-        if id(b) in still or shots.empty(b["shot"]):
-            b["shot"] = shots.fallback({"kind": "board"}, b.get("say", ""), cast)
-            done = "dropped"
-        else:
-            done = "corrected" if b["shot"] != was[id(b)] else "adds up now"
+    # dropped one at a time, then looked at again: a receipt prints on over several beats, so a beat dropped (or corrected)
+    # can leave the next one short of its lines, or right on its own
+    dropped = set()
+    def drop(b):   # noqa: E306
+        b["shot"] = shots.fallback({"kind": "board"}, b.get("say", ""), cast)
+        dropped.add(id(b))
+    for _, _, b, _ in bad:
+        if shots.empty(b["shot"]):
+            drop(b)
+    while left := [x for x in wrong(sc) if id(x[2]) not in dropped]:
+        if id(left[0][2]) not in was:   # (right until the beat before it changed)
+            bad.append(left[0])
+        drop(left[0][2])
+    for ci, bi, b, why in sorted(bad, key=lambda x: x[:2]):
+        done = "dropped" if id(b) in dropped else "corrected" if b["shot"] != was[id(b)] else "adds up now"
         report.append({"beat": beat_id(ci, bi, b), "wrong": why, "result": done})
         print(f"  sums check: {report[-1]['beat']} {done}: {'; '.join(why)}", flush=True)
     ep.save("script.json", sc)
