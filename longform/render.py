@@ -220,18 +220,21 @@ _NUMBER_WORDS = set("one two three four five six seven eight nine ten eleven twe
 
 
 def _in_number(words: list, k: int) -> bool:
-    """Whether a cut before words[k] would split a figure ("$4.5 | billion", "forty one | point three", "hundred | and ten")."""
+    """Whether a cut before words[k] would split a figure ("$4.5 | billion", "forty one | point three", "hundred | and ten",
+    "a | hundred") or a name ("Little | Rock")."""
     def num(w):
         return bool(re.search(r"\d", w)) or any(p in _NUMBER_WORDS for p in re.findall(r"[a-z]+", w.lower())[:1])
     a, b = words[k - 1], words[k]
     if re.search(r"[,.;:!?]$", a):
         return False
+    if a[:1].isupper() and b[:1].isupper() or (a.lower() == "a" and re.match(r"(?:hundred|thousand|million|billion|trillion|half|quarter)\b", b)):
+        return True
     return (num(a) and num(b)) or (a == "and" and num(b) and num(words[k - 2])) \
         or (b == "and" and num(a) and k + 1 < len(words) and num(words[k + 1]))
 
 
 def _chunks(text: str) -> list:
-    """A beat's narration as subtitle lines: sentences, long ones split every 12 words (sooner, not to split a figure)."""
+    """A beat's narration as subtitle lines: sentences, long ones split every 12 words (sooner, not to split a figure or a name)."""
     sents = []
     for s in re.split(r"(?<=[.!?])\s+", text):
         if sents and (_NOT_END.search(sents[-1]) or (_SHORT_FORM.search(sents[-1]) and re.match(r"[a-z\d]", s))):
