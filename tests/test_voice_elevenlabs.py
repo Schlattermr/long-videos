@@ -232,6 +232,7 @@ class ElevenLabsTests(unittest.TestCase):
     def test_elevenlabs_never_falls_back_to_another_voice(self):
         down = Calls(post=lambda t: Reply(503, {"detail": "down"}))
         with mock.patch.object(voice.requests, "post", down.post), \
+                mock.patch.object(voice, "eleven_history", return_value=(None, False)), \
                 mock.patch.dict(voice.PROVIDERS, {"edge": mock.Mock(side_effect=AssertionError("fell back to Edge"))}), \
                 self.assertRaises(RuntimeError):
             voice.speak("Hello there.", Path(tempfile.mkdtemp()) / "x.wav", voice="voiceX")

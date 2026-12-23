@@ -40,6 +40,22 @@ def test_a_refused_request_leaves_no_note_to_stop_the_next_run(tmp_path, monkeyp
     assert sent.call_count == 1
 
 
+@pytest.mark.parametrize("status", [500, 503])
+def test_an_error_after_the_audio_was_made_is_not_paid_for_twice(tmp_path, monkeypatch, status):
+    ep = episode(tmp_path, monkeypatch, [["One two three.", "Four five six."]])
+    no = type("R", (), {"ok": False, "status_code": status, "text": "no", "headers": {}, "json": lambda s: {}})()
+    times = {"alignment": {"characters": list(SAID), "character_start_times_seconds": [i * .1 for i in range(len(SAID))]}}
+    sent = eleven(monkeypatch, [no, answer(SAID)], [dict(ITEM, alignments=times)])
+    voice.voice_episode(ep)
+    assert sent.call_count == 1
+    for f in (ep.dir / "audio").glob("take-00.raw.*"):
+        f.unlink()
+    (ep.dir / "audio" / "timing.json").unlink()
+    sent = eleven(monkeypatch, [no, answer(SAID)], [])   # not made: sent again
+    voice.voice_episode(ep)
+    assert sent.call_count == 2
+
+
 # ---- sums
 
 def sheet(*rows):

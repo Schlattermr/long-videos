@@ -169,6 +169,12 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
                 except ValueError:
                     pass
         time.sleep(wait)
+        if last.startswith(("500 ", "503 ")):   # the voice may have been made all the same: looked for (free) before it is sent again
+            got, _ = eleven_history(text, voice, since)
+            if got:
+                with _used_lock:
+                    _used["characters"] += len(text)
+                return got
     raise RuntimeError(f"ElevenLabs failed after retries ({last})")
 
 
