@@ -47,6 +47,8 @@ GAP = {"upload.wikimedia.org": 2.0, "commons.wikimedia.org": 1.0, "api.openverse
 MAX_WAIT = 120    # longest we wait when a site asks us to slow down
 COOL_OFF = 900    # seconds a site that kept refusing is left alone (the other sources carry on)
 _cool = {}        # host -> until when
+_dropped = {}     # host -> requests in a row that got no answer at all
+_dead = set()     # picture URLs that turned out not to exist: asked for once a run
 _locks = defaultdict(threading.Lock)   # one request at a time per host, however many searches run at once
 
 
@@ -69,11 +71,16 @@ def _get_one(host, url, params, headers, tries, timeout):
             r = requests.get(url, params=params, headers=headers, timeout=timeout)
         except (requests.ConnectionError, requests.Timeout):
             if k or tries == 1:
+                _dropped[host] = _dropped.get(host, 0) + 1
+                if _dropped[host] >= 2:   # down or hanging: at a minute a request, a few dozen pictures would take hours
+                    _cool[host] = time.time() + COOL_OFF
+                    print(f"{host} doesn't answer; leaving it alone for {COOL_OFF // 60} minutes", flush=True)
                 raise
             time.sleep(3)   # one dropped connection isn't the end of a search: asked once more
             continue
         finally:
             _last[host] = time.time()
+        _dropped[host] = 0
         if r.status_code not in (429, 503):
             return r
         if k == tries - 1:
@@ -136,15 +143,18 @@ def sized(url: str, width: int = 0) -> str:
     ext = name.rsplit(".", 1)[-1].lower()
     if not w or ext not in ("jpg", "jpeg", "png", "gif", "webp", "tif", "tiff"):
         return url.split("?")[0]
-    thumb = f"lossy-page1-{w}px-{name}.jpg" if ext in ("tif", "tiff") else f"{w}px-{name}"
+    # (a name over 160 bytes is "thumbnail" in its thumbnails' names: MediaWiki's FileRepo::nameForThumb)
+    short = name if len(unquote(name).encode()) <= 160 else f"thumbnail.{name.rsplit('.', 1)[-1]}"
+    thumb = f"lossy-page1-{w}px-{short}.jpg" if ext in ("tif", "tiff") else f"{w}px-{short}"
     return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{a}/{ab}/{name}/{thumb}"
 
 
 def same_file(c: dict) -> str:
     """What identifies the picture itself: the Commons file name when it is one (Openverse and
-    Commons list the same file under different pages), else its page."""
+    Commons list the same file under different pages), else its page. A copy Commons calls "(cropped)" is the
+    picture it was cut from (one episode showed both)."""
     m = _WM.match(c.get("url") or "")
-    return ("commons:" + unquote(m.group(3)).lower()) if m else (c.get("landing") or c.get("url") or "")
+    return ("commons:" + re.sub(r"[ _]*\(cropped[^)]*\)", "", unquote(m.group(3)).lower())) if m else (c.get("landing") or c.get("url") or "")
 
 
 def openverse(query: str, licenses: str = SAFE, n: int = 8) -> list:
@@ -443,11 +453,15 @@ def download(c: dict, folder: Path) -> Path | None:
     out = folder / (hashlib.sha1(c["url"].encode()).hexdigest()[:16] + ".jpg")
     if out.exists():
         return out
-    err = ""
+    if c["url"] in _dead:
+        return None
+    err, gone = "", False
     urls = _smaller(url)
     for i, u in enumerate(urls):
         try:
+            gone = False
             r = _get(u, {}, {"User-Agent": UA})
+            gone = r.status_code in (400, 404, 410)
             if r.status_code in (400, 404, 500) and i < len(urls) - 1:   # wider than the original: a smaller one
                 continue
             r.raise_for_status()
@@ -461,8 +475,10 @@ def download(c: dict, folder: Path) -> Path | None:
             return out
         except Exception as e:
             err = str(e)[:120]
-            if "429" in err or "503" in err:
-                break   # still told to slow down after every wait: leave this picture
+            if _cool.get(u.split("/")[2], 0) > time.time():
+                break   # refused after every wait, or no answer: leave this picture
+    if gone:   # (even the original isn't there: Openverse still lists files that Commons has deleted or renamed)
+        _dead.add(c["url"])
     print(f"Couldn't download {url}: {err}", flush=True)
     return None
 
