@@ -16,6 +16,7 @@ from datetime import date, timedelta
 
 from .config import STATE
 
+LONG_S = 240   # an episode, not a Short (at most 3 minutes): one planned at 8 minutes can come out a little under
 DETAIL_VIDEOS = 8   # retention curves for the newest this many videos
 
 
@@ -143,7 +144,7 @@ def said_at(script: dict, seconds: float) -> str:
 
 def brief() -> str:
     """The channel's results as a few lines for a prompt ('' before there are any)."""
-    vids = [v for v in load().get("videos", []) if v.get("views") and (v.get("seconds", 0) >= 480 or not v.get("seconds"))]
+    vids = [v for v in load().get("videos", []) if v.get("views") and (v.get("seconds", 0) >= LONG_S or not v.get("seconds"))]
     if not vids:
         return ""
     def line(v):
@@ -185,7 +186,7 @@ def brief() -> str:
 def formats(vids: list | None = None) -> list:
     """[(title format, videos, average views)] for our own long videos, best first."""
     if vids is None:
-        vids = [v for v in load().get("videos", []) if v.get("views") and (v.get("seconds", 0) >= 480 or not v.get("seconds"))]
+        vids = [v for v in load().get("videos", []) if v.get("views") and (v.get("seconds", 0) >= LONG_S or not v.get("seconds"))]
     by: dict = {}
     names: dict = {}
     for v in vids:

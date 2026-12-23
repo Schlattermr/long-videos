@@ -35,6 +35,8 @@ def named_after(name: str, title: str, query: str) -> bool:
     import re
     toks = re.findall(r"[a-z0-9]+", _fold(title))
     asked = words(query)
+    if asked & {"headquarters", "office", "building"}:   # an organisation's named building is its headquarters
+        asked = asked | {"building", "tower", "center", "centre", "plaza", "house", "hall"}
     for i, t in enumerate(toks):
         if t == name and any(x in NAMED_AFTER and x not in asked for x in toks[i + 1:i + 4]):
             return True

@@ -163,7 +163,7 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
             if context and r.status_code in (400, 422) and re.search(r"previous_text|next_text", msg):
                 context = {}   # this model doesn't take them: the same request without
                 continue
-            if r.status_code in (502, 504):   # a gateway gave up waiting: the voice behind it may well have finished
+            if r.status_code == 408 or (r.status_code > 500 and r.status_code != 503):   # a gateway gave up waiting (502, 504, 524...): the voice behind it may well have finished
                 return lost(last)
             if r.status_code not in (429, 500, 503):
                 raise TTSFatal(f"ElevenLabs refused the request ({last})")
@@ -175,7 +175,9 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
         time.sleep(wait)
         if last.startswith(("500 ", "503 ")):   # the voice may have been made all the same: looked for (free) before it is sent again
             doubt = True
-            got, _ = eleven_history(text, voice, since)
+            got, readable = eleven_history(text, voice, since, waits=SOON)
+            if not (got or readable):   # can't tell whether it was made: nothing is sent again until the history can be read
+                return lost(last)
             if got:
                 with _used_lock:
                     _used["characters"] += len(text)
@@ -184,6 +186,7 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
 
 
 HISTORY_WAITS = (0, 15, 45, 90, 150)   # seconds before each look for a lost answer (a long chapter may still be being read)
+SOON = (0, 10, 20)   # ... and after a server error, when it was most likely never made
 
 
 def _never_sent(e: Exception) -> bool:
@@ -194,12 +197,13 @@ def _never_sent(e: Exception) -> bool:
 
 
 def eleven_history(text: str, voice: str, since: float, waits: tuple = (0,)) -> tuple:
-    """((mp3 bytes, [(word, start)]) or None, whether the history could be read): the audio ElevenLabs already made of
+    """((mp3 bytes, [(word, start)]) or None, whether the history could be read at the last look): the audio ElevenLabs already made of
     this text with this voice since a time. Reading the history costs nothing. The word times are [] when it has none."""
     head, readable = {"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, False
     voice = voice or ELEVENLABS_VOICE_ID
     for wait in waits:
         time.sleep(wait)
+        readable = False
         try:
             after = ""
             for _ in range(10):   # pages of 100, newest first
@@ -341,8 +345,9 @@ def edge_pitch(hz: int) -> str:
     return f"{'+' if hz >= 0 else '-'}{abs(int(hz))}Hz"
 
 
-def _beat_starts(beat_texts: list, words: list) -> list:
-    """Where each beat's first word is spoken: the script's words aligned to the service's."""
+def _beat_starts(beat_texts: list, words: list, seconds: float = 0) -> list:
+    """Where each beat's first word is spoken: the script's words aligned to the service's. seconds: the take's length,
+    shared by the beats after the last word the service timed."""
     import difflib
 
     script, owner = [], []
@@ -378,7 +383,7 @@ def _beat_starts(beat_texts: list, words: list) -> list:
                 last = starts[i]
     # A beat none of whose words were matched (a number read out differently, say) starts in proportion to the
     # text between its matched neighbours, so it still gets its share of the take rather than none at all.
-    end = words[-1][1] + 0.4 if words else 0.0
+    end = max(seconds, words[-1][1] + 0.4 if words else 0.0)
     i = 1
     while i < n:
         if starts[i] is not None:
@@ -400,7 +405,8 @@ def _beat_starts(beat_texts: list, words: list) -> list:
 
 def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
     """Shorten every silence in a take longer than max_pause to max_pause (half kept at each end, so
-    no breath or tail is clipped) and move the word times to match. Returns (wav, words)."""
+    no breath or tail is clipped) and move the word times to match; silence a stray sound the take stops in.
+    Returns (wav, words)."""
     import wave
 
     import numpy as np
@@ -415,6 +421,19 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
         return wav, words
     rms = np.sqrt((x[:n * hop].astype(np.float32).reshape(n, hop) ** 2).mean(axis=1)) / 32768
     quiet = rms < 10 ** (-42 / 20)
+    # A take can stop a moment into a sound that isn't in the script, after the pause that follows its last word (3 of 24
+    # ElevenLabs takes): a tick before the next chapter. It is silenced; the pause keeps its length.
+    k = n
+    while k > 0 and not quiet[k - 1]:
+        k -= 1
+    j = k
+    while j > 0 and quiet[j - 1]:
+        j -= 1
+    stray = 0 < n - k <= 10 and k - j >= 15   # (at most 0.1 s of sound, after at least 0.15 s of quiet)
+    if stray:
+        x = x.copy()
+        x[(k - 3) * hop:] = 0
+        quiet[k:] = True
     cuts, k = [], 0   # cuts: (time where a cut starts, seconds removed)
     while k < n:
         if not quiet[k]:
@@ -427,7 +446,7 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
         if b - a > max_pause and k > 0 and j < n:
             cuts.append((a + max_pause / 2, (b - a) - max_pause))
         k = j
-    if not cuts:
+    if not cuts and not stray:
         return wav, words
     out, pos = [], 0
     for at, gone in cuts:
@@ -524,9 +543,10 @@ def _said(text: str) -> str:
 
 def _voice_settings(voice: str, extra: str = "") -> str:
     """What makes a take sound the way it does, apart from its words and tags: a change here voices it again.
+    (RATE is Edge's alone; ElevenLabs takes are stamped with its default, as the ones already saved were.)
     extra: the chapter's own delivery (variety.tag_for), empty for the default one, so older takes are still theirs."""
     return hashlib.sha1(json.dumps([voice, TTS_PROVIDER, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY,
-                                    RATE] + ([extra] if extra else [])).encode()).hexdigest()[:16]
+                                    "+15%" if TTS_PROVIDER == "elevenlabs" else RATE] + ([extra] if extra else [])).encode()).hexdigest()[:16]
 
 
 def kept_take(folder: Path, name: str, texts: list, key: str = "", voice: str = "", extra: str = "") -> list:
@@ -544,7 +564,9 @@ def kept_take(folder: Path, name: str, texts: list, key: str = "", voice: str = 
     except (OSError, ValueError, TypeError):
         return []
     same_voice = saved.get("voice") in (None, _voice_settings(voice, extra))
-    if words and (saved.get("key") == key or (same_voice and _said(" ".join(texts)) == _said(" ".join(w for w, _ in words)))):
+    # (its script, or in takes saved without it the words timed, which can be spelled out: "five dollars" for "$5")
+    said = {_said(saved.get("text") or ""), _said(" ".join(w for w, _ in words))} - {""}
+    if words and (saved.get("key") == key or (same_voice and _said(" ".join(texts)) in said)):
         return words
     return []
 
@@ -620,7 +642,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
 
     def keep():   # what the service sent, on disk before anything else can fail
         raw.write_bytes(take.read_bytes())
-        meta.write_text(json.dumps(stamp | {"words": words} | ({} if words else {"text": " ".join(texts)})))
+        meta.write_text(json.dumps(stamp | {"words": words, "text": " ".join(texts)}))
         gone.unlink(missing_ok=True)
 
     def by_ear():
@@ -638,7 +660,9 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
             was = {}
         if was.get("voice") == stamp["voice"] and _said(was.get("text", "")) == _said(" ".join(texts)):
             print(f"  {name}: an earlier request's answer was lost; looking for its audio first", flush=True)
-            got, readable = eleven_history(was["text"], voice, was.get("since") or 0)
+            # (a run started again at once: the chapter may still be being read)
+            recent = time.time() - (was.get("since") or 0) < 600
+            got, readable = eleven_history(was["text"], voice, was.get("since") or 0, waits=HISTORY_WAITS if recent else (0,))
             if got:
                 take.write_bytes(got[0])
                 words = got[1]
@@ -687,7 +711,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
     take, words = tighten(mp3, words, pause)   # Edge's long gaps between sentences, cut down
     mp3.unlink(missing_ok=True)
     total = duration(take)
-    starts = _onsets(take, _beat_starts(texts, words), words=words) + [total]
+    starts = _onsets(take, _beat_starts(texts, words, total), words=words) + [total]
     beat_words = [[(w, round(t - starts[i] + (0.06 if i else 0), 3)) for w, t in words if starts[i] <= t + 1e-6 < starts[i + 1]]
                   for i in range(len(wavs))]
     lead = 0.06  # cut just before the word so its attack isn't clipped
