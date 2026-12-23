@@ -1284,7 +1284,7 @@ function buildSplit(b, i) {
        <div style="border-top:3px dashed ${INK};margin:16px 0 18px"></div>${rows}
        ${b.total ? `<div class="rt" style="opacity:0"><div style="border-top:3px dashed ${INK};margin:16px 0 12px"></div>
          <div style="display:flex;font:700 46px ${FONT}"><div style="flex:1">${esc(b.total.label)}</div><div>${esc(b.total.amount)}</div></div></div>` : ""}
-       <div style="font:500 20px Inter;color:#8a8275;margin-top:26px;text-align:center">Example shop, for illustration</div></div>`, view);
+       <div style="font:500 20px Inter;color:#8a8275;margin-top:26px;text-align:center">For illustration: not a real receipt</div></div>`, view);
   const RH = rc.offsetHeight;
   slapIn(rc, b.cut ? b.start - 5 : b.start + .05, (rnd(seat(i) + 4) - .5) * 2, seat(i) * 1.7 + 100);
   const ris = [...rc.querySelectorAll(".ri")], rt = rc.querySelector(".rt");

@@ -36,7 +36,7 @@ import time
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import footage, llm, segments, shots
+from . import footage, llm, segments, shots, sums
 from .config import SCENES, STATE
 from .episode import Episode, beat_id
 
@@ -477,7 +477,13 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
                     new.pop(f)
     if is_chapter_card({"shot": new}) != is_chapter_card(beat) or (kind != "scene" and shots.empty(new)) or new == old:
         return False   # (a chapter card's length depends on it being one: the timeline must not move)
+    off = {(c, i) for c, i, _, _ in sums.wrong(sc)}
     beat["shot"] = new
+    # the sums were checked before the render, and a repair must not undo that (one added a line "Your cruise spending $100"
+    # to a receipt of $65 and $35). A receipt prints on over several beats, so the whole script is looked at.
+    if {(c, i) for c, i, _, _ in sums.wrong(sc)} - off:
+        print(f"  visual repair: {bid}'s new version doesn't add up; not used", flush=True)
+        return False
     if media is not None:
         ep.save("media/index.json", media)
     ep.save("script.json", sc)

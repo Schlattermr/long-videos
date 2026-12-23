@@ -135,3 +135,21 @@ def test_a_failed_render_machine_does_not_stop_the_finish():
     import yaml
     job = yaml.safe_load(open(".github/workflows/make-episode.yml"))["jobs"]["finish"]
     assert job["if"] == "${{ !cancelled() && needs.prepare.outputs.go == 'true' && needs.render.result != 'skipped' }}"
+
+
+# ---- a visual repair keeps the sums right
+
+def test_a_repair_that_breaks_a_receipts_sum_is_not_used(tmp_path, monkeypatch):
+    from longform import visual_check
+    receipt = lambda items: {"kind": "split", "heading": "$100 OF SALES", "items": [{"text": t, "amount": a} for t, a in items],
+                             "total": {"label": "TOTAL", "amount": "$100"}, "split": None}
+    monkeypatch.setattr("longform.episode.EPISODES", tmp_path, raising=False)
+    ep = Episode("e")
+    good = [("Fares", "$65"), ("Spent on board", "$35")]
+    ep.save("script.json", {"title": "T", "chapters": [{"title": "C", "beats": [
+        {"id": "c00b000", "say": "One.", "shot": receipt(good)}, {"id": "c00b001", "say": "Two.", "shot": receipt(good)}]}]})
+    before = ep.load("script.json")
+    assert not visual_check._apply(ep, "c00b001", receipt([("Your cruise spending", "$100")]), {})   # printed under the two above it
+    assert not visual_check._apply(ep, "c00b000", receipt([("Fare", "$60"), ("Spent on board", "$35")]), {})
+    assert ep.load("script.json") == before
+    assert visual_check._apply(ep, "c00b001", dict(receipt(good), heading="$100 OF SALES, 2025"), {})
