@@ -2,6 +2,7 @@
 running each piece with real and odd inputs. The kit's own tests need Blender (pip install bpy) and are skipped without."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -357,3 +358,13 @@ def test_the_kit_claude_sees_offers_no_image_loading():
     from longform import cinema
     api = cinema._kit_api()
     assert "image_plane" not in api and "image=" not in api and "kit.sheet(" in api
+
+
+def test_the_3d_job_knows_the_past_episodes_looks():
+    """The job had only the private repository's skills/, so without state/episodes.json it worked out another look for the
+    episode than every other machine: the 3D shots came in different colours from the scenes around them."""
+    from pathlib import Path
+    job = (Path(__file__).parent.parent / ".github" / "workflows" / "cinema.yml").read_text()
+    private = job.split("path: private\n", 1)[1].split("- name:", 1)[0]
+    assert re.search(r"sparse-checkout: \|.*\n +skills\n +state\n", private)
+    assert "STATE_DIR: ${{ github.workspace }}/private/state" in job

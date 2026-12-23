@@ -108,7 +108,8 @@ def start(samples: int | None = None) -> bpy.types.Scene:
 
 def world(colour=(0.02, 0.022, 0.026), strength: float = 1.0, haze: float = 0.0, haze_colour=(1, 1, 1)):
     """The world: a dim background light (never pure black) and, with haze > 0, haze filling the
-    whole scene so light beams show as cones (0.005-0.03 reads; more greys the frame out)."""
+    whole scene so light beams show as cones (0.005-0.03 reads in a room, 0.001-0.004 in a street or landscape; more
+    greys the frame out)."""
     s = bpy.context.scene
     w = s.world or bpy.data.worlds.new("world")
     s.world = w

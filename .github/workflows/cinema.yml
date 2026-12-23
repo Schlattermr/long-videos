@@ -39,7 +39,9 @@ jobs:
           repository: ${{ github.repository }}-private
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
-          sparse-checkout: skills   # (the top-level files, settings.env among them, come too)
+          sparse-checkout: |   # state: the past episodes' looks, or the shots got other colours than the episode (the top-level files come too)
+            skills
+            state
       - name: Load the private settings
         run: grep -E '^[A-Z_][A-Z0-9_]*=' private/settings.env >> "$GITHUB_ENV" || true
       - uses: actions/download-artifact@v4
