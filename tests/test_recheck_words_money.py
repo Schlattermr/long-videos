@@ -126,3 +126,12 @@ def test_research_without_facts_is_asked_again_and_never_saved(tmp_path, monkeyp
             with pytest.raises(RuntimeError, match="without facts"):
                 write.research(ep)
             assert not ep.has("research.json")
+
+
+# ---- a render machine that fails
+
+def test_a_failed_render_machine_does_not_stop_the_finish():
+    """(its segments are rendered by the finish, and the video is held: test_review_answers.py)"""
+    import yaml
+    job = yaml.safe_load(open(".github/workflows/make-episode.yml"))["jobs"]["finish"]
+    assert job["if"] == "${{ !cancelled() && needs.prepare.outputs.go == 'true' && needs.render.result != 'skipped' }}"

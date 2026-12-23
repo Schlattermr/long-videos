@@ -323,9 +323,10 @@ jobs:
 
   finish:
     needs: [prepare, render, blender, blender-2, blender-3]
-    # !cancelled(): the 3D shots are optional (skipped or failed is fine), the render machines are not, and a run
-    # you cancel must not go on to publish and post
-    if: ${{ !cancelled() && needs.prepare.outputs.go == 'true' && needs.render.result == 'success' }}
+    # !cancelled(): the 3D shots are optional (skipped or failed is fine), and a run you cancel must not go on to publish
+    # and post. A render machine that failed doesn't throw away the others' work and the paid 3D shots: its segments are
+    # rendered here, and the video is held from YouTube, because that part has not been looked at (visual_check.hold).
+    if: ${{ !cancelled() && needs.prepare.outputs.go == 'true' && needs.render.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -360,6 +361,7 @@ jobs:
         run: |
           n=$(ls episodes/${{ needs.prepare.outputs.slug }}/segments/*.mp4 2>/dev/null | wc -l)
           echo "$n rendered segments downloaded"
+          [ "${{ needs.render.result }}" = success ] || echo "::warning::A render machine failed: its segments are rendered here, and the video is held for you to watch"
           [ "$n" -gt 0 ] || { echo "::error::No rendered segments found; refusing to re-render everything here"; find episodes -maxdepth 4 -type d; exit 1; }
       - name: Install
         run: |
