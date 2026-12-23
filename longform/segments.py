@@ -493,7 +493,7 @@ PANEL_ICONS = {
     "chart": ("percent", "growth", "rate", "year", "years", "quarter", "number", "numbers", "history", "trend"),
     "government": ("law", "laws", "court", "state", "regulation", "compliance", "government", "tax", "rules"),
     "building": ("company", "headquarters", "office", "corporate", "brand", "firm"),
-    "person": ("people", "person", "founder", "ceo", "worker", "workers", "employees", "family"),
+    "person": ("people", "person", "founder", "ceo", "worker", "workers", "employees", "family", "cfo", "chairman", "president", "chief", "executive"),
     "investor": ("investor", "investors", "shareholders", "stock", "shares", "wall"),
     "globe": ("world", "global", "countries", "country", "international", "china"),
     "box": ("product", "products", "package", "inventory", "supply", "goods"),
@@ -502,6 +502,18 @@ PANEL_ICONS = {
     "ticket": ("ticket", "coupon", "voucher", "pass", "reward", "rewards"),
 }
 SPARSE_TYPES = {"note", "strike", "stamp", "sticky"}
+
+
+ROLES = {"ceo", "cfo", "coo", "founder", "chairman", "chairwoman", "president", "chief", "executive", "officer"}
+
+
+def _no_photo_note(it: dict) -> str:
+    """What stands in for a photo that wasn't found: its caption, with the name when that is only a job ("CFO")."""
+    cap = str(it.get("caption") or it.get("fallback") or it.get("query") or "")
+    q = str(it.get("query") or "")
+    if re.findall(r"[a-z]+", cap.lower()) and set(re.findall(r"[a-z]+", cap.lower())) <= ROLES and re.fullmatch(r"[A-Z][\w.'-]*( [A-Z][\w.'-]*){1,3}", q):
+        return f"{q}, {cap}"
+    return cap
 
 
 def _panel_icon(text: str) -> str:
@@ -531,10 +543,11 @@ def _enrich_sparse(items: list, say: str, at: float) -> list:
         return items
     first = items[notes[0]]
     title = str(first["text"]).strip().rstrip(".")
-    sub = _sentence_with(say, title)
+    from .device import figures
+    sub = _sentence_with(figures(say), title)   # (the voice's "twenty twenty one" was written out on the card)
     if " ".join(sub.lower().split()).rstrip("….") == " ".join(title.lower().split()):
         sub = ""   # the note already is the whole line
-    panel = {"type": "panel", "title": title, "sub": sub, "icon": _panel_icon(f"{title} {say}"), "at": round(min(first["at"], at + .25), 3)}
+    panel = {"type": "panel", "title": title, "sub": sub, "icon": _panel_icon(f"{title} {title} {title} {say}"), "at": round(min(first["at"], at + .25), 3)}
     out = list(items)
     out[notes[0]] = panel
     return out
@@ -636,7 +649,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
             if q.get("type") == "photo":
                 m = media.get(f"{bid}:{i}")
                 if not m:   # no photo found: the caption (or the query) becomes a handwritten note
-                    q = {"type": "note", "text": it.get("caption") or it.get("fallback") or it.get("query", ""), "at": q["at"],
+                    q = {"type": "note", "text": _no_photo_note(it), "at": q["at"],
                          "_no_photo": True}
                 else:
                     name = f"photos/{Path(m['file']).name}"   # (its own name: another photo here is another segment to render)

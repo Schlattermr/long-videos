@@ -224,7 +224,7 @@ const Garage: SetDef['C'] = ({o, t}) => (
 		<D.Pendant p={[1.8, 3.4, -.6]} drop={.9} kind="dome" c="#2a2e38" light={4} />
 		<D.Extinguisher p={[-5.3, 0, -3.1]} r={Math.PI / 2} />
 		<D.Rug p={[0, .005, -.2]} w={3} d={2} c="#7a3a2e" border="#c9a24a" />
-		<Sign text={o.sign ?? 'EST. 1998'} p={[-2.6, 2.75, -3.37]} w={1.4} h={.45} bg={o.accent ?? '#1d4e89'} ink="#ffffff" />
+		<Sign text={o.sign ?? 'WORKSHOP'} p={[-2.6, 2.75, -3.37]} w={1.4} h={.45} bg={o.accent ?? '#1d4e89'} ink="#ffffff" />
 		<D.WallClock p={[3.6, 2.7, -3.38]} t={t} />
 	</group>
 );

@@ -261,6 +261,8 @@ const Office: SetDef['C'] = ({o, t}) => (
 	</group>
 );
 
+// (a screen or sign the script gives no words stays blank or generic, never a claim: a repair that took a screen's
+// words out left 'Q3 RESULTS' behind the Carnival episode's spring 2020 meeting)
 const Boardroom: SetDef['C'] = ({o}) => (
 	<group>
 		<Bg c={'#161a28'} />
@@ -272,7 +274,7 @@ const Boardroom: SetDef['C'] = ({o}) => (
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={x} p={[x, 0, -1.9]} />)}
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={-x} p={[x, 0, .1]} r={Math.PI} />)}
 		<Box s={[3.2, 1.7, .08]} p={[0, 2.3, -3.35]} c="#0d1020" />
-		<Sign text={o.screen ?? 'Q3 RESULTS'} p={[0, 2.3, -3.3]} w={3} h={1.55} bg="#0f1830" ink={o.accent ?? '#ffd23f'} />
+		<Sign text={o.screen ?? ''} p={[0, 2.3, -3.3]} w={3} h={1.55} bg="#0f1830" ink={o.accent ?? '#ffd23f'} />
 		{[-4, 4].map((x) => <D.Plant key={x} p={[x, 0, -2.8]} s={1.5} />)}
 		<group position={[0, 0, -3.15]}><D.Counter w={3.4} h={.75} d={.45} c="#3a2618" top="#2a1a10" /></group>
 		<D.Cy r={.07} r2={.06} h={.24} p={[-1.2, .87, -3.15]} c="#cfe3ef" />
@@ -845,7 +847,7 @@ const Keynote: SetDef['C'] = ({o}) => (
 		<D.Cy r={.008} h={.4} p={[2.6, 1.55, .25]} rot={[.4, 0, 0]} c="#111111" n={6} />
 		<D.Cy r={.035} r2={.03} h={.12} p={[2.75, 1.45, .3]} c="#cfe3ef" />
 		{[-3.4, 3.4].map((x) => <D.Plant key={x} p={[x, .3, .7]} s={1.3} />)}
-		<Sign text={o.screen ?? 'THE NEXT BIG THING'} p={[0, 2.6, -2.54]} w={6.6} h={3.3} bg={o.accent ?? '#101a3a'} ink="#ffffff" />
+		<Sign text={o.screen ?? ''} p={[0, 2.6, -2.54]} w={6.6} h={3.3} bg={o.accent ?? '#101a3a'} ink="#ffffff" />
 	</group>
 );
 
@@ -900,7 +902,7 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		{[-6.4, 6.4].map((x) => <D.Plant key={x} p={[x, 0, -2.4]} s={1.6} />)}
 		<group position={[5.8, 0, -.6]}><D.Bin /></group>
 		{[-1, 1].map((s) => <D.Cy key={`gp${s}`} r={.03} h={2.6} p={[3.2 + s * 1.05, 1.3, .16]} c="#3a3d45" n={8} />)}
-		<Sign text={o.sign ?? 'GATE 12  DELAYED'} p={[3.2, 2.3, .2]} w={2.4} h={.6} bg="#0d1020" ink={o.signColor ?? '#ffd23f'} />
+		<Sign text={o.sign ?? 'DEPARTURES'} p={[3.2, 2.3, .2]} w={2.4} h={.6} bg="#0d1020" ink={o.signColor ?? '#ffd23f'} />
 	</group>
 );
 

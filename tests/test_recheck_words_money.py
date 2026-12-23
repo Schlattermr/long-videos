@@ -153,3 +153,43 @@ def test_a_repair_that_breaks_a_receipts_sum_is_not_used(tmp_path, monkeypatch):
     assert not visual_check._apply(ep, "c00b000", receipt([("Fare", "$60"), ("Spent on board", "$35")]), {})
     assert ep.load("script.json") == before
     assert visual_check._apply(ep, "c00b001", dict(receipt(good), heading="$100 OF SALES, 2025"), {})
+
+
+# ---- what the test run's video showed
+
+def test_the_voices_numbers_are_figures_on_a_card():
+    from longform.device import figures
+    for said, shown in {
+        "Bernstein said the cash would last through twenty twenty one.": "Bernstein said the cash would last through 2021.",
+        "closes at seven hundred and seventy million dollars a month.": "closes at $770 million a month.",
+        "fall sixty point six percent in March": "fall 60.6% in March", "at eleven and a half percent.": "at 11.5%.",
+        "In twenty twenty, one company": "In 2020, one company", "about a hundred and ten dollars a barrel": "about $110 a barrel",
+        "On November twenty second": "On November twenty second", "the nineteen eighties": "the nineteen eighties",
+        "four dollars and fifty six cents": "$4.56", "two to three dollars": "two to three dollars", "one of two ships": "one of two ships",
+    }.items():
+        assert figures(said) == shown
+
+
+def test_a_missing_portrait_leaves_a_name_not_just_a_job():
+    from longform import segments
+    assert segments._no_photo_note({"query": "David Bernstein", "caption": "CFO"}) == "David Bernstein, CFO"
+    assert segments._no_photo_note({"query": "Carnival Panorama ship", "caption": "One that stayed"}) == "One that stayed"
+    card = segments._enrich_sparse([{"type": "note", "text": "David Bernstein, CFO", "at": 1}], "He said the cash would last through twenty twenty one.", 0)[0]
+    assert card["icon"] == "person" and card["sub"].endswith("2021.")
+
+
+def test_a_webp_photo_is_also_asked_for_under_its_png_thumbnail():
+    from longform import photos
+    urls = photos._smaller("https://upload.wikimedia.org/wikipedia/commons/thumb/e/ea/A.webp/1280px-A.webp")
+    assert urls[1].endswith("/1280px-A.webp.png") and urls[-1] == "https://upload.wikimedia.org/wikipedia/commons/e/ea/A.webp"
+    assert not any(u.endswith(".jpg.png") for u in photos._smaller("https://upload.wikimedia.org/wikipedia/commons/thumb/e/ea/A.jpg/1280px-A.jpg"))
+
+
+def test_a_thumbnail_photo_of_something_else_is_not_used(tmp_path, monkeypatch):
+    from longform import llm, package
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "image_block", lambda f: {"type": "text", "text": "x"})
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"pick": 1, "fits": False})
+    assert package._best_thumb_photo(["warship.jpg"], {"title": "T"}, {"photo_query": "cruise ship"}, {}) is None
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"pick": 2, "fits": True})
+    assert package._best_thumb_photo(["a.jpg", "b.jpg"], {"title": "T"}, {}, {}) == "b.jpg"

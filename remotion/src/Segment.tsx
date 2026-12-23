@@ -869,6 +869,9 @@ const stage = (shot: ShotSpec, t: number) => {
 		// a metre in front of it, its post stood across whoever was on it, episode 7's storefront)
 		const tall = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1) >= 1 && p.dx === undefined && p.dz === undefined && p.y === undefined;
 		let pos: [number, number] = p.pos ?? (mk ? (tall ? [mk[0] + (mk[0] > 0 ? -1 : 1) * 1.1, mk[1] - .2] : [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)]) : [0, 0]);
+		// a laptop at the desk of someone typing is under their hands (they sit off the desk's middle: it stood beside them, and they typed on air)
+		const typist = p.type === 'laptop' && p.at && p.dx === undefined && !p.pos ? actors.find((a) => a.mark === p.at && !a.walk && a.poses?.some(([, q]) => q === 'type')) : undefined;
+		if (typist) { pos = [spots[typist.id][0], pos[1]]; p = {...p, rot: p.rot ?? rots[typist.id] + Math.PI}; }   // (its screen to them, not to the camera)
 		// on whatever is under it (a desk, a table, the floor), not where the script guessed: never in the
 		// air, never sunk into the furniture. Up high (a shelf) as told. Something that belongs on a table
 		// (or that the script put at table height) and has none under it goes on the nearest one in reach,

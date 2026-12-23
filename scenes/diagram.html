@@ -1544,7 +1544,7 @@ function buildVersus(b, i) {
     UPDATES.push(t => { const u = clamp((t - b.verdict.at) / .22); sp.style.opacity = u > 0 ? .95 : 0; sp.style.transform = `rotate(-8deg) scale(${1 + 1.3 * (1 - ease(u))})`; });
     EV.push([b.verdict.at, W / 2, PY + PH / 2, 0]);   // both cards whole (pushed in, the title hid their headings)
   }
-  camera(b, view, EV, [(W - 2 * PW - GAP) / 2, PY, (W + 2 * PW + GAP) / 2, PY + PH], top);
+  camera(b, view, EV, [(W - 2 * PW - GAP) / 2, PY, (W + 2 * PW + GAP) / 2, PY + PH], top, .95);   // both cards whole all along (closer, the side not speaking lost its first letters off the edge)
 }
 
 // ---------------------------------------------------------------- scale: from one $100 bill to the pile that size

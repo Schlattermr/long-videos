@@ -200,8 +200,13 @@ _SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
 
 
 def _spoken(words: list) -> list:
+    """(number, index of its first word) of each amount said in words: see _spoken_spans."""
+    return [(v, i) for v, i, _ in _spoken_spans(words)]
+
+
+def _spoken_spans(words: list) -> list:
     """The amounts said in words ('twenty six point six billion', 'thirty four and a half billion') as
-    (number, index of its first word): the narration spells its figures out for the voice."""
+    (number, index of its first word, index after its last): the narration spells its figures out for the voice."""
     w = [re.sub(r"[^a-z0-9]", "", str(x).lower()) for x in words]   # ("billion." at the end of a sentence)
     out, i, last = [], 0, 0
     while i < len(w):
@@ -234,9 +239,55 @@ def _spoken(words: list) -> list:
         if not total and cur != int(cur) and last:   # '... thirty five billion ... down to twenty six point six'
             total, cur = cur * last, 0.0
         last = next((_SCALE[x] for x in reversed(w[start:j]) if x in _SCALE), last)
-        out.append((total + cur, start))
+        out.append((total + cur, start, max(j, start + 1)))
         i = max(j, i + 1)
     return out
+
+
+def figures(text: str) -> str:
+    """The narration's line as it is written on screen: 'seven hundred and seventy million dollars' -> '$770 million',
+    'twenty twenty one' -> '2021', 'sixty point six percent' -> '60.6%'. Small counts stay words."""
+    text = re.sub(r"\ba hundred(?= (?:and (?:" + "|".join([*_ONES, *_TENS]) + r")|thousand|million|billion|percent|dollars)\b)", "one hundred", str(text or ""), flags=re.I)
+    text = "".join(_figures(p) for p in re.split(r"([,.;:!?…]+(?:\s+|$))", text))
+    return re.sub(r"(\$\d+) and (\d\d) cents", r"\1.\2", text)
+
+
+def _two(w: list, i: int) -> tuple | None:
+    """A number from 10 to 99 said from w[i]: (value, index after it)."""
+    if i < len(w) and w[i] in _TENS:
+        if i + 1 < len(w) and 0 < _ONES.get(w[i + 1], 0) < 10:
+            return _TENS[w[i]] + _ONES[w[i + 1]], i + 2
+        return _TENS[w[i]], i + 1
+    return (_ONES[w[i]], i + 1) if i < len(w) and _ONES.get(w[i], 0) >= 10 else None
+
+
+_ORDINALS = set("first second third fourth fifth sixth seventh eighth ninth".split())
+
+
+def _figures(part: str) -> str:
+    raw = part.split(" ")
+    w = [re.sub(r"[^a-z0-9]", "", x.lower()) for x in raw]
+    out, i = [], 0
+    while i < len(raw):
+        two = _two(w, i + 1) if w[i] in ("nineteen", "twenty") else None
+        if two and (two[1] >= len(w) or w[two[1]] not in ("hundred", "point", "percent", "dollars", "cents", *_SCALE)):   # a year
+            out.append(str({"nineteen": 1900, "twenty": 2000}[w[i]] + two[0]))
+            i = two[1]
+            continue
+        v, a, b = next((s for s in _spoken_spans(w[i:]) if s[1] == 0), (None, 0, 0)) if w[i] in _ONES or w[i] in _TENS else (None, 0, 0)
+        unit = w[i + b] if v is not None and i + b < len(w) else ""
+        ranged = unit == "dollars" and i and w[i - 1] in ("to", "or")   # ("two to three dollars" stays whole)
+        if v is None or unit in _ORDINALS or unit.endswith("ies") or (v < 13 and v == int(v) and (ranged or unit not in ("percent", "dollars"))):
+            out.append(raw[i])
+            i += 1
+            continue
+        i += b
+        big = next((k for k in ("trillion", "billion", "million") if v >= _SCALE[k]), None)
+        n = f"{v / _SCALE[big]:.4g} {big}" if big else f"{v:,.10g}" if v >= 10000 or not 1900 <= v < 2100 else f"{v:g}"
+        n = f"${n}" if unit == "dollars" else f"{n}%" if unit == "percent" else n
+        i += unit in ("dollars", "percent")
+        out.append(n)
+    return " ".join(out)
 
 
 def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: dict, label: str = "") -> float:

@@ -412,8 +412,10 @@ def _smaller(url: str) -> list:
     m = re.match(r"(.*/)(lossy-page1-)?(\d+)px-([^/]+)$", url)
     if not m or "upload.wikimedia.org" not in url:
         return [url]
-    return [url] + [f"{m.group(1)}{m.group(2) or ''}{w}px-{m.group(4)}" for w in THUMB_WIDTHS if w < int(m.group(3))] \
-        + [m.group(1).replace("/thumb/", "/").rstrip("/")]
+    out = [url] + [f"{m.group(1)}{m.group(2) or ''}{w}px-{m.group(4)}" for w in THUMB_WIDTHS if w < int(m.group(3))]
+    if url.lower().endswith(".webp"):   # a WebP's thumbnails can be served as PNG, under the name with .png added
+        out = [x for u in out for x in (u, u + ".png")]
+    return out + [m.group(1).replace("/thumb/", "/").rstrip("/")]
 
 
 def _upright(im):

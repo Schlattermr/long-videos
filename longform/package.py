@@ -39,8 +39,9 @@ def chapters(ep: Episode) -> list:
     return out
 
 
-def _best_thumb_photo(files: list, sc: dict, th: dict):
-    """Claude (the cheap model) looks at the candidates and picks the one that works at thumbnail size."""
+def _best_thumb_photo(files: list, sc: dict, th: dict, names: dict):
+    """Claude (the cheap model) looks at the candidates and picks the one that works at thumbnail size; None if none of
+    them shows the subject (a warship was put on a cruise line's thumbnail)."""
     from . import llm
     if not llm.available():
         return files[0]
@@ -48,12 +49,16 @@ def _best_thumb_photo(files: list, sc: dict, th: dict):
     blocks = [{"type": "text", "text": f"Video title: {sc['title']}\nThumbnail words: {th.get('number', '')} {th.get('text', '')}"
                f" (they go on the {side} side, over a darkened part of the photo)."}]
     for i, f in enumerate(files, 1):
-        blocks += [{"type": "text", "text": f"Photo {i}"}, llm.image_block(f)]
+        blocks += [{"type": "text", "text": f"Photo {i}: {names.get(f, '')}"}, llm.image_block(f)]
     blocks.append({"type": "text", "text": "Which photo makes the best YouTube thumbnail for this video at phone size: the "
-                   "subject recognisable at a glance, strong contrast, the subject away from the text side? Reply with "
-                   'JSON {"pick": <number>}.'})
+                   "subject recognisable at a glance, strong contrast, the subject away from the text side? It must show "
+                   f"{th.get('photo_query') or sc['title']}, or at least the same kind of thing: a warship is not a cruise "
+                   "ship, another company's shop is not this one's. fits is false if none of them does. Reply with "
+                   'JSON {"pick": <number>, "fits": true|false}.'})
     try:
         ans = llm.ask_json("You choose photos for YouTube thumbnails.", blocks, light=True)
+        if not ans.get("fits", True):
+            return None
         return files[max(1, min(len(files), int(ans.get("pick", 1)))) - 1]
     except Exception as e:
         print(f"  thumbnail photo choice failed ({str(e)[:100]}); taking the first", flush=True)
@@ -65,13 +70,14 @@ MAX_RENDERED = 6   # thumbnail ideas rendered per episode (an image takes second
 
 def _photo_background(ep: Episode, sc: dict, th: dict):
     """A real photo for the idea; the credit its licence asks for goes in th["credit"]."""
-    files, credit = [], {}
+    files, credit, names = [], {}, {}
     for c in photos.search(th.get("photo_query") or sc["title"], n=4):
         f = photos.download(c, ep.dir / "media")
         if f:
             files.append(f)
+            names[f] = c.get("title", "")
             credit[f] = f"{photos.credit(c)}: {c['landing']}" if photos.needs_credit(c) else ""
-    pick = _best_thumb_photo(files, sc, th) if len(files) > 1 else (files[0] if files else None)
+    pick = _best_thumb_photo(files, sc, th, names) if files else None   # (one alone is looked at too)
     th["credit"] = credit.get(pick, "")
     return pick
 
