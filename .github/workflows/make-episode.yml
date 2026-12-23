@@ -16,7 +16,7 @@ on:
         description: "What the episode is about (blank = Claude picks a topic in the niche)"
         default: ""
       minutes:
-        description: "Target spoken length in minutes (12-16; 8+ allows mid-roll ads); blank = the TARGET_MINUTES variable, or 14"
+        description: "Target spoken length in minutes (8 or more, which allows mid-roll ads); blank = the TARGET_MINUTES variable, or 14"
         default: ""
       machines:
         description: "How many machines render at once (1-12)"
@@ -130,9 +130,12 @@ jobs:
         run: |
           FROM="${REUSE:-$(cat private/work/next 2>/dev/null || true)}"
           if [ -z "$FROM" ] || [ ! -d "private/takes/$FROM" ]; then echo "No earlier run to take 3D shots from"; exit 0; fi
+          # (a try that failed before its own 3D shots were made notes whose shots it had)
+          if [ -f "private/takes/$FROM/shots-from" ] && ! gh release view "shots-$FROM" -R "$PRIVATE" > /dev/null 2>&1; then FROM="$(cat "private/takes/$FROM/shots-from")"; fi
           for i in 1 2 3; do
             if gh release download "shots-$FROM" -R "$PRIVATE" -p shots.tar -D "$RUNNER_TEMP" --clobber 2> "$RUNNER_TEMP/shots.err"; then
               mkdir -p saved-shots && tar -xf "$RUNNER_TEMP/shots.tar" -C saved-shots
+              echo "$FROM" > saved-shots/shots-from
               echo "Found $(ls saved-shots/*/clip.mp4 | wc -l) finished 3D shots of $FROM"; exit 0
             fi
             if grep -qi "release not found\|no assets" "$RUNNER_TEMP/shots.err"; then echo "$FROM has no saved 3D shots"; exit 0; fi
@@ -159,6 +162,8 @@ jobs:
             echo "auto: this run is '$PART'"
           fi
           SLUG="$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}"
+          # this same run started again on a later (UTC) day: the name its takes were saved under
+          for d in private/takes/*-"${GITHUB_RUN_ID}"; do if [ -d "$d" ]; then SLUG="$(basename "$d")"; fi; done
           if [ "$PART" = "make" ] && [ -f private/work/next ]; then
             SLUG="$(cat private/work/next)"
             mkdir -p episodes && cp -r "private/work/$SLUG" "episodes/$SLUG"
@@ -183,7 +188,7 @@ jobs:
           elif [ -n "$REUSE" ]; then
             echo "::error::No saved takes for $REUSE in the private repository (takes/)"; exit 1
           elif [ "$PART" != "plan" ] && [ -d "private/takes/$SLUG" ]; then
-            # This same episode was started before (a re-run after a failure): its script and the chapters already voiced
+            # This same episode was started before (part = make again after a failure): its script and the chapters already voiced
             # are used again, so only a chapter ElevenLabs never read is paid for.
             mkdir -p "episodes/$SLUG" && cp -r "private/takes/$SLUG/." "episodes/$SLUG/"
             echo "Going on with $SLUG: its script and voice takes from the earlier attempt are used again"
@@ -240,6 +245,8 @@ jobs:
             cp ../"$D"/audio/*.raw.* "takes/$SLUG/audio/"
             # the audio tags the takes were voiced with (a reuse run then doesn't ask Claude for them again)
             if [ -f "../$D/audio/delivery.json" ]; then cp "../$D/audio/delivery.json" "takes/$SLUG/audio/"; fi
+            # whose saved 3D shots this run was given: under this new name there are none until its own Blender jobs finish
+            if [ -f ../saved-shots/shots-from ] && [ "$(cat ../saved-shots/shots-from)" != "$SLUG" ]; then cp ../saved-shots/shots-from "takes/$SLUG/"; fi
             ls -1d takes/*/ | sort | head -n -8 | xargs -r git rm -r -q
             git config user.name "github-actions[bot]"
             git config user.email "41898+github-actions[bot]@users.noreply.github.com"
@@ -424,8 +431,18 @@ jobs:
           # A draft: on a public repository only people with write access (you) can see it, so the
           # video stays private until it goes live on YouTube.
           EXTRA=$(ls "$D"/thumbnail-2.png "$D"/thumbnail-3.png "$D"/visual-check.jpg "$D"/visual-repairs.jpg 2>/dev/null || true)
-          gh release create "episode-$SLUG" "$D/episode.mp4" "$D/thumbnail.png" $EXTRA "$D/captions.srt" "$D/description.txt" "$D/script.md" "$D/meta.json" \
-            --draft --title "$TITLE" --notes-file notes.md
+          FILES=("$D/episode.mp4" "$D/thumbnail.png" $EXTRA "$D/captions.srt" "$D/description.txt" "$D/script.md" "$D/meta.json")
+          MADE=""
+          for i in 1 2 3; do   # one dropped upload must not lose the finished video; a draft it left half filled is filled up
+            if gh release view "episode-$SLUG" > /dev/null 2>&1; then
+              gh release upload "episode-$SLUG" "${FILES[@]}" --clobber && gh release edit "episode-$SLUG" --title "$TITLE" --notes-file notes.md && MADE=1
+            else
+              gh release create "episode-$SLUG" "${FILES[@]}" --draft --title "$TITLE" --notes-file notes.md && MADE=1
+            fi
+            [ -z "$MADE" ] || break
+            sleep $((i * 20))
+          done
+          [ -n "$MADE" ] || { echo "::error::Could not put the finished episode in a release"; exit 1; }
           # The episode history (for the next episode's topic, look and structure) goes to the
           # private repository, so titles aren't public before they air.
           cd private
@@ -486,7 +503,7 @@ jobs:
           fi
           [ "$RC" = 0 ] || exit "$RC"
           WHEN=$(python -c "import json;print(json.load(open('$EPISODE_DIR/zernio-post.json'))['scheduledFor'])")
-          if [ "$WHEN" = "now" ]; then WHEN="sent to YouTube right away."; else WHEN="scheduled for $WHEN. To stop it, cancel the post in Zernio's dashboard before then."; fi
+          if [ "$WHEN" = "now" ]; then WHEN="sent to YouTube right away."; else WHEN="scheduled for $WHEN. To stop it, cancel the post in Zernio's dashboard at least 20 minutes before then (Zernio uploads it a little early; after that it can only be stopped in YouTube Studio)."; fi
           { gh release view "episode-$SLUG" --json body -q .body; echo; echo "**YouTube (Zernio):** $WHEN"; } > notes2.md
           gh release edit "episode-$SLUG" --notes-file notes2.md
       # On a public repository, logged-in GitHub users can download a run's artifacts (here the
