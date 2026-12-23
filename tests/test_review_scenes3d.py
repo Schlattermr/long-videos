@@ -50,7 +50,7 @@ def renderer(tmp_path_factory):
     shutil.copytree(SRC, d / "src")
     (d / "node_modules").symlink_to(ROOT / "remotion" / "node_modules")
     f = d / "src" / "Segment.tsx"
-    f.write_text(f.read_text() + "\nexport {prepare, stage, cameraFor, place, layPapers, paperRect, aside, halfWide, beatSpots, fromBeat};\n")
+    f.write_text(f.read_text() + "\nexport {prepare, stage, cameraFor, place, layPapers, paperRect, aside, halfWide, beatSpots, fromBeat};\nexport {readable, groundAt, SETS} from './lowpoly/Sets';\n")
     out = d / "seg.cjs"
     subprocess.run([str(esbuild), str(f), "--bundle", "--platform=node", "--format=cjs", f"--outfile={out}", "--log-level=error",
                     "--external:@remotion/three", "--external:@react-three/fiber", "--external:remotion", "--external:react"], check=True, cwd=d)

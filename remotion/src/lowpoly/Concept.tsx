@@ -113,7 +113,7 @@ const Money: React.FC<{c: string; t: number}> = ({c, t}) => {
 		<group position={[0, 0, -2.6]}>
 			<group position={[0, 1.9, 0]} rotation={[0, t * .8, 0]}>
 				<mesh rotation={[Math.PI / 2, 0, 0]} material={neon('#e9c46a', .7)} castShadow><cylinderGeometry args={[.8, .8, .12, 40]} /></mesh>
-				{[1, -1].map((s) => <mesh key={s} position={[0, 0, s * .065]} rotation={[0, s > 0 ? 0 : Math.PI, 0]}><circleGeometry args={[.62, 40]} /><meshBasicMaterial map={face} toneMapped={false} /></mesh>)}
+				{[1, -1].map((s) => <mesh key={s} position={[0, 0, s * .065]} rotation={[0, s > 0 ? 0 : Math.PI, 0]}><circleGeometry args={[.62, 40]} /><meshBasicMaterial map={face} /></mesh>)}
 			</group>
 			{Array.from({length: 9}, (_, i) => { const h = .12 + (i % 4) * .1; return <mesh key={`p${i}`} position={[(i % 3 - 1) * .55, h / 2, (Math.floor(i / 3) - 1) * .45]} material={neon('#e9c46a', .45)}><cylinderGeometry args={[.22, .22, h, 20]} /></mesh>; })}   {/* stacks of coins standing on the floor */}
 			{coins.map((k, i) => { const f = (t * .5 + k.k) % 1; return <mesh key={i} position={[k.x, 3.4 - f * 3.2, k.z]} rotation={[f * 9, f * 5, 0]} material={neon('#e9c46a', .8)}><cylinderGeometry args={[.12, .12, .025, 16]} /></mesh>; })}
@@ -148,6 +148,8 @@ export const Concept: SetDef['C'] = ({o, t}) => {
 			<directionalLight position={[3, 5, 4]} intensity={1.0} color="#dfe8ff" castShadow />
 			{/* the idea lights the people from behind, a rim of its colour on them */}
 			<pointLight position={[0, 2.2, -2.2]} intensity={6} distance={9} color={c} />
+			{/* ... and a soft light from the camera's side their faces (they were black shapes) */}
+			<pointLight position={[0, 2.6, 4.5]} intensity={22} distance={9} color="#e6ecff" />
 			<Grid c={c} t={t} />
 			<Motif c={c} t={t} />
 			<Motes c={c} t={t} />
