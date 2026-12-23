@@ -966,7 +966,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             when = {n["id"]: n["at"] for n in nodes}
             if prev and prev.get("kind") == "flow":   # an arrow doesn't wait for a card that is already up
                 when.update({n["id"]: round(clk.start - 5, 3) for n in prev["nodes"] if any(x["id"] == n["id"] and x["label"] == n["label"] for x in nodes)})
-            links = [{"from": x["from"], "to": x["to"], "amount": num_or_none(x.get("amount")), "label": str(x.get("label") or ""),
+            links = [{"from": x["from"], "to": x["to"], "amount": num_or_none(x.get("amount")),
+                      "money": isinstance(x.get("amount"), str) and "$" in x["amount"], "label": str(x.get("label") or ""),
                       # a link never starts before both of its ends are on screen
                       "at": late(max(x["_at"], when.get(x["from"], 0) + .35, when.get(x["to"], 0) + .35), 1.6)}
                      for x in shot.get("links") or [] if x.get("from") in when and x.get("to") in when]
@@ -1133,6 +1134,17 @@ def _carry(b: dict, prev: dict | None, key: str, ident, start: float) -> None:
         b["cut"] = True
 
 
+def _stay(b: dict, prev: dict | None, key: str, ident, start: float, most: int = 99) -> int:
+    """After _carry: what the beat before had up and this one doesn't repeat stays up too, ahead of this beat's own (the
+    layout keeps its place, so it left a gap there when it vanished). Returns how many were put in front."""
+    if not prev or not b.get("cut"):
+        return 0
+    seen = {ident(x) for x in b.get(key) or []}
+    old = [dict(x, at=round(start - 5, 3)) for x in prev.get(key) or [] if ident(x) not in seen][:max(0, most - len(seen))]
+    b[key] = old + (b.get(key) or [])
+    return len(old)
+
+
 def _up(prev: dict | None, key: str, ident) -> set:
     """What the beat before already had on screen (by ident)."""
     return {ident(x) for x in (prev or {}).get(key) or []}
@@ -1172,8 +1184,10 @@ def _timeline_data(ep, bid, shot, b, clk, late, prev, files):
     b["events"] = [{"date": e["date"], "text": e["text"], "value": str(e.get("value") or ""), "at": late(e["_at"], 1.2)}
                    for e in shot.get("events") or []]
     _carry(b, prev, "events", lambda e: (e["date"], e["text"]), clk.start)
+    more = _stay(b, prev, "events", lambda e: (e["date"], e["text"]), clk.start)
     f = shot.get("focus")
-    if isinstance(f, int) and 0 <= f < len(b["events"]):
+    if isinstance(f, int) and 0 <= f < len(b["events"]) - more:
+        f += more
         b["focus"] = {"i": f, "at": late(max(clk.at({"at": .7}), b["events"][f]["at"] + .8), .8)}
         if b.get("cut") and prev.get("focus"):   # the ring already round this card stays round it
             was = prev["events"][prev["focus"]["i"]]
@@ -1234,6 +1248,11 @@ def _chart_data(ep, bid, shot, b, clk, late, prev, files):
     hl = shot.get("highlight")
     if isinstance(hl, int) and 0 <= hl < len(pts):
         b["highlight"] = {"i": hl, "at": late(max(clk.at({"at": .75}), pts[hl]["at"] + .6), .8)}
+    more = _stay(b, prev, "points", ident, clk.start)
+    for x in b["notes"]:
+        x["point"] += more
+    if b.get("highlight"):
+        b["highlight"]["i"] += more
 
 
 def _web_data(ep, bid, shot, b, clk, late, prev, files):
@@ -1263,6 +1282,10 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
         for x in b["strings"]:
             if (x["from"], x["to"]) in old:
                 x["at"] = round(clk.start - 5, 3)
+        _stay(b, prev, "nodes", lambda n: n["id"], clk.start, shots.MAX_PEOPLE)
+        ids = {n["id"] for n in b["nodes"]}
+        _stay(b, {"strings": [x for x in prev.get("strings") or [] if x["from"] in ids and x["to"] in ids]}, "strings",
+              lambda x: frozenset((x["from"], x["to"])), clk.start)
     if shot.get("center") in when:
         b["center"] = shot["center"]
 
@@ -1353,8 +1376,18 @@ def _split_data(ep, bid, shot, b, clk, late, prev, files):
     if prev and same_receipt(prev, b):   # the same receipt, a line further on: what's printed stays printed
         b["heading"] = prev.get("heading") or b["heading"]   # (a heading the next line words a little differently)
         ident = lambda x: (x["text"], x["amount"])
-        seen = {ident(x) for x in b["items"]}   # a line printed before and not repeated stays on the paper
-        b["items"] = [dict(x) for x in prev.get("items") or [] if ident(x) not in seen] + b["items"]
+        new = [x for x in b["items"] if ident(x) not in was]   # a line printed before stays on the paper, where it was printed
+        b["items"] = [dict(x) for x in prev.get("items") or []] + new
+        if not b.get("total") and prev.get("total") and not new:   # and so does its total, unless more lines print over it
+            b["total"] = dict(prev["total"])
+        old, now = prev.get("split"), b.get("split")
+        if old and not now:   # the dollar already divided up stays divided up
+            b["split"] = copy.deepcopy(old)
+        elif old and now["title"] == old["title"]:   # the shares this beat adds to it join the ones there
+            more = [dict(x) for x in old["parts"] if (x["label"], x["value"]) not in {(y["label"], y["value"]) for y in now["parts"]}]
+            both = more + now["parts"]
+            if len(both) <= shots.MAX_PARTS and all(re.search(r"[%¢]", x["text"]) for x in both) and sum(x["value"] for x in both) <= 100.5:
+                now["parts"] = both
         _carry(b, prev, "items", ident, clk.start)
         up = clk.start - 5
         if b.get("total") and prev.get("total") and (prev["total"]["label"], prev["total"]["amount"]) == (b["total"]["label"], b["total"]["amount"]):
@@ -1433,13 +1466,17 @@ def _scale_data(ep, bid, shot, b, clk, late, prev, files):
         return
     v = float(am["value"])
     rungs = [r for r in SCALE_RUNGS if r[2] <= v] or SCALE_RUNGS[:1]
-    t0, t1 = clk.start + .3, max(clk.start + 1.5, clk.end - 2.6)
+    t0, t1 = clk.start + .3, min(max(clk.start + 1.5, clk.end - 2.6), max(clk.start + .3, clk.end - 1.7))   # (a short beat still gets to the amount)
     step = (t1 - t0) / max(1, len(rungs) - 1) if len(rungs) > 1 else 0
     b["rungs"] = [{"label": r[0], "icon": r[1], "value": r[2], "at": round(t0 + k * min(step, 1.6), 3)} for k, r in enumerate(rungs)]
     top = rungs[-1]
     count = v / top[2]
     b["amount"] = {"value": v, "text": am.get("text") or "", "label": am.get("label") or "", "unit": top[0], "icon": top[1],
                    "count": round(count, 1 if count < 10 else 0), "at": round(max(b["rungs"][-1]["at"] + 1.0, late(am["_at"], 2.0)), 3)}
+    if prev and (prev.get("amount") or {}).get("value") == v:   # the same pile, still up: not climbed to again
+        b["cut"] = True
+        for x in b["rungs"] + [b["amount"]]:
+            x["at"] = round(clk.start - 5, 3)
 
 
 def _blueprint_data(ep, bid, shot, b, clk, late, prev, files):
@@ -1534,14 +1571,7 @@ GRAPHIC_DATA = {"thread": _thread_data, "broadcast": _broadcast_data, "desktop":
 
 def num_or_none(v):
     """A number from 27, "27", "$27", "1.5B" (for a link's thickness), or None."""
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return v
-    m = re.search(r"-?\d[\d,]*\.?\d*", str(v or ""))
-    if not m:
-        return None
-    x = float(m.group(0).replace(",", ""))
-    unit = str(v)[m.end():].strip()[:1].upper()
-    return x * {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}.get(unit, 1)
+    return shots._amount(v)   # (read by its first letter, "12 thousand" was 12 trillion and "$20 back" 20 billion)
 
 
 def _wrap(v: float) -> float:

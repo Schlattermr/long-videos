@@ -85,6 +85,33 @@ def country(name: str) -> str | None:
     return hit if hit in countries() else None
 
 
+@lru_cache(maxsize=None)
+def _states() -> dict:
+    """{a US state's or a Canadian province's name: {lat, lon, country}}: the middle of its towns."""
+    out = {}
+    for s in {v.replace("_", " ") for v in STATES.values()} - {"washington", "district of columbia"}:   # (Washington: the city)
+        towns = [h for hits in _places().values() for h in hits if norm(h[1]) == s and h[0] in ("United States of America", "Canada")]
+        if towns and s not in {norm(k) for k in ("New York", "Quebec")}:   # (those two are the city of that name)
+            out[s] = {"lat": round(sum(h[2] for h in towns) / len(towns), 3), "lon": round(sum(h[3] for h in towns) / len(towns), 3), "country": towns[0][0]}
+    return out
+
+
+def _state(n: str, within: str) -> dict | None:
+    """A state given as a place: itself, never a town of that name elsewhere ("Florida" was pinned in Uruguay, "Montana" in
+    Bulgaria). "Georgia" is the country unless it is said to be in the US."""
+    hit = _states().get(n)
+    return hit if hit and (country(within) == hit["country"] if within else not country(n)) else None
+
+
+def near(name: str, area: str = "") -> dict | None:
+    """place, for the town a site is near: in the state or country the site is in when there is one of that name there
+    ("near Portland", in Maine). A town over the border is fine for a site in a country (the Strait of Hormuz, near
+    Dubai), but a site in a US state is not near a Paris in France."""
+    hit = place(name, area) or place(name)
+    home = _states().get(STATES.get(norm(area), norm(area)).replace("_", " "))
+    return None if hit and home and hit["country"] != home["country"] else hit
+
+
 def place(name: str, within: str = "") -> dict | None:
     """{lat, lon, country} for a city or town, or None. The biggest place of that name; within (a
     country or a state/region) narrows it, and when nothing of that name is there it is None,
@@ -93,6 +120,9 @@ def place(name: str, within: str = "") -> dict | None:
     n = norm(name)
     if not n:
         return None
+    state = _state(n, within)
+    if state:
+        return state
     if "," in str(name) and not within and n not in _places():   # "Orlando, Florida" (but "Washington, D.C." is a name)
         first, rest = [x.strip() for x in str(name).split(",", 1)]
         return place(first, rest)

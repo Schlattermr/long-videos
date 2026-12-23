@@ -687,7 +687,7 @@ def _fix_map(shot: dict, notes: list) -> dict:
             where = {"lat": float(lat), "lon": float(lon)}
         else:
             where = geo.place(name, _short(p.get("in") or p.get("country"), 60)) or \
-                (geo.place(_short(p.get("near"), 60)) if p.get("near") else None)
+                (geo.near(_short(p.get("near"), 60), _short(p.get("in") or p.get("country"), 60)) if p.get("near") else None)
         if not where:
             notes.append(f"map: {name!r} not found (give \"near\": a city, or lat/lon)")
             continue
@@ -1111,6 +1111,31 @@ def _dollars(v, text):
     return n
 
 
+_PRINTED = re.compile(r"\D{0,8}?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?: ?(?:thousand|million|billion|trillion|[KMBT]\b)|[%¢])?", re.I)
+
+
+def _printed(v, n: int) -> str:
+    """An amount as it is printed, in about n characters: a long one is written shorter ("$12.5 billion": "$12.5B") or loses
+    the words after it, but its figure is never cut, which made it another amount ("$12.5", or "$1,234,567.89" as
+    "$1,234,567.8")."""
+    s = " ".join(str(v if isinstance(v, (str, int, float)) and not isinstance(v, bool) else "").split())
+    if len(s) > n:
+        s = re.sub(r"(?<=\d) ?(thousand|million|billion|trillion)\b", lambda m: {"th": "K", "mi": "M", "bi": "B", "tr": "T"}[m[1][:2].lower()], s, flags=re.I)
+    if len(s) <= n:
+        return s
+    cut, fig = _short(s, n), _PRINTED.match(s)
+    if not fig:
+        return cut
+    got = _PRINTED.match(cut)
+    return cut if got and got.group(0) == fig.group(0) else fig.group(0) if len(fig.group(0)) <= 24 else ""
+
+
+def _quoted(v, n: int) -> str:
+    """Words quoted from a source, at most n characters; cut, they say so ("…"): they are shown as word for word."""
+    s = _short(v, 10 ** 6)
+    return s if len(s) <= n else _short(s, n - 1) + "…"
+
+
 def _timing(src: dict, out: dict) -> dict:
     for key in ("on", "at"):
         if key in src:
@@ -1285,8 +1310,8 @@ def _fix_stack(shot: dict, notes: list) -> dict:
             notes.append(f"stack: more than {MAX_STACKS} stacks")
             break
         st = {"label": label, "value": v}
-        if _short(x.get("text"), 24):
-            st["text"] = _short(x.get("text"), 24)
+        if _printed(x.get("text"), 24):
+            st["text"] = _printed(x.get("text"), 24)
         stacks.append(_timing(x, st))
     out["stacks"] = stacks
     return out
@@ -1318,8 +1343,8 @@ def _fix_document(shot: dict, notes: list) -> dict:
             notes.append(f"document: more than {MAX_LINES} lines")
             break
         row = {"text": text}
-        if _short(ln.get("amount"), 18):
-            row["amount"] = _short(ln.get("amount"), 18)
+        if _printed(ln.get("amount"), 18):
+            row["amount"] = _printed(ln.get("amount"), 18)
         mark = str(ln.get("mark") or "").lower()
         if mark in ("highlight", "redact"):
             row["mark"] = mark
@@ -1332,8 +1357,8 @@ def _fix_document(shot: dict, notes: list) -> dict:
     # the bottom line: the items add up to it, and it lands big at the end
     tot = shot.get("total")
     tot = {"amount": tot} if isinstance(tot, (str, int, float)) and not isinstance(tot, bool) else tot
-    if isinstance(tot, dict) and _short(tot.get("amount"), 18):
-        out["total"] = _timing(tot, {"label": _short(tot.get("label"), 24) or "TOTAL", "amount": _short(tot.get("amount"), 18)})
+    if isinstance(tot, dict) and _printed(tot.get("amount"), 18):
+        out["total"] = _timing(tot, {"label": _short(tot.get("label"), 24) or "TOTAL", "amount": _printed(tot.get("amount"), 18)})
     stamp = shot["stamp"].get("text") if isinstance(shot.get("stamp"), dict) else shot.get("stamp")
     if _short(stamp, 18):
         out["stamp"] = _short(stamp, 18).upper()
@@ -1351,17 +1376,17 @@ def _fix_split(shot: dict, notes: list) -> dict:
     items = []
     for x in _list(shot.get("items")):
         x = {"text": x[0], "amount": x[1]} if isinstance(x, (list, tuple)) and len(x) >= 2 else x   # ["Cereal", "$4.99"]
-        if not isinstance(x, dict) or not _short(x.get("text"), 30) or not _short(x.get("amount"), 12):
+        if not isinstance(x, dict) or not _short(x.get("text"), 30) or not _printed(x.get("amount"), 12):
             continue
         if len(items) >= MAX_RECEIPT:
             notes.append(f"split: more than {MAX_RECEIPT} items")
             break
-        items.append(_timing(x, {"text": _short(x.get("text"), 30), "amount": _short(x.get("amount"), 12)}))
+        items.append(_timing(x, {"text": _short(x.get("text"), 30), "amount": _printed(x.get("amount"), 12)}))
     out["items"] = items
     tot = shot.get("total")
     tot = {"amount": tot} if isinstance(tot, (str, int, float)) and not isinstance(tot, bool) else tot
-    if isinstance(tot, dict) and _short(tot.get("amount"), 14):
-        out["total"] = _timing(tot, {"label": _short(tot.get("label"), 16) or "TOTAL", "amount": _short(tot.get("amount"), 14)})
+    if isinstance(tot, dict) and _printed(tot.get("amount"), 14):
+        out["total"] = _timing(tot, {"label": _short(tot.get("label"), 16) or "TOTAL", "amount": _printed(tot.get("amount"), 14)})
     sp = shot.get("split") if isinstance(shot.get("split"), dict) else {"parts": shot.get("parts")}
     parts = []
     for x in _dicts(sp.get("parts")):
@@ -1372,8 +1397,10 @@ def _fix_split(shot: dict, notes: list) -> dict:
         if len(parts) >= MAX_PARTS:
             notes.append(f"split: more than {MAX_PARTS} parts")
             break
+        text = _printed(x.get("text"), 14) or (_printed(x["value"], 14) if isinstance(x.get("value"), str) else "")
+        if re.search(r"[%¢]", text) and _amount(text) and abs(v * 100 / _amount(text) - 1) < .02:
+            v = round(v * 100, 4)   # (.15 beside "15¢" is 15 of the 100: drawn as it was, the bar was all but empty)
         part = {"label": _short(x.get("label"), 32), "value": v}
-        text = _short(x.get("text"), 14) or (_short(x["value"], 14) if isinstance(x.get("value"), str) else "")
         if text:   # ("15¢" written as the value is how it is shown)
             part["text"] = text
         parts.append(_timing(x, part))
@@ -1390,13 +1417,13 @@ def _fix_sheet(shot: dict, notes: list) -> dict:
     out = _title(shot, {"kind": "sheet"})
     rows = []
     for x in _dicts(shot.get("rows")):
-        if not _short(x.get("label"), 48) or not _short(x.get("value"), 18):
+        if not _short(x.get("label"), 48) or not _printed(x.get("value"), 18):
             notes.append(f"sheet: row {x!r} needs a label and a value")
             continue
         if len(rows) >= MAX_ROWS:
             notes.append(f"sheet: more than {MAX_ROWS} rows")
             break
-        row = {"label": _short(x.get("label"), 48), "value": _short(x.get("value"), 18)}
+        row = {"label": _short(x.get("label"), 48), "value": _printed(x.get("value"), 18)}
         f = _short(x.get("formula"), 40)
         if f:
             row["formula"] = f if f.startswith("=") else "=" + f
@@ -1416,7 +1443,7 @@ def _fix_headlines(shot: dict, notes: list) -> dict:
     out = _title(shot, {"kind": "headlines"})
     items = []
     for x in _dicts(shot.get("items")):
-        text = _short(x.get("text") or x.get("headline"), 110)
+        text = _quoted(x.get("text") or x.get("headline"), 110)
         if not text or not _short(x.get("outlet"), 40):
             notes.append(f"headlines: {x!r} needs the outlet and the headline")
             continue
@@ -1443,13 +1470,13 @@ def _fix_fineprint(shot: dict, notes: list) -> dict:
     src = _texts(shot.get("lines")) or ([shot["clause"]] if shot.get("clause") else [])
     for x in src:
         x = {"text": x} if isinstance(x, str) else dict(x) if isinstance(x, dict) else {}
-        text = _short(x.get("text"), 220)
+        text = _quoted(x.get("text"), 220)
         if not text:
             continue
         if len(lines) >= MAX_FINE:
             break
         ln = {"text": text}
-        if x.get("clause") or x.get("mark") in ("clause", "highlight") or text == _short(shot.get("clause"), 220):
+        if x.get("clause") or x.get("mark") in ("clause", "highlight") or text == _quoted(shot.get("clause"), 220):
             ln["clause"] = True
         lines.append(_timing(x, ln))
     marked = [ln for ln in lines if ln.get("clause")]
@@ -1500,7 +1527,7 @@ def _fix_scale(shot: dict, notes: list) -> dict:
         if v is None or v < 1000:
             notes.append(f"scale: {x.get('value')!r} needs to be a dollar amount of at least $1,000")
             continue
-        a = {"value": v, "text": _short(x.get("text"), 18) or "", "label": _short(x.get("label"), 50) or ""}
+        a = {"value": v, "text": _printed(x.get("text"), 18), "label": _short(x.get("label"), 50) or ""}
         am.append(_timing(x, a))
         break
     out["amounts"] = am
