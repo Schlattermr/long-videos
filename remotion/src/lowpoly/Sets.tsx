@@ -79,8 +79,16 @@ export const Tree: React.FC<{p: V3; s?: number; c?: string}> = ({p, s = 1, c = '
 		<mesh position={[-.18, 1.25, -.08]} material={flat(c)} castShadow><icosahedronGeometry args={[.3, 2]} /></mesh>
 	</group>
 );
+// Words in a colour that all but vanishes on their background (a yellow brand colour behind white or yellow words)
+// are written in white or near black instead.
+const light = (c: string) => { const k = new THREE.Color(c); return .2126 * k.r + .7152 * k.g + .0722 * k.b + .05; };
+export const readable = (bg: string, ink: string) => {
+	const ratio = (a: string) => Math.max(light(a), light(bg)) / Math.min(light(a), light(bg));
+	return ratio(ink) >= 2.5 ? ink : ratio('#ffffff') > ratio('#14161c') ? '#ffffff' : '#14161c';
+};
 const texCache = new Map<string, THREE.Texture>();
 export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200, font = 'Anton') => {
+	ink = readable(bg, ink);
 	const k = [text, bg, ink, w, h, font].join('|');
 	if (texCache.has(k)) return texCache.get(k)!;
 	const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -108,7 +116,7 @@ export const scrollTex = (base: THREE.Texture, at: number) => {
 };
 export const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: string; ink: string; on?: number}> = ({text, p, w, h, bg, ink, on = 1}) => (
 	<mesh position={p}><planeGeometry args={[w, h]} />
-		<meshBasicMaterial map={textTex(text, bg, ink, 1024, Math.round(1024 * h / w))} color={new THREE.Color(on, on, on)} toneMapped={false} /></mesh>
+		<meshBasicMaterial map={textTex(text, bg, ink, 1024, Math.round(1024 * h / w))} color={new THREE.Color(on, on, on)} /></mesh>
 );
 export const SKY: Record<string, string> = {day: '#a9d3f0', dusk: '#f2a65a', night: '#141a33', evening: '#3a2a4a'};
 // warm: a room indoors. At night a room is lit by its own lamps, not the moon: it keeps nearly its day
@@ -225,7 +233,7 @@ const viewTex = (time: string, w: number, h: number, sd: number) => {
 	const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; views.set(k, t); return t;
 };
 export const WindowView: React.FC<{w: number; h: number; p: V3; time?: string; seed?: number}> = ({w, h, p, time = 'dusk', seed: sd = 1}) => (
-	<mesh position={p}><planeGeometry args={[w, h]} /><meshBasicMaterial map={viewTex(time, w, h, sd)} toneMapped={false} /></mesh>
+	<mesh position={p}><planeGeometry args={[w, h]} /><meshBasicMaterial map={viewTex(time, w, h, sd)} /></mesh>
 );
 
 // ---------------------------------------------------------------- the sets
@@ -541,7 +549,7 @@ const TradingFloor: SetDef['C'] = ({o, t}) => {
 					{(row * 3 + k) % 4 === 1 ? <D.Mug p={[-.65, .8, .2]} c={['#c1272d', '#f4f4f4', '#1d4e89'][k % 3]} /> : null}
 				</group>
 			)))}
-			<mesh position={[0, 3.6, -4.88]}><planeGeometry args={[14, .7]} /><meshBasicMaterial map={tick} toneMapped={false} /></mesh>
+			<mesh position={[0, 3.6, -4.88]}><planeGeometry args={[14, .7]} /><meshBasicMaterial map={tick} /></mesh>
 			{[-1, 1].map((sx) => [-1.6, 1.6].map((z, j) => <D.Screen key={`${sx}${z}`} p={[sx * 7.9, 2.6, z]} r={-sx * Math.PI / 2} w={2.6} h={1.5} map={chartTex(j * 2 + (sx > 0 ? 1 : 0), j === 0 || sx < 0)} />))}
 			{['NEW YORK', 'LONDON', 'TOKYO'].map((c, i) => <group key={c}>
 				<D.WallClock p={[-3 + i * 3, 4.45, -4.9]} t={t + i * 3600} s={.9} />
@@ -951,6 +959,8 @@ const DataCenter: SetDef['C'] = ({t}) => (
 	<group>
 		<Bg c={'#070a10'} />
 		<hemisphereLight args={['#8aa6dc', '#1a2030', 1.0]} />
+		{/* (from the camera's side: under the ceiling lights alone every face was black) */}
+		<directionalLight position={[0, 2.5, 7]} intensity={.7} color="#c4d4ff" />
 		<Floor c="#2a3142" kind="tile" />
 		{[0, -2.5, -5].map((z) => <mesh key={`l${z}`} position={[0, 3, z]} material={glow('#cfe0ff')}><primitive object={rounded([.6, .04, 1.6])} attach="geometry" /></mesh>)}
 		{[-2.4, 2.4].map((x) => Array.from({length: 7}, (_, i) => <Prop key={`${x}${i}`} p={{type: 'servers', pos: [x, 1.5 - i * 1], rot: x < 0 ? Math.PI / 2 : -Math.PI / 2}} t={t + i + x} />))}
@@ -1063,7 +1073,7 @@ export const SETS: Record<string, SetDef> = {
 	trading_floor: {bounds: [-7.7, 7.7, -4.7, 8, 4.8], C: TradingFloor, marks: M({desk: [0, -2.0, 0], back_left: [-1.6, -.4, .3], back_right: [1.6, -.4, -.3]}), wide: {pos: [0, 2.6, 6.5], look: [0, 1.2, -2.5], fov: 42}},
 	home: {bounds: [-5.7, 5.7, -3.2, 6, 4], C: Home, marks: M({sofa: [-.4, -1.24, 0], sofa_l: [-1.15, -1.24, 0], sofa_r: [.35, -1.24, 0], tv: [-.4, .45, Math.PI], back_left: [-2.2, -.5, .3]}), seats: {sofa: [-.35, -.6], sofa_l: [-1.2, -.55], sofa_r: [.4, -.55]}, wide: {pos: [3.2, 2.0, 3.6], look: [-.9, .9, -.7], fov: 42}},  // from the front corner: from the side, people on the usual marks stood behind one another
 	city: {C: City, marks: M({}), wide: {pos: [-14, 12, 18], look: [0, 2, 0], fov: 40}, high: {pos: [0, 30, 8], look: [0, 0, 0], fov: 40}},
-	map_room: {C: MapRoom, marks: M({corner: [-3.4, -3.2, .6]}), wide: {pos: [0, 9, 6], look: [0, 0, -1], fov: 40}},
+	map_room: {ground: (x, z) => x > -4.7 && x < 4.5 && z > -4.7 && z < .9 ? .14 : 0, C: MapRoom, marks: M({corner: [-3.4, -3.2, .6]}), wide: {pos: [0, 9, 6], look: [0, 0, -1], fov: 40}},
 	courtroom: {ground: (x, z) => Math.abs(x) < 1.7 && z < -2.85 ? .45 : 0, seats: {judge: null}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Courtroom, marks: M({judge: [0, -2.95, 0], stand: [2.6, -2.25, -.5], table_l: [-1.4, .6, Math.PI], table_r: [1.4, .6, Math.PI], left: [-2.2, .85, .4], right: [2.2, .85, -.4]}), wide: {pos: [0, 2.2, 5.6], look: [0, 1.3, -1.6], fov: 40}},
 	vault: {bounds: [-5.7, 5.7, -3.2, 6, 4], C: Vault, marks: M({table: [0, .2, Math.PI], back_left: [-2.2, -1, .3], back_right: [2.2, -1, -.3]}), wide: {pos: [0, 2.2, 4.4], look: [0, 1, -.9], fov: 38}},
 	restaurant: {bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Restaurant, marks: M({table: [-2.0, .9, Math.PI / 2], counter: [-.5, -2.27, 0], booth: [1.9, -1.2, Math.PI / 2], left: [-1.3, .1, .4], right: [1.3, .1, -.4], back_left: [-1.3, -.9, .3], back_right: [1.3, -.9, -.3]}), seats: {table: null, booth: null}, wide: {pos: [0, 2.1, 5.6], look: [0, 1, -1], fov: 40}},

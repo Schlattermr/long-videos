@@ -304,6 +304,7 @@ def plan(ep: Episode) -> dict:
     if end:
         out["shots"] = [s for s in out["shots"] if s["start"] + s["frames"] / FPS <= end["start"] + 1e-3] + [end]
         print(f"Cinema: the outro gets its own shot ({end['title']})", flush=True)
+    out["look"] = _look(ep)
     ep.save("cinema/plan.json", out)
     try:
         ep.save("cinema/made-for.json", _made_for(ep))
@@ -312,11 +313,22 @@ def plan(ep: Episode) -> dict:
     return out
 
 
+def _look(ep: Episode) -> str:
+    """The name of the episode's look ("" when it can't be told)."""
+    try:
+        from .looks import look_for
+        return look_for(ep.slug, ep.load("script.json"))["name"]
+    except Exception:
+        return ""
+
+
 def _made_for(ep: Episode) -> dict:
     """{beat id: [its words, its frames, its start]}: what the shots are made for, kept with them, so another run of
-    the episode can tell which still fit."""
+    the episode can tell which still fit. The outro says nothing, but its shot has the episode's title in it: every
+    episode's outro is as long, and one was laid over another's."""
     at = {t["id"]: t for t in ep.load("timeline.json")}
-    return {i: [str(b.get("say") or ""), at[i]["frames"], at[i]["start"]]
+    title = str(ep.load("script.json").get("title") or "")
+    return {i: [title if i == "outro" else str(b.get("say") or ""), at[i]["frames"], at[i]["start"]]
             for i, b in ((beat_id(ci, bi, b), b) for ci, bi, b in ep.beats()) if i in at}
 
 
@@ -337,14 +349,26 @@ def _restore(ep: Episode) -> dict | None:
             print("Cinema: the saved 3D shots don't fit this version of the episode; planning new ones", flush=True)
             return None
         dst = ep.path("cinema", "plan.json").parent
+        keep = {s["id"] for s in fit}
         for s in fit:
             if (src / s["id"]).is_dir():
                 shutil.copytree(src / s["id"], dst / s["id"], dirs_exist_ok=True)
+            clip = dst / s["id"] / "clip.mp4"
+            if clip.exists() and _frames(clip) != s["frames"]:   # damaged: built again, not left without a shot
+                print(f"Cinema: the saved clip of {s['id']} is damaged; it is built again", flush=True)
+                clip.unlink()
+                keep.discard(s["id"])
         results = json.loads((src / "results.json").read_text()) if (src / "results.json").exists() else {}
-        keep = {s["id"] for s in fit}
         ep.save("cinema/results.json", {k: v for k, v in results.items() if k in keep})
         ep.save("cinema/made-for.json", now)
         out = {**plan_, "shots": fit}
+        if plan_.get("look") and plan_["look"] != _look(ep):
+            # A new run draws its own look when the script's was used lately: the shots kept theirs, and the episode around
+            # them came out in other colours. The look they were made in is the episode's.
+            script = ep.load("script.json")
+            ep.save("script.json", {**script, "look": plan_["look"]})
+            if _look(ep) != plan_["look"]:
+                print(f"Cinema: the saved 3D shots were made in the look '{plan_['look']}', the episode is now '{_look(ep)}'", flush=True)
         ep.save("cinema/plan.json", out)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
         if src.exists():
@@ -728,7 +752,7 @@ def _images_used(ep: Episode) -> int:
 
 # kit functions Claude isn't shown: the ones the pipeline adds, the checks kit.done runs, and flicker (the rules forbid it)
 PIPELINE_ONLY = {"drop_texts", "back_texts", "cover_pops", "drop_objects", "check_frame", "text_report", "check_camera", "check_pops", "flicker",
-                 "image_plane"}   # a shot has no image files to load
+                 "image_plane", "image_material"}   # a shot has no image files to load
 
 
 def _kit_api() -> str:
@@ -877,7 +901,7 @@ BLANK = """build.py runs, but the camera sees nothing in part of the shot, so it
 {why}
 Usual causes: the camera (or a push, orbit or move) ends up inside or right against an object or the floor; the focus point
 is far from what fills the frame (with a low fstop everything melts into one colour); a big object sits between the
-camera and the subject. Fix it so the subject is in view, and in focus, in every frame."""
+camera and the subject; the lights are far too weak, or the haze far too thick. Fix it so the subject is in view, and in focus, in every frame."""
 
 FIX = """build.py failed in Blender:
 {error}
@@ -926,7 +950,7 @@ def _apply_edits(script: str, text: str) -> str | None:
     """Apply SEARCH/REPLACE blocks; None if a block's SEARCH text isn't in the script exactly once, a block is
     malformed, or the edits break the script's syntax (a full script in a code block is taken as a rewrite)."""
     text = text.replace("\r\n", "\n")
-    blocks = re.findall(r"<<<<<<< SEARCH[ \t]*\n(.*?)\n=======[ \t]*\n(.*?)\n?>>>>>>> REPLACE", text, re.S)
+    blocks = re.findall(r"<{7,} SEARCH[ \t]*\n(.*?)\n={7,}[ \t]*\n(.*?)\n?>{7,} REPLACE", text, re.S)
     if len(blocks) != len(re.findall(r"^<<<<<<<", text, re.M)):
         return None   # (never half of the edits, nor the markers themselves as the script)
     if not blocks:
@@ -1200,8 +1224,10 @@ TEXT_FADE_S = 1.5       # the picture fading up or down at a shot's ends: text f
 TEXT_FADE_DIM = 0.4     # (under this share of the shot's typical brightness) are a fade, not unreadable text
 
 
-def _rgb(src, frames: list | None = None, width: int = 1920):
-    """Frames as RGB arrays: from a PNG (frames None) or the given frame numbers (from 1) of a video."""
+def _rgb(src, frames: list | None = None, width: int = 1920, finish: str = ""):
+    """Frames as RGB arrays: from a PNG (frames None; with the shot's finish_filter, as it will air) or the given frame
+    numbers (from 1) of a video."""
+    import tempfile
     import numpy as np
     h = width * 9 // 16
     if frames is None:
@@ -1209,9 +1235,11 @@ def _rgb(src, frames: list | None = None, width: int = 1920):
     else:
         sel = "+".join(f"eq(n\\,{f - 1})" for f in frames)
         cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-vf", f"select='{sel}'", "-fps_mode", "passthrough"]
-    raw = subprocess.run(cmd + ["-vf" if frames is None else "-s", f"scale={width}:{h}" if frames is None else f"{width}x{h}",
-                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, h, width, 3)
+    with tempfile.TemporaryFile() as f:   # (on disk: a long shot's frames at full size are over a gigabyte)
+        subprocess.run(cmd + ["-vf" if frames is None else "-s", (f"{finish}," if finish else "") + f"scale={width}:{h}" if frames is None
+                              else f"{width}x{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=f, stderr=subprocess.DEVNULL)
+        raw = np.memmap(f, np.uint8, "r") if os.fstat(f.fileno()).st_size else np.zeros(0, np.uint8)
+    return raw.reshape(-1, h, width, 3)
 
 
 def text_contrast(rgb, box: list, scale: float = 1.0) -> float | None:
@@ -1258,16 +1286,9 @@ def _fading(report: dict, rgb_by_frame: dict) -> set:
     return {f for f, v in lum.items() if (int(f) <= edge or int(f) > total - edge) and v < TEXT_FADE_DIM * typical}
 
 
-def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0) -> list:
-    """Every text fault of a shot: the geometry faults Blender found (cut off, turned away, too small, hidden), and
-    texts too close in tone to what is behind them in any rendered frame given ({frame: rgb}) where the text is
-    fully shown (Blender leaves out a text growing, shrinking, hidden or faded; a fade of the whole picture at the
-    shot's ends is left out here). No share of frames is allowed to fail: one unreadable frame fails the shot."""
-    if not report or report.get("error"):
-        return ["the text check could not run" + (f": {report['problems'][0]['problem']}" if report and report.get("problems") else "")]
-    out = [f"\"{p.get('body', '')}\" ({p['object']}), frames {p['frames']}: {p['problem']}" for p in report.get("problems") or []]
-    seen = {}
-    fade = _fading(report, rgb_by_frame)
+def _contrasts(report: dict, rgb_by_frame: dict, scale: float = 1.0) -> dict:
+    """{text object: [(frame, contrast)]} in the rendered frames given, the picture's own fades left out."""
+    seen, fade = {}, _fading(report, rgb_by_frame)
     for f, rgb in rgb_by_frame.items():
         if f in fade:
             continue
@@ -1275,8 +1296,52 @@ def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0) -> lis
             r = text_contrast(rgb, box, scale)
             if r is not None:
                 seen.setdefault(box[0], []).append((f, r))
+    return seen
+
+
+def _still_contrasts(shot_dir: Path) -> dict:
+    """What the test stills of this very build.py measured ({} when it has not been tested)."""
+    try:
+        return json.loads((shot_dir / "tests" / f"contrast_{_script_hash(shot_dir)}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _as_full_size(seen: dict, stills: dict) -> dict:
+    """Contrasts measured in the small preview as they would be at full size. Letters a few pixels high blur into what is
+    behind them: a text of 7:1 measured 2.7:1 in the preview, so nearly every label was sent back, then taken out. How
+    much a text loses is read off the test stills (full size) nearest in time; one they never saw, or that all but
+    vanishes at the preview's size, is left to the check of the finished render."""
+    import math
+    out = {}
     for name, rs in seen.items():
-        low = [(f, r) for f, r in rs if r < TEXT_CONTRAST]
+        loss = []
+        for f, r in stills.get(name, []):
+            g, small = min(rs, key=lambda x: abs(x[0] - f))
+            if abs(g - f) <= 2 and r > 1.5:
+                loss.append((f, min(1.0, math.log(small) / math.log(r))))
+        for f, r in rs if loss else []:
+            k = min(loss, key=lambda x: abs(x[0] - f))[1]
+            if k >= .1:
+                out.setdefault(name, []).append((f, math.exp(math.log(r) / k)))
+    return out
+
+
+def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0, stills: dict | None = None) -> list:
+    """Every text fault of a shot: the geometry faults Blender found (cut off, turned away, too small, hidden), and
+    texts too close in tone to what is behind them in any rendered frame given ({frame: rgb}) where the text is
+    fully shown (Blender leaves out a text growing, shrinking, hidden or faded; a fade of the whole picture at the
+    shot's ends is left out here). No share of frames is allowed to fail: one unreadable frame fails the shot.
+    stills: the frames are the small preview's, read against these contrasts of the full-size test stills."""
+    if not report or report.get("error"):
+        return ["the text check could not run" + (f": {report['problems'][0]['problem']}" if report and report.get("problems") else "")]
+    out = [f"\"{p.get('body', '')}\" ({p['object']}), frames {p['frames']}: {p['problem']}" for p in report.get("problems") or []]
+    seen = _contrasts(report, rgb_by_frame, scale)
+    if stills is not None:
+        seen = _as_full_size(seen, stills)
+    least = TEXT_CONTRAST * (1 if stills is None else .8)   # (worked out from the small preview, it is only roughly right)
+    for name, rs in seen.items():
+        low = [(f, r) for f, r in rs if r < least]
         if low:
             body = report.get("bodies", {}).get(name, name)
             worst = min(r for _, r in low)
@@ -1402,7 +1467,8 @@ def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
     left = None
     try:
         (shot_dir / "build.py").write_text(new, encoding="utf-8")
-        m = preview(shot_dir, frames, 97)
+        runs = all(FAULT_OBJECT.match(b) for b in text_gate(shot_dir, frames))   # (the stills first: the preview is read against them)
+        m = preview(shot_dir, frames, 97) if runs else None
         left = text_gate(shot_dir, frames) if m and not m["blank"] else None
         if left is not None:   # (a fault only the finished render showed, such as a text cut off, is not mended by a card)
             still = {x.group(1) for b in left if (x := FAULT_OBJECT.match(b))} | set(names)
@@ -1517,8 +1583,10 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     if murky:
         return {"ok": False, "error": MURKY.format(why="; ".join(murky)), **seen}
     report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
-    try:
-        unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs})
+    try:   # (with the finish on: its bloom and grain take a tenth to a quarter off a text's contrast)
+        rgb = {f: _rgb(png[f], finish=finish_filter(shot_dir))[0] for f in fs}
+        unreadable = text_unreadable(report, rgb)
+        (tdir / f"contrast_{_script_hash(shot_dir)}.json").write_text(json.dumps(_contrasts(report, rgb)))   # for preview()
     except Exception as e:   # the measurement itself failed: never counted as readable
         unreadable = [f"the text check could not be measured ({type(e).__name__}: {e})"]
     try:   # every moving thing that pops in or out in view (kit.check_pops); no file means the check didn't run
@@ -1576,7 +1644,8 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
     try:   # every text in every measured frame (the stills see 7): fixed now, not found after the full render
         report = json.loads((shot_dir / "text_report.json").read_text())
         at = sorted({int(k) for k in report.get("boxes", {})})
-        text = text_unreadable(report, dict(zip(at, _rgb(mp4, at, 480))) if at else {}, scale=0.25)
+        text = text_unreadable(report, dict(zip(at, _rgb(mp4, at, 480))) if at else {}, scale=0.25,
+                               stills=_still_contrasts(shot_dir))
     except Exception as e:
         text = [f"the text check could not run on the preview ({type(e).__name__}: {str(e)[:160]})"]
     import hashlib
@@ -1637,7 +1706,7 @@ def _ask(prompt: str, cwd: Path, images: bool) -> dict:
     sp.write_text(_system(), encoding="utf-8")
     cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json", "--model", MODEL,
            "--system-prompt-file", str(sp), "--tools", "Read", "--allowedTools", "Read",
-           "--max-turns", "6" if images else "4", "--no-session-persistence", "--strict-mcp-config"]
+           "--max-turns", "6", "--no-session-persistence", "--strict-mcp-config"]
     try:
         r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=1800,
                            encoding="utf-8", errors="replace")
@@ -1652,8 +1721,17 @@ def _ask(prompt: str, cwd: Path, images: bool) -> dict:
 
 
 def _limited(res: dict) -> bool:
+    text = re.sub(r"not your usage limit", "", str(res.get("result", "")) + str(res.get("errors", "")), flags=re.I)
+    # ("You've hit your session limit · resets 3:45pm", or weekly, Sonnet, monthly spend: any "hit your ..." is a limit)
+    return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|hit your |resets? at", text, re.I))
+
+
+def _passing(res: dict) -> bool:
+    """A failed call that a few minutes may mend: Claude's servers busy or not answering, or a lost connection."""
     text = str(res.get("result", "")) + str(res.get("errors", ""))
-    return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|hit your limit|resets? at", text, re.I))
+    return bool(res.get("is_error")) and bool(re.search(
+        r"API Error: 5\d\d|overloaded|high load|temporar|connection|connect to|timed out|no response|stalled|stopped arriving"
+        r"|status\.claude\.com", text, re.I))
 
 
 def tint_filter(tint: str = "", k: float = 0.0) -> str:
@@ -1741,8 +1819,8 @@ def _murky(g) -> str:
 MURKY = """build.py runs, but the picture is hard to make out:
 {why}
 Light the subject so it reads at a glance on a phone: a key light on it, a fill so the shadows aren't black, a rim to
-separate it from the background, and a background a few steps lighter or darker than the subject. Raise the lights'
-power (or the world's), not the exposure of a few pixels; keep the look's mood but never let the shot go black,
+separate it from the background, and a background a few steps lighter or darker than the subject. Too dark: raise the lights'
+power (or the world's), not the exposure of a few pixels. Washed out: lower it, or thin the haze. Either way keep the look's mood but never let the shot go black,
 white or one flat tone."""
 
 
@@ -1869,6 +1947,9 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
             print(f"  {s['id']}: frames {rng[0]}-{rng[1]} came back damaged; rendering them again", flush=True)
             runs[i] = one(rng)
     r = next((x for x in runs if x.returncode), runs[-1])
+    gpu = next((ln for ln in (r.stdout or "").splitlines() if ln.startswith("CYCLES on ")), "") if extra else ""
+    if gpu:   # (the README says to look for it)
+        print(f"  {s['id']}: {gpu}", flush=True)
     n = len(list(frames_dir.glob("frame_*.png")))
     if not r.returncode and _bad_frames(frames_dir, (1, s["frames"])):
         print(f"  {s['id']}: render failed: frames {_runs(_bad_frames(frames_dir, (1, s['frames'])))[:200]} are damaged", flush=True)
@@ -1927,8 +2008,8 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
     try:
         report = json.loads((shot_dir / "text_report.json").read_text())
         check_at = sorted({int(f) for f in report.get("boxes", {})})   # every frame Blender measured (every third)
-        got = _rgb(clip, check_at, 960) if check_at else []
-        bad = text_unreadable(report, dict(zip(check_at, got)), scale=0.5)
+        got = _rgb(clip, check_at) if check_at else []   # (at full size: at half, a readable 4.7:1 measured 2.8:1)
+        bad = text_unreadable(report, dict(zip(check_at, got)))
     except Exception as e:
         bad = [f"the text check could not run on the render ({type(e).__name__}: {str(e)[:200]})"]
     if bad:
@@ -2012,7 +2093,8 @@ class _Usage:
 
 
 def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: bool) -> str | None:
-    """A call, waiting out usage limits (checked every 30 minutes). The reply text, or None."""
+    """A call, waiting out usage limits (checked every 30 minutes) and short outages. The reply text, or None."""
+    tries = 0
     while True:
         res = _ask(prompt, cwd, images)
         usage.add(res)
@@ -2021,6 +2103,11 @@ def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: 
         if _limited(res) and wait_for_limits:
             print(f"  usage limit reached ({str(res.get('result', ''))[:160]}); waiting 30 minutes", flush=True)
             time.sleep(1800)
+            continue
+        if _passing(res) and tries < 4 and not _past():   # (a shot whose first call failed was given up for good)
+            tries += 1
+            print(f"  Claude is not answering ({str(res.get('result', ''))[:160]}); trying again in {2 * tries} minutes", flush=True)
+            time.sleep(120 * tries)
             continue
         if res.get("is_error"):
             print(f"  Claude call failed: {str(res.get('result') or res.get('subtype') or '')[:300]}", flush=True)
@@ -2042,6 +2129,8 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
         print(f"  {s.get('id', '')} text check off ({type(e).__name__}: {e})", flush=True)
     reply = _call(f"{brief}\n\n{WRITE}", shot_dir, ref.exists(), usage, wait)
     script = _code(reply or "")
+    if reply and not script:   # cut off, or no code in it: asked once more (the shot was given up for good)
+        script = _code(_call(f"{brief}\n\n{WRITE}", shot_dir, ref.exists(), usage, wait) or "")
     if not script:
         return False, "no script written", 0
     good = None   # the last script that rendered its test frames: a shot is never dropped while one exists
@@ -2085,15 +2174,17 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             if reply is None:
                 return True, "review failed; the shot as it was is used", n
             print(f"  {s['id']} look {n}: {reply.strip().splitlines()[0][:160] if reply.strip() else '(empty)'}", flush=True)
-            if reply.strip().upper().startswith("OFF TOPIC"):
-                return False, "off topic: " + re.sub(r"\s+", " ", reply.strip()[9:]).strip(" :-")[:200], n
-            if reply.strip().upper().startswith("OK") and t.get("unreadable"):
+            # ("**OK**" is an OK; "OK, but ..." with edits under it is not: they were thrown away)
+            passed = bool(re.match(r"[\W_]*OK", reply, re.I)) and "<<<<<<<" not in reply
+            if re.match(r"[\W_]*OFF TOPIC", reply, re.I):
+                return False, "off topic: " + re.sub(r"\s+", " ", re.split("off topic", reply, maxsplit=1, flags=re.I)[1]).strip(" :-*")[:200], n
+            if passed and t.get("unreadable"):
                 # the look passed it, the measurement didn't: the text is fixed first
                 print(f"  {s['id']} text {n}: {t['unreadable'][0][:160]}", flush=True)
                 seen.append("text: " + "; ".join(t["unreadable"])[:200])
                 reply = _call(f"{brief}\n\n{look}" + TEXTFIX.format(why="\n".join("- " + u for u in t["unreadable"]), script=script),
                               shot_dir, True, usage, wait)
-            elif reply.strip().upper().startswith("OK") and "\nPOPS" in t["check"] and not last_round:
+            elif passed and "\nPOPS" in t["check"] and not last_round:
                 # things popping in and out of view as they travel (the conveyor's boxes): fixed before the motion check
                 why = t["check"].split("\nPOPS", 1)[1].split("\n", 1)[0]
                 print(f"  {s['id']} pops {n}: {why[:160]}", flush=True)
@@ -2101,7 +2192,7 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 reply = _call(f"{brief}\n\n{look}" + MOTION.format(why="Moving things pop in or out in plain view" + why
                               + "\nGive each a way in and out: a machine housing, chute or tunnel mouth it rides into and "
                               "out of, or start and end its path outside the frame.", script=script), shot_dir, True, usage, wait)
-            elif reply.strip().upper().startswith("OK"):
+            elif passed:
                 # the stills look right: now the motion, every frame at low resolution
                 m = preview(shot_dir, s["frames"], n)
                 if m is not None and m.get("text") and not last_round:

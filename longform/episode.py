@@ -111,6 +111,30 @@ def beat_id(ci: int, bi: int, beat: dict | None = None) -> str:
     return f"c{ci:02d}b{bi:03d}"
 
 
+_CUE = re.compile(r"\[\s*(?:f?\d+(?:\s*,\s*f?\d+)*|[^\]]*\b(?:pause|beat|music|sfx|silence|sigh\w*|laugh\w*|chuckl\w*|softly|slowly|"
+                  r"whisper\w*|curious|serious|warmly|dramatic\w*|narrator|cut to|on screen)\b[^\]]*)\s*\]", re.I)
+
+
+def spoken(say) -> str:
+    """Narration as Claude wrote it, with only the words to be said: the voice is paid to read whatever is here, and
+    the captions show it. Markdown, stage directions, fact ids and a "Narrator:" are taken out."""
+    if isinstance(say, dict):
+        say = next((say[k] for k in ("say", "text", "narration", "line") if isinstance(say.get(k), str)), "")
+    if isinstance(say, list):
+        say = " ".join(x for x in say if isinstance(x, str))
+    t = _CUE.sub(" ", "" if say is None else str(say))
+    t = re.sub(r"\s*\((?:see |fact |facts )?f\d+(?:\s*,\s*f\d+)*\)", "", t, flags=re.I)
+    t = re.sub(r"[*`\[\]]+|(?<!\w)_+|_+(?!\w)|^\s*#+\s", "", t)   # (words in brackets are part of a quote: only the brackets go)
+    t = re.sub(r"^\s*(?:narrator|narration|voice ?over|v\.?o\.?)\s*:\s*", "", t, flags=re.I)
+    return re.sub(r"\s+([.,;:!?])", r"\1", " ".join(t.split()))
+
+
+def no_line(text: str) -> bool:
+    """Whether a "corrected" line is a remark about the line, not narration ("null", "(unchanged)", "No change needed.")."""
+    return bool(re.fullmatch(r"\W*(?:null|none|n/?a|unchanged|(?:leave |left )?as is|no (?:changes?|corrections?|fix|tells?)(?: (?:needed|required|necessary))?|"
+                             r"same(?: as (?:before|above|the original|original))?)\W*", str(text), re.I))
+
+
 def num(x, default: float = 0.0) -> float:
     """A number the script gave (Claude may write 300, "300" or "about 300 words"); default if none."""
     if isinstance(x, (int, float)) and not isinstance(x, bool):

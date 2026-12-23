@@ -167,7 +167,7 @@ const People: React.FC<{set: string; t: number; cast: V2[]; plan?: Plan}> = ({se
 			return (<>
 				{([[-3.3, -1.2, Math.PI / 2], [3.3, -1.2, -Math.PI / 2], [-.7, -1.2, Math.PI / 2], [.7, -1.2, -Math.PI / 2], [-1.9, -1.2, -Math.PI / 2]] as [number, number, number][])
 					.filter(([x, z]) => far([x, z], cast, 1)).slice(0, 4).map(([x, z, r], i) => (
-						<LowPerson key={i} look={LOOKS[i % 5]} pose={i % 3 === 1 ? 'laugh' : 'sit'} t={t + i} pos={[x, 0, z]} rotY={r} gesture={.5} phase={i * 1.9} />))}
+						<LowPerson key={i} look={LOOKS[i % 5]} pose="sit" laughing={i % 3 === 1} t={t + i} pos={[x, 0, z]} rotY={r} gesture={.5} phase={i * 1.9} />))}
 				<Pacer a={[-4.6, -.3]} b={[4.4, -.3]} speed={.8} t={t} look={LOOKS[4]} phase={.6} cast={cast} plan={plan} pause="clasp" />
 			</>);
 		case 'bank':   // tellers behind the glass, a queue between the ropes
