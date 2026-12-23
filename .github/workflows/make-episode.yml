@@ -27,7 +27,7 @@ on:
         options: [all, plan, make, auto]
         default: all
       reuse:
-        description: "Redo an episode without paying for its voice again: the slug of an earlier episode whose script and voice takes were saved in the private repository (takes/<slug>)"
+        description: "Redo an episode, or go on with one whose run failed, without paying for its voice again: the slug of its folder in the private repository (takes/<slug>). Only chapters that were never voiced are voiced"
         default: ""
       post:
         description: "Post to YouTube through Zernio: auto (the AUTO_POST variable decides), schedule (next POST_TIME after the review window), now, or no"
@@ -122,6 +122,7 @@ jobs:
           if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then npm install -g @anthropic-ai/claude-code > /dev/null; fi
       - name: Script, voice, photos, timeline
         id: prep
+        timeout-minutes: 80   # inside the job's 90 (the longest so far was 51), so the takes paid for are still saved below
         env:
           TOPIC: ${{ inputs.topic }}
           MACHINES: ${{ inputs.machines || '12' }}
@@ -150,7 +151,15 @@ jobs:
             # The earlier episode's script and the voice's raw takes: nothing is written or voiced again.
             mkdir -p "episodes/$SLUG" && cp -r "private/takes/$REUSE/." "episodes/$SLUG/"
             echo "Reusing the script and voice takes saved from $REUSE"
-            export VOICE_NO_NEW=1   # every chapter must come from a kept take: a reuse run never pays ElevenLabs
+            # An episode whose run failed part way has chapters nobody voiced: only those may be paid for. Every other
+            # reuse never pays ElevenLabs. (A saved take that no longer fits the voice settings stops the run here.)
+            HAVE="$(python -m longform takes "$SLUG" | tail -1)"
+            [ "$HAVE" = part ] || [ "$HAVE" = whole ] || { echo "::error::The saved takes of $REUSE can't be used as they are (the reason is above); nothing was voiced or paid for"; exit 1; }
+            if [ "$HAVE" = part ] && [ ! -f "private/state/scripts/$REUSE.json" ]; then
+              echo "Going on with the unfinished $REUSE: only its chapters that were never voiced are voiced"
+            else
+              export VOICE_NO_NEW=1
+            fi
           elif [ -n "$REUSE" ]; then
             echo "::error::No saved takes for $REUSE in the private repository (takes/)"; exit 1
           elif [ "$PART" != "plan" ] && [ -d "private/takes/$SLUG" ]; then
@@ -192,7 +201,11 @@ jobs:
         if: always() && steps.prep.outcome != 'skipped'
         run: |
           SLUG="${{ steps.prep.outputs.slug }}"
+          [ -n "$SLUG" ] || SLUG="$(ls episodes 2>/dev/null | head -1)"   # (a cancelled step may not have handed it over)
           D="episodes/$SLUG"
+          if [ "$(cat private/work/next 2>/dev/null)" = "$SLUG" ]; then NEXT="run Make episode again with part = make"
+          else NEXT="run Make episode again with reuse = $SLUG"; fi
+          NEXT="To go on with this episode after a failed run, $NEXT: only chapters never voiced are paid for"
           # (*.raw.lost.json: a request whose answer never came; the next attempt looks for its audio before asking again)
           if ls "$D"/audio/*.raw.* > /dev/null 2>&1 && [ -f "$D/script.json" ]; then
             cd private
@@ -210,13 +223,15 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898+github-actions[bot]@users.noreply.github.com"
             git add takes
-            git commit -q -m "Voice takes saved: $SLUG" || true
+            git commit -q -m "Voice takes saved: $SLUG" -m "$NEXT." || true   # (this run's page and log are deleted when it ends)
             PUSHED=""
             for i in 1 2 3 4 5; do   # another run may push in between; --autostash: files changed but not committed don't stop it
               if git pull --rebase --autostash -q && git push -q; then PUSHED=1; break; fi
               git rebase --abort 2>/dev/null || true; sleep $((i * 3))
             done
-            [ -n "$PUSHED" ] || echo "::warning::Could not save the voice takes to the private repository"
+            if [ -z "$PUSHED" ]; then echo "::warning::Could not save the voice takes to the private repository"
+            elif [ "${{ steps.prep.outcome }}" = success ]; then echo "Voice takes saved. $NEXT."
+            else echo "::error::This run stopped, but its voice takes are saved. $NEXT."; fi
           else
             echo "No voice takes to keep yet"
           fi

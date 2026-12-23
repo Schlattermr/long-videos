@@ -41,3 +41,22 @@ def test_a_reuse_run_never_voices(tmp_path, monkeypatch):
         voice.voice_chapter(["Something new."], [tmp_path / "a.wav"], "v", tmp_path)
     with pytest.raises(voice.TTSFatal):
         voice.speak("Something new.", tmp_path / "b.wav", provider="elevenlabs")
+
+
+def test_saved_takes_are_whole_part_or_no_longer_fit(tmp_path, monkeypatch):
+    from longform import __main__ as main, episode
+    monkeypatch.setattr(episode, "EPISODES", tmp_path)
+    monkeypatch.setattr(voice, "TTS_PROVIDER", "elevenlabs")
+    monkeypatch.setattr(voice, "ELEVENLABS_VOICE_ID", "v")
+    ep = episode.Episode("e")
+    first, silent = {"beats": [{"say": "Delta bought a refinery."}, {"say": "Why?"}]}, {"beats": [{"say": ""}]}
+    ep.save("script.json", {"chapters": [first, silent]})
+    ep.path("audio", "x")
+    assert main.takes(ep) == "part"
+    _save(ep.dir / "audio", WORDS)
+    assert main.takes(ep) == "whole"   # a chapter with nothing to say needs no take
+    ep.save("script.json", {"chapters": [first, {"beats": [{"say": "More."}]}]})
+    assert main.takes(ep) == "part"
+    monkeypatch.setattr(voice, "ELEVENLABS_VOICE_ID", "another")   # it would be voiced and paid for again
+    with pytest.raises(SystemExit):
+        main.takes(ep)

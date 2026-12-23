@@ -7,6 +7,7 @@ python -m longform prepare [--topic ...] --slug S --shards N   everything up to 
 python -m longform render-shard <slug> <k>                     render one machine's share of the segments, then
                                                                look at them and repair broken shots there
 python -m longform finish <slug>                               the machines' repairs merged in; join, mix, package
+python -m longform takes <slug>                                whether the saved voice takes cover the episode: whole or part
 python -m longform stage <slug> <stage>                   one stage: topic competition research script humanize factcheck shots sums
                                                           voice voicecheck media plan segments assemble
 """
@@ -54,6 +55,24 @@ def record(ep: Episode, meta: dict):
     (STATE / "scripts" / f"{ep.slug}.json").write_text(json.dumps(
         {"title": meta["title"], "title_format": ep.load("script.json").get("title_format", ""),
          "hook": ep.load("script.json").get("hook", ""), "lines": lines}, indent=1, ensure_ascii=False))
+
+
+def takes(ep: Episode) -> str:
+    """"whole" when every chapter that is spoken has its saved voice take, "part" when some were never voiced. Stops when a
+    saved ElevenLabs take doesn't fit the script and voice settings now: that chapter would be voiced, and paid for, again."""
+    chapters, state = {}, "whole"
+    for ci, _, b in ep.beats():
+        if b.get("say", "").strip():
+            chapters.setdefault(ci, []).append(b["say"].strip())
+    for ci, texts in chapters.items():
+        args = (ep.dir / "audio", f"take-{ci:02d}", texts)
+        if not (ep.dir / "audio" / f"take-{ci:02d}.raw.mp3").exists():
+            state = "part"
+        elif voice.TTS_PROVIDER == "elevenlabs" and not (voice.kept_take(*args, voice=voice.ELEVENLABS_VOICE_ID)
+                                                          or voice._untimed(*args, voice=voice.ELEVENLABS_VOICE_ID)):
+            sys.exit(f"chapter {ci}'s saved take was made with another voice, model or setting, or for other words: put the "
+                     "ELEVENLABS_ settings back as they were when it was voiced, and run this again")
+    return state
 
 
 def save_usage(ep: Episode):
@@ -127,10 +146,15 @@ def main(argv=None):
     rs.add_argument("k", type=int)
     fi = sub.add_parser("finish")
     fi.add_argument("slug")
+    tk = sub.add_parser("takes")
+    tk.add_argument("slug")
     st = sub.add_parser("stage")
     st.add_argument("slug")
     st.add_argument("stage")
     a = ap.parse_args(argv)
+    if a.cmd == "takes":
+        print(takes(Episode(a.slug)))
+        return
     if a.cmd != "render-shard":   # (the render machines use Claude when they have it, for the visual check)
         from . import llm
         llm.require()

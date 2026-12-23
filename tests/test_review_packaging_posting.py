@@ -207,7 +207,8 @@ def runner(tmp_path):
         p.chmod(0o755)
     script("sleep", "exit 0\n")
     script("python", 'echo "$@" >> "%s/calls"\n[ "$1" = -c ] && { echo "[0]"; exit 0; }\n'
-           'mkdir -p "episodes/$6"; echo new > private/state/channel-stats.json; exit 0\n' % tmp_path)
+           '[ "$3" = takes ] && { echo "${HAVE-whole}"; exit 0; }\necho "no_new=$VOICE_NO_NEW" >> "%s/calls"\n'
+           'mkdir -p "episodes/$6"; echo new > private/state/channel-stats.json; exit 0\n' % (tmp_path, tmp_path))
 
     def sh(cmd, cwd=tmp_path, **extra):
         return subprocess.run(["bash", "-e", "-c", cmd], cwd=cwd, env={**env, **extra}, capture_output=True, text=True)
@@ -231,6 +232,34 @@ def test_a_reuse_run_leaves_the_planned_episode_alone(runner, part):
     assert not (runner.dir / "episodes/planned").exists()
 
 
+def test_only_an_unfinished_episode_may_be_voiced_further(runner):
+    step = _step("make-episode.yml", "Script, voice, photos, timeline")
+    last = lambda: (runner.dir / "calls").read_text().split("no_new=")[-1].splitlines()[0]
+    assert runner(step, REUSE="old", HAVE="part").returncode == 0 and last() == ""
+    assert runner(step, REUSE="old", HAVE="whole").returncode == 0 and last() == "1"
+    runner("mkdir -p private/state/scripts; echo {} > private/state/scripts/old.json")   # it was finished once
+    assert runner(step, REUSE="old", HAVE="part").returncode == 0 and last() == "1"
+    r = runner(step, REUSE="old", HAVE="")   # the takes don't fit
+    assert r.returncode == 1 and "nothing was voiced" in r.stdout
+
+
+@pytest.mark.parametrize("outcome", ["failure", "cancelled"])
+def test_a_stopped_run_saves_its_takes_and_says_how_to_go_on(runner, outcome):
+    keep = _step("make-episode.yml", "Keep the voice takes privately").replace("${{ steps.prep.outcome }}", outcome)
+    made = """mkdir -p episodes/%s/audio; cd episodes/%s; echo s > script.json; echo a > audio/take-00.raw.mp3
+        echo n > audio/take-01.raw.lost.json; cd ../..
+        """   # one chapter voiced, one asked for when the run stopped
+    r = runner(made % ("new", "new") + keep.replace("${{ steps.prep.outputs.slug }}", ""))   # (the slug not handed over)
+    assert r.returncode == 0 and "::error::" in r.stdout and "reuse = new" in r.stdout, r.stdout + r.stderr
+    assert "take-01.raw.lost.json" in runner("git -C hub.git ls-tree -r --name-only main takes/new").stdout
+    assert "reuse = new" in runner("git -C hub.git log -1 --format=%b main").stdout
+    assert runner("git -C hub.git show main:work/next").stdout == "planned\n"
+    r = runner(_step("make-episode.yml", "Script, voice, photos, timeline"), REUSE="new", HAVE="part", GITHUB_RUN_ID="9")
+    assert r.returncode == 0 and list(runner.dir.glob("episodes/*-9/audio/take-01.raw.lost.json"))
+    r = runner(made % ("planned", "planned") + keep.replace("${{ steps.prep.outputs.slug }}", "planned"))
+    assert "part = make" in r.stdout and "reuse =" not in r.stdout
+
+
 def test_a_plan_that_cannot_be_saved_fails_the_run(runner):
     step = _step("make-episode.yml", "Script, voice, photos, timeline")
     assert runner(step, PART="plan").returncode == 0
@@ -241,7 +270,7 @@ def test_a_plan_that_cannot_be_saved_fails_the_run(runner):
 
 
 def test_voice_takes_are_saved_though_the_run_changed_the_state(runner):
-    step = _step("make-episode.yml", "Keep the voice takes privately").replace("${{ steps.prep.outputs.slug }}", "new")
+    step = _step("make-episode.yml", "Keep the voice takes privately").replace("${{ steps.prep.outputs.slug }}", "new").replace("${{ steps.prep.outcome }}", "success")
     r = runner("""mkdir -p episodes/new/audio; cd episodes/new; echo s > script.json
         echo a > audio/take-00.raw.mp3; echo j > audio/take-00.raw.json; cd ../..
         echo changed > private/state/channel-stats.json   # what refresh_stats does
