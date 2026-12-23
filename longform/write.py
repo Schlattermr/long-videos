@@ -9,7 +9,7 @@ import re
 
 from . import channel_stats, competition, coverage, fingerprint, humanize, imagegen, llm, variety
 from .config import MUSIC_MOODS, NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
-from .episode import Episode, beat_id, ensure_ids, num
+from .episode import Episode, beat_id, ensure_ids, no_line, num, spoken
 
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on
 the investigation board (photos, handwriting, stamps, numbers), or one of the full-screen graphics,
@@ -321,7 +321,7 @@ STRUCTURES = {
 
 
 def _structures_allowed() -> dict:
-    recent = {e.get("structure") for e in _done()[-2:]}
+    recent = {_word(e.get("structure")) for e in _done()[-2:]}
     return {k: v for k, v in STRUCTURES.items() if k not in recent}
 
 
@@ -409,7 +409,7 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
         return ep.load("topic.json")
     done = _done_topics()
     system = ("You are the head of development for a faceless YouTube documentary channel. Niche: " + NICHE +
-              ". You pick topics that get clicked by a broad audience and keep them watching for 10+ minutes.")
+              ". You pick topics that get clicked by a broad audience and keep them watching to the end.")
     brief = (f"{'The owner asked for: ' + hint + chr(10) if hint else ''}"
              f"Already made (don't repeat or closely overlap): {json.dumps(done)}\n\n"
              "Favour: something the viewer already knows and uses (a brand, an industry, a league), a surprising 'how "
@@ -614,7 +614,7 @@ EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence le
 
 
 def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
-    """Written in two steps so long episodes (12-16 minutes) stay coherent: an outline (cast,
+    """Written in two steps so long episodes stay coherent: an outline (cast,
     chapters, which facts go where, how long each runs), then each chapter on its own, with the
     end of the previous chapter for continuity. Saved after every chapter, so a failed run resumes."""
     llm.STAGE["name"] = "script"
@@ -673,7 +673,14 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
                 '"music_mood":"the music under this chapter, one of: ' + "; ".join(f"{k} ({v})" for k, v in MUSIC_MOODS.items()) + '. Chapters that share a mood share one track, so change it only when the story\'s feeling really changes",'
                 '"facts":["f1"],"sets":["office","street"]}]}')
-        out = _tidy_plan(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True))
+        plan = lambda: _tidy_plan(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True), least=MIN_CHAPTERS)
+        try:
+            out = plan()
+        except RuntimeError as e:
+            if "outline" not in str(e):   # (Claude can't be reached)
+                raise
+            print(f"  {e}; asking again", flush=True)
+            out = plan()
         others = [e for e in _done() if e.get("slug") != ep.slug]   # a redo of this episode is not a repeat
         why = fingerprint.too_close_plan(out, others)
         if why:   # a plan that repeats the last episode's choices is sent back once
@@ -682,7 +689,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 again = _tidy_plan(llm.ask_json(SCRIPT_SYSTEM, user + f"\n\nYour plan was sent back: {why}. Plan the episode again and "
                                      "choose differently there (format, delivery, hook type, intro and ending types), "
                                      "everything else as before. Same JSON shape.", max_tokens=24000, plan=True))
-                if again.get("chapters") and not fingerprint.too_close_plan(again, others):
+                if len(again["chapters"]) >= MIN_CHAPTERS and not fingerprint.too_close_plan(again, others):
                     out = again
                 else:
                     print("  the second plan was no better; keeping the first", flush=True)
@@ -691,6 +698,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         choose_variety(out, ep.slug)
         if _word(out.get("structure")) not in allowed:
             print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
+            out["structure"] = _word(out.get("structure")) or ""   # (the history keeps it, and the next plan reads it)
         packaging(ep, out, facts)
         fix_titles(out, facts)
         choose_hook(out, facts, ep.slug)
@@ -771,6 +779,15 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                                   "evidence and graphics. Same JSON shape."), max_tokens=32000), "beats"))
             if _spoken_words(longer) > got:
                 ch["beats"] = longer
+        elif ci and got > LONG_CHAPTER * want:
+            # Every word is paid for, and the episode runs over by as much: one more pass, to its length.
+            print(f"  chapter {ci}: {got} of about {want} words; writing it to length", flush=True)
+            shorter = _clean_beats(_part(llm.ask_json(SCRIPT_SYSTEM, llm.cached(shared, task + f"\n\nYour draft ran to {got} spoken words:\n"
+                                   + json.dumps(ch["beats"], ensure_ascii=False)
+                                   + f"\n\nWrite the chapter again at about {want} spoken words (count them): keep the strongest facts and the "
+                                   "turn at the end, and leave the rest out. Same JSON shape."), max_tokens=32000), "beats"))
+            if SHORT_CHAPTER * want <= _spoken_words(shorter) < got:
+                ch["beats"] = shorter
         if not _spoken_words(ch["beats"]):   # a cut-off or unreadable reply, twice: stop here (the next run writes it),
             raise RuntimeError(f"chapter {ci} came back with no narration")   # never an episode with a chapter missing
         if ci == 0:
@@ -788,18 +805,22 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 ch["beats"] = trim_intro(ch["beats"])
                 left = intro_faults(ch["beats"])
                 print(f"  intro: {'; '.join(left) if left else 'now in shape'}", flush=True)
-        spoken = [b for b in ch["beats"] if b.get("say", "").strip()]
-        if ci == 0 and spoken and len(spoken[0]["say"].split()) > 16:
+        said = [b for b in ch["beats"] if b.get("say", "").strip()]
+        if ci == 0 and said and len(said[0]["say"].split()) > 16:
             # the hook must be speakable in about five seconds
             short = llm.ask(SCRIPT_SYSTEM, "Rewrite this opening line of a YouTube documentary as a hook spoken in about five "
-                            f"seconds, at most 16 words, keeping its most surprising fact:\n{spoken[0]['say']}\n"
-                            "Reply with the line only.", max_tokens=2000).strip().strip('"')
-            if short and len(short.split()) <= 16:
-                spoken[0]["say"] = short
+                            f"seconds, at most 16 words, keeping its most surprising fact:\n{said[0]['say']}\n"
+                            "Reply with the line only.", max_tokens=2000)
+            short = _one_line(short)
+            about = lambda t: {x for x in humanize._words(t) if len(x) > 3}
+            if short and len(short.split()) <= 16 and about(short) & about(said[0]["say"]):   # (a refusal is short too)
+                said[0]["say"] = short
         print(f"  chapter {ci}: {len(ch['beats'])} beats, {sum(len(b.get('say', '').split()) for b in ch['beats'])} words", flush=True)
         ep.save("script.json", out)
     out.pop("_writing", None)
     ensure_ids(out)
+    total = sum(_spoken_words(ch["beats"]) for ch in out["chapters"])
+    print(f"  script: {total} words of {words} planned, about {total / WORDS_PER_MINUTE:.1f} minutes spoken", flush=True)
     try:
         out["fingerprint"] = fp = fingerprint.of(out)
         near = fingerprint.report(fp, _done(), ep.slug)
@@ -818,12 +839,27 @@ def _worn_words() -> str:
             f"a format above that clearly beat our others): {', '.join(worn)}\n") if worn else ""
 
 
-def _tidy_plan(out) -> dict:
+MIN_CHAPTERS = 3   # the intro and two more: anything less is no episode, whatever its word counts say
+
+
+def _one_line(text) -> str:
+    """A one-line answer without what is sometimes put round it ("Here is a better title:", bold, quotes)."""
+    lines = [x for x in (spoken(x) for x in str(text or "").splitlines()) if x]
+    line = lines[-1] if lines else ""
+    return line[1:-1].strip() if len(line) > 2 and line[0] in '"“' and line[-1] in '"”' else line
+
+
+def _tidy_plan(out, least: int = 1) -> dict:
     """The outline in the shape the rest of the pipeline reads: the cast by id (a list of people is put in that form),
     the thumbnail an object, the titles plain text, the chapters objects."""
     if not isinstance(out, dict) or not isinstance(out.get("chapters"), list) or not any(isinstance(c, dict) for c in out["chapters"]):
         raise RuntimeError("the outline came back without chapters")
     out["chapters"] = [c for c in out["chapters"] if isinstance(c, dict)]
+    if len(out["chapters"]) < least:
+        raise RuntimeError(f"the outline came back with only {len(out['chapters'])} chapter(s)")
+    first = out["chapters"][0]
+    if least > 1 and num(first.get("words")) > 2 * INTRO_WORDS and not re.search(r"intro|open|hook|prologue|teaser", str(first.get("title")), re.I):
+        out["chapters"].insert(0, {"title": "Intro", "summary": str(out.get("hook") or ""), "words": INTRO_WORDS})   # (left out: the first chapter's story would be cut to 70 words)
     cast = out.get("cast")
     if isinstance(cast, list):
         cast = {str(c.get("id") or re.sub(r"\W+", "_", str(c.get("name") or "").lower()).strip("_") or f"p{i}"): c
@@ -850,7 +886,7 @@ def share_words(chapters: list, words: int) -> None:
     usual = sum(x for x in given if x > 0) / max(1, sum(x > 0 for x in given)) or 1
     given = [x if x > 0 else usual for x in given]   # a chapter with no count gets an average share
     planned = sum(given)
-    k = 1 if .9 * left <= planned <= 1.15 * left else left / max(1, planned)
+    k = 1 if left <= planned <= 1.15 * left else left / max(1, planned)
     for c, x in zip(rest, given):
         c["words"] = max(60, round(x * k))
 
@@ -886,7 +922,7 @@ def choose_variety(out: dict, slug: str) -> None:
     dev = out.get("device")
     if isinstance(dev, dict) and _word(dev.get("kind")) in variety.DEVICES:
         stops = []
-        for st in dev.get("stops") or []:
+        for st in _part(dev, "stops"):
             if isinstance(st, dict) and 0 < int(num(st.get("chapter"), -1)) < len(chs):
                 stops.append({"chapter": int(num(st["chapter"])), "level": min(1.0, max(0.0, num(st.get("level"), .5))),
                               "text": _badge_text(st.get("text"), 14)})
@@ -949,8 +985,10 @@ def intro_faults(beats: list) -> list:
 
 
 def trim_intro(beats: list) -> list:
-    """Last resort when the rewrite still has too many lines: framing lines after the hook are dropped."""
+    """Last resort when the rewrite is still out of shape: silent beats before the hook, and framing lines after it, are dropped."""
     out = list(beats)
+    while len(out) > 1 and not str(out[0].get("say") or "").strip() and any(str(b.get("say") or "").strip() for b in out):
+        out.pop(0)   # a silent beat before the hook: the click is not answered while nobody speaks
     for b in list(out[1:]):
         if sum(1 for x in out if str(x.get("say") or "").strip()) <= INTRO_LINES:
             break
@@ -986,11 +1024,12 @@ def _clean_beats(beats) -> list:
     """The beats Claude wrote, keeping only objects, with the narration always a string."""
     out = [b for b in (beats if isinstance(beats, list) else []) if isinstance(b, dict)]
     for b in out:
-        b["say"] = str(b.get("say") or "")
+        b["say"] = spoken(b.get("say"))
         b.pop("id", None)   # ids are given once the script is whole (ensure_ids): two chapters' "b1" would be one beat
     return out
 
 
+LONG_CHAPTER = 1.35    # one with more than this is written again to its length, once
 SHORT_CHAPTER = 0.85   # a chapter with fewer than this share of its planned words is written again, once
 
 
@@ -1143,13 +1182,15 @@ def choose_hook(out: dict, facts: str, slug: str = ""):
         print(f"  hook round skipped ({str(e)[:120]}); keeping the outline's hook", flush=True)
         return
     ans = ans if isinstance(ans, dict) else {}
-    best = str(ans.get("best") or "").strip().strip('"')
-    if best and len(best.split()) <= 16:
+    lines = {str(h.get("style")): _one_line(h.get("line")) for h in _part(ans, "hooks") if isinstance(h, dict)}
+    best = _one_line(spoken(ans.get("best")))
+    best = lines.get(best, best)   # (the winning style's name instead of its line)
+    if len(best.split()) > 1 and len(best.split()) <= 16:
         out["hook_options"] = [h for h in _part(ans, "hooks") if isinstance(h, dict)]
         if best != out.get("hook"):
             print(f"  hook: {out.get('hook')!r} -> {best!r} ({ans.get('why', '')})", flush=True)
         out["hook"] = best
-        won = next((h.get("style") for h in out["hook_options"] if str(h.get("line", "")).strip().strip('"') == best), None)
+        won = next((h.get("style") for h in out["hook_options"] if _one_line(h.get("line")) == best), None)
         if _word(won) in variety.HOOKS:
             out["hook_type"] = won
     else:
@@ -1162,8 +1203,8 @@ def fix_titles(out: dict, facts: str):
         why = title_problem(t)
         if not why:
             continue
-        new = llm.ask(SCRIPT_SYSTEM, f"This YouTube title breaks the channel's rules because {why}:\n{t}\n\n{TITLE_RULES}\n"
-                      f"Fact sheet:\n{facts}\n\nReply with the rewritten title only.", max_tokens=2000).strip().strip('"')
+        new = _one_line(llm.ask(SCRIPT_SYSTEM, f"This YouTube title breaks the channel's rules because {why}:\n{t}\n\n{TITLE_RULES}\n"
+                      f"Fact sheet:\n{facts}\n\nReply with the rewritten title only.", max_tokens=2000))
         ok = not title_problem(new)
         print(f"  title {'rewritten' if ok else 'still breaks the rules'}: {t!r} -> {new!r}", flush=True)
         if i == 0:
@@ -1174,16 +1215,16 @@ def fix_titles(out: dict, facts: str):
     out["title_options"] = list(dict.fromkeys(opts))
     th = out.setdefault("thumbnail", {})
     if foreign_money(th.get("number", "")):
-        new = llm.ask(SCRIPT_SYSTEM, f"Thumbnail number: {th['number']}\nThumbnails show money in US dollars only. "
+        new = _one_line(llm.ask(SCRIPT_SYSTEM, f"Thumbnail number: {th['number']}\nThumbnails show money in US dollars only. "
                       f"Fact sheet:\n{facts}\n\nReply with the same amount in US dollars, short like $120M, only.",
-                      max_tokens=500).strip().strip('"')
+                      max_tokens=500))
         th["number"] = new if new.startswith("$") and not foreign_money(new) and len(new) <= 10 else ""
         print(f"  thumbnail number in US dollars: {th['number']!r}", flush=True)
     why = thumb_problem(out.get("title", ""), th.get("text", ""))
     if why:
-        new = llm.ask(SCRIPT_SYSTEM, f"Title: {out.get('title')}\nThumbnail words: {th.get('text', '')}\nThe thumbnail's words "
+        new = _one_line(llm.ask(SCRIPT_SYSTEM, f"Title: {out.get('title')}\nThumbnail words: {th.get('text', '')}\nThe thumbnail's words "
                       f"don't work because {why}.\n{TITLE_RULES}\nFact sheet:\n{facts}\n\nReply with the new thumbnail "
-                      "words only (at most 3).", max_tokens=2000).strip().strip('"')
+                      "words only (at most 3).", max_tokens=2000))
         ok = not thumb_problem(out.get("title", ""), new)
         print(f"  thumbnail words {'rewritten' if ok else 'still repeat the title; kept'}: {th.get('text')!r} -> {new!r}", flush=True)
         if ok:
@@ -1210,31 +1251,127 @@ def factcheck(ep: Episode) -> dict:
               "framing are fine if fair. Quotes must be word for word. The narration is for a general audience: a fairly "
               "rounded number ('about twenty seven hundred stores', 'under two cents of every dollar') is correct, so "
               "never swap it for the exact figure, and keep corrections in the same plain words, with no source "
-              "talk ('according to', 'reports say') unless the claim is disputed.")
+              "talk ('according to', 'reports say') unless the claim is disputed. Corrected narration is read aloud as you write "
+              "it: numbers spelled out ('five point nine billion dollars'), no dashes, parentheses or notes.")
     user = (f"Fact sheet:\n{json.dumps(sheet, ensure_ascii=False)}\n\nScript beats:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
+            f"Shown with the script (packaging):\n{json.dumps(_packaging_facts(sc), ensure_ascii=False)}\n\n"
             "Check every beat (narration, and the numbers, dates and quotes in its shot). An article item's headline and "
             "text must be that outlet's real published wording (search for it): fix them to the exact words, or replace "
             "the item with a quote or note if they can't be found. Any amount in a currency other "
             "than US dollars must also be given in US dollars, in the narration and on screen (on screen the dollar "
-            "figure leads): add the conversion where it is missing. Reply with JSON: "
+            "figure leads): add the conversion where it is missing. "
+            "When you correct a figure, a name or a date, correct it everywhere it is said or shown: in that beat's narration and "
+            "its shot, in every other beat that repeats it, and in the packaging (the title, the thumbnail's number and words, "
+            "the description's opening, the device's readings, the chapter titles). Change the packaging only where a fact in it is wrong or no "
+            "longer agrees with the script (a fair rounding agrees); a corrected title stays under 60 characters with one number. "
+            "One entry per beat, with all its corrections. Reply with JSON: "
             '{"issues":[{"id":"beat id","problem":"...","say":"corrected narration or null","shot":{only the keys you '
             'correct (' + ", ".join(SCREEN_KEYS) + ', opts), each in full} or null}],'
+            '"packaging":{only the keys you correct, in the shape given} or null,'
             '"verdict":"pass|fixed"}')
+    checked = lambda r: isinstance(r, list) or (isinstance(r, dict) and ("issues" in r or "verdict" in r))
     report = llm.ask_json(system, user, max_tokens=32000, web=True)
+    if not checked(report):   # JSON, but no fact-check: saved, it would pass every line unread
+        print("  fact-check: the reply was no fact-check; asking again", flush=True)
+        report = llm.ask_json(system, user, max_tokens=32000, web=True)
+        if not checked(report):
+            raise RuntimeError("the fact-check came back without a verdict")
     report = report if isinstance(report, dict) else {"issues": _part(report, "issues")}
-    fixes = {str(i["id"]): i for i in _part(report, "issues") if isinstance(i, dict) and i.get("id")}
+    if isinstance(report.get("issues"), dict):   # (the corrections by beat id)
+        report["issues"] = [{"id": k} | v for k, v in report["issues"].items() if isinstance(v, dict)]
+    fixes = {}
+    for i in _part(report, "issues"):
+        if isinstance(i, dict) and i.get("id"):
+            fixes.setdefault(str(i["id"]), []).append(i)
     for ci, ch in enumerate(sc["chapters"]):
         for bi, b in enumerate(ch["beats"]):
-            fix = fixes.get(beat_id(ci, bi, b))
-            if fix:
+            card = _card_title(b)
+            for fix in fixes.pop(beat_id(ci, bi, b), []):   # (two problems with one beat may come as two entries)
                 if isinstance(fix.get("shot"), dict) and fix["shot"]:
                     # merged, so a correction that only restates what changed keeps the shot's kind and layout
                     b["shot"] = merge_screen(b.get("shot"), fix["shot"])
                 reword(b, fix.get("say"))
+            if card and card == ch.get("title") and _card_title(b):   # the chapter's name in the description is the one on its card
+                ch["title"] = _card_title(b)
+    if fixes:
+        print(f"  fact-check: corrections for beats that don't exist: {', '.join(fixes)}", flush=True)
+    _fix_packaging(sc, report.get("packaging"))
     usd_pass(ep, sc, sheet)
     ep.save("script.json", sc)
     ep.save("factcheck.json", report)
     return report
+
+
+def _card_title(beat: dict) -> str:
+    """The name on a chapter card beat ('' on any other)."""
+    items = (beat.get("shot") if isinstance(beat.get("shot"), dict) else {}).get("items")
+    return next((str(it.get("title") or "") for it in (items if isinstance(items, list) else [])
+                 if isinstance(it, dict) and it.get("type") == "chapter"), "")
+
+
+def _packaging_facts(sc: dict) -> dict:
+    """What states facts outside the beats: the title, the thumbnail, the description's opening, the corner device's
+    readings and the chapters' names. Written with the outline, before any line was checked."""
+    th = sc.get("thumbnail") if isinstance(sc.get("thumbnail"), dict) else {}
+    dev = sc.get("device") if isinstance(sc.get("device"), dict) else {}
+    out = {"title": sc.get("title"), "thumbnail": {k: th[k] for k in ("number", "text") if th.get(k)},
+           "description_hook": sc.get("description_hook"),
+           "device": {"label": dev.get("label"), "stops": [{"chapter": s.get("chapter"), "text": s.get("text")}
+                                                           for s in dev.get("stops") or [] if isinstance(s, dict)]} if dev else None,
+           "chapter_titles": [{"chapter": i, "title": c.get("title")} for i, c in enumerate(sc.get("chapters") or []) if i]}
+    return {k: v for k, v in out.items() if v}
+
+
+def _fix_packaging(sc: dict, fix) -> None:
+    """The fact-check's corrections to _packaging_facts put in, each only if it keeps the rules its first version had to."""
+    fix = fix if isinstance(fix, dict) else {}
+    text = lambda v: _one_line(v) if isinstance(v, (str, int, float)) and not no_line(v) else ""
+
+    def say(what, old, new):
+        print(f"  fact-check: {what} {old!r} -> {new!r}", flush=True)
+    old, new = sc.get("title"), text(fix.get("title"))
+    pack = sc.get("packaging") if isinstance(sc.get("packaging"), dict) else {}
+    if new and new != old and not title_problem(new):
+        sc["title"] = new
+        pack["titles"] = [new if t == old else t for t in _part(pack, "titles")]
+        for b in (b for c in sc["chapters"] for b in c["beats"]):   # the title card says it too
+            shot = b.get("shot") if isinstance(b.get("shot"), dict) else {}
+            for it in shot["items"] if isinstance(shot.get("items"), list) else []:
+                if isinstance(it, dict) and it.get("type") == "title" and it.get("title") == old:
+                    it["title"] = new
+        say("title", old, new)
+    th, tf = sc.get("thumbnail"), fix.get("thumbnail")
+    if isinstance(th, dict) and isinstance(tf, dict):
+        for key, new in (("number", text(tf.get("number"))), ("text", text(tf.get("text")))):
+            old = th.get(key)
+            good = (re.search(r"\d", new) and len(new) <= 10 and not foreign_money(new)) if key == "number" else not thumb_problem(str(sc.get("title") or ""), new)
+            if old and new and new != old and good:
+                th[key] = new
+                for t in _part(pack, "thumbnails"):   # the runners-up that say the same
+                    if isinstance(t, dict) and t.get(key) == old:
+                        t[key] = new
+                say(f"thumbnail {key}", old, new)
+    new = text(" ".join(str(fix.get("description_hook") or "").split()))
+    if new and len(new.split()) > 5 and new != sc.get("description_hook"):
+        say("description", sc.get("description_hook"), new)
+        sc["description_hook"] = new
+    dev, df = sc.get("device"), fix.get("device")
+    if isinstance(dev, dict) and isinstance(df, dict):
+        for f in (f for f in _part(df, "stops") if isinstance(f, dict)):
+            new = _badge_text(text(f.get("text")), 14)
+            for st in dev.get("stops") or []:
+                if new and st.get("chapter") == int(num(f.get("chapter"), -1)) and st.get("text") != new:
+                    say(f"device, chapter {st['chapter']}", st.get("text"), new)
+                    st["text"] = new
+    for f in (f for f in _part(fix, "chapter_titles") if isinstance(f, dict)):
+        ci, new = int(num(f.get("chapter"), -1)), text(f.get("title"))
+        if new and 0 < ci < len(sc["chapters"]) and new != sc["chapters"][ci].get("title"):
+            old = sc["chapters"][ci].get("title")
+            for b in sc["chapters"][ci]["beats"]:
+                if old and _card_title(b) == old:
+                    next(it for it in b["shot"]["items"] if isinstance(it, dict) and it.get("type") == "chapter")["title"] = new
+            sc["chapters"][ci]["title"] = new
+            say(f"chapter {ci}'s title", old, new)
 
 
 # The parts of a shot that put words and numbers on screen (board items, 3D overlays, a flow's boxes
@@ -1271,7 +1408,8 @@ def merge_screen(shot, part: dict) -> dict:
 def reword(beat: dict, say) -> None:
     """New narration for a beat, its pictures still landing where they did: a piece timed to a word the new line
     no longer says is timed to where that word was in the old one instead (else it fell back to a guess)."""
-    if not isinstance(say, str) or not say.strip():
+    say = spoken(say)
+    if not say or no_line(say):
         return
     old = humanize._words(beat.get("say", ""))
     beat["say"] = say
