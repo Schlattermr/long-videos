@@ -152,3 +152,8 @@ def test_a_later_call_finds_the_finished_clips_when_the_artifact_does_not_come(t
     (store / "shots-e1").mkdir()
     subprocess.run(["tar", "-cf", str(store / "shots-e1/shots.tar"), "-C", str(tmp_path), "s1/clip.mp4"], check=True)
     assert sh().returncode == 0 and (ci / "episodes/e1/cinema/s1/clip.mp4").read_text() == "clip"
+
+
+def test_a_washed_out_picture_is_not_answered_with_more_light():
+    """The advice for every hard-to-see picture was "raise the lights' power", for one near white too."""
+    assert "Washed out: lower it" in cinema.MURKY and "haze far too thick" in cinema.BLANK

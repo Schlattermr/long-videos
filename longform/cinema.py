@@ -901,7 +901,7 @@ BLANK = """build.py runs, but the camera sees nothing in part of the shot, so it
 {why}
 Usual causes: the camera (or a push, orbit or move) ends up inside or right against an object or the floor; the focus point
 is far from what fills the frame (with a low fstop everything melts into one colour); a big object sits between the
-camera and the subject. Fix it so the subject is in view, and in focus, in every frame."""
+camera and the subject; the lights are far too weak, or the haze far too thick. Fix it so the subject is in view, and in focus, in every frame."""
 
 FIX = """build.py failed in Blender:
 {error}
@@ -1774,8 +1774,8 @@ def _murky(g) -> str:
 MURKY = """build.py runs, but the picture is hard to make out:
 {why}
 Light the subject so it reads at a glance on a phone: a key light on it, a fill so the shadows aren't black, a rim to
-separate it from the background, and a background a few steps lighter or darker than the subject. Raise the lights'
-power (or the world's), not the exposure of a few pixels; keep the look's mood but never let the shot go black,
+separate it from the background, and a background a few steps lighter or darker than the subject. Too dark: raise the lights'
+power (or the world's), not the exposure of a few pixels. Washed out: lower it, or thin the haze. Either way keep the look's mood but never let the shot go black,
 white or one flat tone."""
 
 
