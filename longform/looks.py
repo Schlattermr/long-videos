@@ -63,7 +63,10 @@ def look_for(slug: str, script: dict) -> dict:
     order = []
     p = STATE / "episodes.json"
     if p.exists():
-        order = [e.get("look") for e in json.loads(p.read_text()) if e.get("slug") != slug and e.get("look")]
+        # (an episode made again has a new slug and the same title: its earlier copy is not a recent episode, or the redo
+        # would change its look and no longer match its saved 3D shots)
+        order = [e.get("look") for e in json.loads(p.read_text()) if e.get("look") and e.get("slug") != slug
+                 and not (e.get("title") and e.get("title") == script.get("title"))]
     name = script.get("look")
     if name not in LOOKS or name in order[-RECENT:]:
         ago = {n: next((k for k, x in enumerate(reversed(order)) if x == n), len(order) + 1) for n in LOOKS}

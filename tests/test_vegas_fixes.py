@@ -257,6 +257,16 @@ def test_looks_rotate_least_recently_used(tmp_path, monkeypatch):
     assert lk["name"] in {"teal_orange", "retro", "clean", "newsroom"}
     # a look not used lately is honoured
     assert looks.look_for("new", {"look": "sunset"})["name"] == "sunset"
+
+
+def test_an_episode_made_again_keeps_its_look(tmp_path, monkeypatch):
+    """A reuse run has a new slug; its earlier copy in the history made the look it had count as a recent one."""
+    from longform import looks
+    monkeypatch.setattr(looks, "STATE", tmp_path)
+    (tmp_path / "episodes.json").write_text(json.dumps([
+        {"slug": "a", "title": "One", "look": "noir"}, {"slug": "b", "title": "Two", "look": "neon"}]))
+    assert looks.look_for("c", {"title": "Two", "look": "neon"})["name"] == "neon"
+    assert looks.look_for("c", {"title": "Three", "look": "neon"})["name"] != "neon"
     # every look has its type and accent, and their files exist
     for name in looks.LOOKS:
         st = looks.style({"name": name})
