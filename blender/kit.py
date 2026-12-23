@@ -383,6 +383,7 @@ def callout(point, label_at, title: str, sub: str = "", frame: int = 1, size: fl
     for o in (dot, card, t1, t2):
         if o:
             pop(o, frame + (0 if o is dot else 10))
+    _cues[:] = [c for c in _cues if c[2] != dot.name]   # (the sound belongs to the card, not to the marker a third of a second before it)
     hold["callout"] = json.dumps([o.name for o in (dot, ln, card, t1, t2) if o])   # (drop_texts takes it out whole)
     hold["width"], hold["shown"] = w, frame + 25   # (for _place_callouts)
     return [o for o in (dot, ln, card, t1, t2) if o]
@@ -517,7 +518,8 @@ def push(cam, to, start: int = 1, end: int | None = None):
 def orbit(cam, degrees: float = 20, centre=None, start: int = 1, end: int | None = None):
     """Swing the camera around `centre` (the aim point by default) by `degrees` over the shot:
     10-40 degrees reads as cinema, more as a turntable. Labels stay square with face_camera()."""
-    centre = Vector(centre or bpy.data.objects["aim"].location)
+    aim = next((c.target for c in cam.constraints if c.type == "TRACK_TO" and c.target), None)   # (its own: a second camera has a second aim)
+    centre = Vector(centre or (aim or bpy.data.objects["aim"]).location)
     pivot = empty("orbit", centre)
     bpy.context.view_layer.update()   # the pivot's matrix is stale until then: the camera jumped onto the aim point
     # an orbit made earlier swings inside this one; and with the parent's inverse the camera's own location stays in
@@ -553,8 +555,10 @@ def pop(obj, frame: int, overshoot: float = 1.12, out: int | None = None):
     keys = {frame: (0, 0, 0), frame + 9: tuple(v * overshoot for v in full), frame + 15: full}
     if frame > 1:
         keys[frame - 1] = (0, 0, 0)
-    if out:
-        keys[out - 8], keys[out] = full, (0, 0, 0)
+    if out:   # (soon after it came: it stops growing there, or it came back after `out` and stayed)
+        out = max(out, frame + 2)
+        keys = {f: v for f, v in keys.items() if f <= frame or f < out - 8}
+        keys[max(out - 8, frame + 1)], keys[out] = full, (0, 0, 0)
     move(obj, "scale", keys)
 
 
@@ -565,7 +569,8 @@ def draw_on(curve_obj, start: int, end: int):
 
 
 def face_camera(obj):
-    """Keep obj square to the camera during any move (labels, cards, floating panels)."""
+    """Keep obj square to the camera during any move (labels, cards, floating panels): its own x points right, y up and z
+    at the camera, so a card is thin along z."""
     con = obj.constraints.new("COPY_ROTATION")
     con.name = "face_camera"   # (kit.camera points it at itself when it is made later)
     con.target = bpy.context.scene.camera
@@ -698,6 +703,26 @@ def _shown(o) -> bool:
     return True
 
 
+def _overlap(p, q) -> float:
+    """How much of the smaller of two texts the other covers on screen: their own outlines (corners in order), since the
+    upright boxes round two lines on a page lying a little crooked overlap though the lines don't."""
+    def area(t):
+        return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(t, t[1:] + t[:1])) / 2
+    p, q = (t if area(t) > 0 else t[::-1] for t in (p, q))
+    both = p
+    for a, b in zip(q, q[1:] + q[:1]):   # p cut along each side of q
+        side = [(b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) for x, y in both]
+        cut = []
+        for k, (c, d) in enumerate(zip(both, both[1:] + both[:1])):
+            m, n = side[k], side[(k + 1) % len(both)]
+            if m >= 0:
+                cut.append(c)
+            if m * n < 0:
+                cut.append(tuple(u + (v - u) * m / (m - n) for u, v in zip(c, d)))
+        both = cut
+    return abs(area(both)) / max(min(area(p), area(q)), 1e-6)
+
+
 def text_report(step: int = 3) -> dict:
     """The hard readability check of every text in the scene (kit.text or plain bpy), every `step` frames and at
     the test frames, while it is shown (at least 0.9 of its resting size, not hidden or faded): wholly inside the frame, facing the
@@ -729,6 +754,7 @@ def text_report(step: int = 3) -> dict:
         sc.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
         cam = sc.camera.matrix_world.translation
+        corners = {}   # each text's front face on screen at this frame, in pixels
         for o in texts:
             if big[o.name] < 1e-4 or size[o.name][k] < 0.9 * big[o.name]:
                 continue   # not on screen yet, or on its way in or out
@@ -760,6 +786,7 @@ def text_report(step: int = 3) -> dict:
                 why.append(("hidden", f"partly hidden behind {by}"))
             if all(z > 0 for _, _, z in proj):
                 xs, ys = [x * W for x, _, _ in proj], [(1 - y) * H for _, y, _ in proj]
+                corners[o.name] = [(xs[k], ys[k]) for k in (1, 5, 6, 2)]
                 boxes.setdefault(f, []).append([o.name, round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))])
             for cat, w in why:
                 bad.setdefault((o.name, cat), []).append((f, w))
@@ -768,9 +795,7 @@ def text_report(step: int = 3) -> dict:
         for x in range(len(here)):
             for y in range(x + 1, len(here)):
                 a, b = here[x], here[y]
-                iw, ih = min(a[3], b[3]) - max(a[1], b[1]), min(a[4], b[4]) - max(a[2], b[2])
-                small = min((a[3] - a[1]) * (a[4] - a[2]), (b[3] - b[1]) * (b[4] - b[2]))
-                if iw > 0 and ih > 0 and small > 0 and iw * ih > .12 * small:
+                if _overlap(corners[a[0]], corners[b[0]]) > .12:
                     bad.setdefault((a[0], "overlap"), []).append((f, f"on top of the text \"{str(bpy.data.objects[b[0]].data.body)[:30]}\""))
     for (name, _), hits in bad.items():
         fs = [f for f, _ in hits]
@@ -938,27 +963,31 @@ def check_pops(step: int = 3) -> list:
         return []
     meshes = [o for o in sc.objects if o.type == "MESH"]
     frames = list(range(1, FRAMES + 1, step))
-    seen = {o.name: [] for o in meshes}   # (frame, drawn, world centre)
+    seen = {o.name: [] for o in meshes}   # (frame, drawn, world centre, centre as the camera has it, size)
     for f in frames:
         sc.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
+        eye = sc.camera.matrix_world.inverted()
         for o in meshes:
             ev = o.evaluated_get(dg)
             c = sum((ev.matrix_world @ Vector(v) for v in ev.bound_box), Vector()) / 8
-            seen[o.name].append((f, _drawn(o, dg), c.copy()))
+            seen[o.name].append((f, _drawn(o, dg), c.copy(), eye @ c, ev.dimensions.copy()))
     problems = []
     for o in meshes:
         rows = seen[o.name]
-        top = max(d for _, d, _ in rows)
+        top = max(r[1] for r in rows)
         if top <= 1e-6:
             continue
-        ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
-        size = max(ev.dimensions) or 0.1
-        far = max((a[2] - b[2]).length for a in rows[::4] for b in rows[::4]) if len(rows) > 1 else 0
+        dims = max(rows, key=lambda r: r[1])[4]   # (full grown: a housing made for a crate still popping in was too small for it)
+        size = max(dims) or 0.1
+        # how far it goes while it is there at its size (a group popped by its parent only grows out from it), through the
+        # set and past the camera (a label that rides with the camera stays where it is on screen)
+        there = [r for r in rows if r[1] >= .8 * top][::4]
+        far = min(max((a[k] - b[k]).length for a in there for b in there) for k in (2, 3))
         if far < max(0.3, size):   # it doesn't travel: a callout popping on is not this
             continue
         for k in range(1, len(rows)):
-            (f0, d0, _), (f1, d1, _) = rows[k - 1], rows[k]
+            (f0, d0), (f1, d1) = rows[k - 1][:2], rows[k][:2]
             on, off = d0 < .05 * top <= d1, d1 < .05 * top <= d0
             if not (on or off):
                 continue
@@ -979,7 +1008,7 @@ def check_pops(step: int = 3) -> list:
             near = [r for r in (rows[k:k + 2] if on else rows[max(0, k - 2):k]) if r[1] >= .05 * top]
             way = (near[-1][2] - near[0][2]) if len(near) > 1 else (rows[k][2] - rows[k - 1][2])
             problems.append({"object": o.name, "frame": f, "at": [round(x, 3) for x in c], "way": [round(x, 3) for x in way],
-                             "size": [round(x, 3) for x in ev.dimensions], "on": bool(on),
+                             "size": [round(x, 3) for x in dims], "on": bool(on),
                              "why": ("appears out of nothing" if on else "vanishes") + " in plain view while moving"})
     sc.frame_set(1)
     first = {}
@@ -1049,7 +1078,8 @@ def conveyor(start=(-3, 0, 0), end=(3, 0, 0), height: float = 0.8, width: float 
     L = (b - a).length
     u = (b - a).normalized()
     yaw = math.atan2(u.y, u.x)
-    T = tunnel
+    # a box comes into being wholly inside its tunnel, and never runs into the next one (big boxes on a default belt did both)
+    T, spacing = max(tunnel, box_size[0] + .2), max(spacing, box_size[0] * 1.25)
     belt_mat = belt_mat or material(name + "_rubber", colour=(0.03, 0.03, 0.035), rough=0.9)
     frame_mat = material(name + "_frame", colour=(0.22, 0.24, 0.28), rough=0.4, metal=0.6)
     box_mat = box_mat or material(name + "_card", colour=(0.62, 0.45, 0.28), rough=0.8, bump=0.05, bump_scale=40)

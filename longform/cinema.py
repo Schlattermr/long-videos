@@ -1200,8 +1200,10 @@ TEXT_FADE_S = 1.5       # the picture fading up or down at a shot's ends: text f
 TEXT_FADE_DIM = 0.4     # (under this share of the shot's typical brightness) are a fade, not unreadable text
 
 
-def _rgb(src, frames: list | None = None, width: int = 1920):
-    """Frames as RGB arrays: from a PNG (frames None) or the given frame numbers (from 1) of a video."""
+def _rgb(src, frames: list | None = None, width: int = 1920, finish: str = ""):
+    """Frames as RGB arrays: from a PNG (frames None; with the shot's finish_filter, as it will air) or the given frame
+    numbers (from 1) of a video."""
+    import tempfile
     import numpy as np
     h = width * 9 // 16
     if frames is None:
@@ -1209,9 +1211,11 @@ def _rgb(src, frames: list | None = None, width: int = 1920):
     else:
         sel = "+".join(f"eq(n\\,{f - 1})" for f in frames)
         cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-vf", f"select='{sel}'", "-fps_mode", "passthrough"]
-    raw = subprocess.run(cmd + ["-vf" if frames is None else "-s", f"scale={width}:{h}" if frames is None else f"{width}x{h}",
-                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, h, width, 3)
+    with tempfile.TemporaryFile() as f:   # (on disk: a long shot's frames at full size are over a gigabyte)
+        subprocess.run(cmd + ["-vf" if frames is None else "-s", (f"{finish}," if finish else "") + f"scale={width}:{h}" if frames is None
+                              else f"{width}x{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=f, stderr=subprocess.DEVNULL)
+        raw = np.memmap(f, np.uint8, "r") if os.fstat(f.fileno()).st_size else np.zeros(0, np.uint8)
+    return raw.reshape(-1, h, width, 3)
 
 
 def text_contrast(rgb, box: list, scale: float = 1.0) -> float | None:
@@ -1258,16 +1262,9 @@ def _fading(report: dict, rgb_by_frame: dict) -> set:
     return {f for f, v in lum.items() if (int(f) <= edge or int(f) > total - edge) and v < TEXT_FADE_DIM * typical}
 
 
-def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0) -> list:
-    """Every text fault of a shot: the geometry faults Blender found (cut off, turned away, too small, hidden), and
-    texts too close in tone to what is behind them in any rendered frame given ({frame: rgb}) where the text is
-    fully shown (Blender leaves out a text growing, shrinking, hidden or faded; a fade of the whole picture at the
-    shot's ends is left out here). No share of frames is allowed to fail: one unreadable frame fails the shot."""
-    if not report or report.get("error"):
-        return ["the text check could not run" + (f": {report['problems'][0]['problem']}" if report and report.get("problems") else "")]
-    out = [f"\"{p.get('body', '')}\" ({p['object']}), frames {p['frames']}: {p['problem']}" for p in report.get("problems") or []]
-    seen = {}
-    fade = _fading(report, rgb_by_frame)
+def _contrasts(report: dict, rgb_by_frame: dict, scale: float = 1.0) -> dict:
+    """{text object: [(frame, contrast)]} in the rendered frames given, the picture's own fades left out."""
+    seen, fade = {}, _fading(report, rgb_by_frame)
     for f, rgb in rgb_by_frame.items():
         if f in fade:
             continue
@@ -1275,8 +1272,52 @@ def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0) -> lis
             r = text_contrast(rgb, box, scale)
             if r is not None:
                 seen.setdefault(box[0], []).append((f, r))
+    return seen
+
+
+def _still_contrasts(shot_dir: Path) -> dict:
+    """What the test stills of this very build.py measured ({} when it has not been tested)."""
+    try:
+        return json.loads((shot_dir / "tests" / f"contrast_{_script_hash(shot_dir)}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _as_full_size(seen: dict, stills: dict) -> dict:
+    """Contrasts measured in the small preview as they would be at full size. Letters a few pixels high blur into what is
+    behind them: a text of 7:1 measured 2.7:1 in the preview, so nearly every label was sent back, then taken out. How
+    much a text loses is read off the test stills (full size) nearest in time; one they never saw, or that all but
+    vanishes at the preview's size, is left to the check of the finished render."""
+    import math
+    out = {}
     for name, rs in seen.items():
-        low = [(f, r) for f, r in rs if r < TEXT_CONTRAST]
+        loss = []
+        for f, r in stills.get(name, []):
+            g, small = min(rs, key=lambda x: abs(x[0] - f))
+            if abs(g - f) <= 2 and r > 1.5:
+                loss.append((f, min(1.0, math.log(small) / math.log(r))))
+        for f, r in rs if loss else []:
+            k = min(loss, key=lambda x: abs(x[0] - f))[1]
+            if k >= .1:
+                out.setdefault(name, []).append((f, math.exp(math.log(r) / k)))
+    return out
+
+
+def text_unreadable(report: dict, rgb_by_frame: dict, scale: float = 1.0, stills: dict | None = None) -> list:
+    """Every text fault of a shot: the geometry faults Blender found (cut off, turned away, too small, hidden), and
+    texts too close in tone to what is behind them in any rendered frame given ({frame: rgb}) where the text is
+    fully shown (Blender leaves out a text growing, shrinking, hidden or faded; a fade of the whole picture at the
+    shot's ends is left out here). No share of frames is allowed to fail: one unreadable frame fails the shot.
+    stills: the frames are the small preview's, read against these contrasts of the full-size test stills."""
+    if not report or report.get("error"):
+        return ["the text check could not run" + (f": {report['problems'][0]['problem']}" if report and report.get("problems") else "")]
+    out = [f"\"{p.get('body', '')}\" ({p['object']}), frames {p['frames']}: {p['problem']}" for p in report.get("problems") or []]
+    seen = _contrasts(report, rgb_by_frame, scale)
+    if stills is not None:
+        seen = _as_full_size(seen, stills)
+    least = TEXT_CONTRAST * (1 if stills is None else .8)   # (worked out from the small preview, it is only roughly right)
+    for name, rs in seen.items():
+        low = [(f, r) for f, r in rs if r < least]
         if low:
             body = report.get("bodies", {}).get(name, name)
             worst = min(r for _, r in low)
@@ -1402,7 +1443,8 @@ def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
     left = None
     try:
         (shot_dir / "build.py").write_text(new, encoding="utf-8")
-        m = preview(shot_dir, frames, 97)
+        runs = all(FAULT_OBJECT.match(b) for b in text_gate(shot_dir, frames))   # (the stills first: the preview is read against them)
+        m = preview(shot_dir, frames, 97) if runs else None
         left = text_gate(shot_dir, frames) if m and not m["blank"] else None
         if left is not None:   # (a fault only the finished render showed, such as a text cut off, is not mended by a card)
             still = {x.group(1) for b in left if (x := FAULT_OBJECT.match(b))} | set(names)
@@ -1517,8 +1559,10 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     if murky:
         return {"ok": False, "error": MURKY.format(why="; ".join(murky)), **seen}
     report = json.loads((shot_dir / "text_report.json").read_text()) if (shot_dir / "text_report.json").exists() else {}
-    try:
-        unreadable = text_unreadable(report, {f: _rgb(png[f])[0] for f in fs})
+    try:   # (with the finish on: its bloom and grain take a tenth to a quarter off a text's contrast)
+        rgb = {f: _rgb(png[f], finish=finish_filter(shot_dir))[0] for f in fs}
+        unreadable = text_unreadable(report, rgb)
+        (tdir / f"contrast_{_script_hash(shot_dir)}.json").write_text(json.dumps(_contrasts(report, rgb)))   # for preview()
     except Exception as e:   # the measurement itself failed: never counted as readable
         unreadable = [f"the text check could not be measured ({type(e).__name__}: {e})"]
     try:   # every moving thing that pops in or out in view (kit.check_pops); no file means the check didn't run
@@ -1576,7 +1620,8 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
     try:   # every text in every measured frame (the stills see 7): fixed now, not found after the full render
         report = json.loads((shot_dir / "text_report.json").read_text())
         at = sorted({int(k) for k in report.get("boxes", {})})
-        text = text_unreadable(report, dict(zip(at, _rgb(mp4, at, 480))) if at else {}, scale=0.25)
+        text = text_unreadable(report, dict(zip(at, _rgb(mp4, at, 480))) if at else {}, scale=0.25,
+                               stills=_still_contrasts(shot_dir))
     except Exception as e:
         text = [f"the text check could not run on the preview ({type(e).__name__}: {str(e)[:160]})"]
     import hashlib
@@ -1869,6 +1914,9 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
             print(f"  {s['id']}: frames {rng[0]}-{rng[1]} came back damaged; rendering them again", flush=True)
             runs[i] = one(rng)
     r = next((x for x in runs if x.returncode), runs[-1])
+    gpu = next((ln for ln in (r.stdout or "").splitlines() if ln.startswith("CYCLES on ")), "") if extra else ""
+    if gpu:   # (the README says to look for it)
+        print(f"  {s['id']}: {gpu}", flush=True)
     n = len(list(frames_dir.glob("frame_*.png")))
     if not r.returncode and _bad_frames(frames_dir, (1, s["frames"])):
         print(f"  {s['id']}: render failed: frames {_runs(_bad_frames(frames_dir, (1, s['frames'])))[:200]} are damaged", flush=True)
@@ -1927,8 +1975,8 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
     try:
         report = json.loads((shot_dir / "text_report.json").read_text())
         check_at = sorted({int(f) for f in report.get("boxes", {})})   # every frame Blender measured (every third)
-        got = _rgb(clip, check_at, 960) if check_at else []
-        bad = text_unreadable(report, dict(zip(check_at, got)), scale=0.5)
+        got = _rgb(clip, check_at) if check_at else []   # (at full size: at half, a readable 4.7:1 measured 2.8:1)
+        bad = text_unreadable(report, dict(zip(check_at, got)))
     except Exception as e:
         bad = [f"the text check could not run on the render ({type(e).__name__}: {str(e)[:200]})"]
     if bad:
