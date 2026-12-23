@@ -304,6 +304,7 @@ def plan(ep: Episode) -> dict:
     if end:
         out["shots"] = [s for s in out["shots"] if s["start"] + s["frames"] / FPS <= end["start"] + 1e-3] + [end]
         print(f"Cinema: the outro gets its own shot ({end['title']})", flush=True)
+    out["look"] = _look(ep)
     ep.save("cinema/plan.json", out)
     try:
         ep.save("cinema/made-for.json", _made_for(ep))
@@ -312,11 +313,22 @@ def plan(ep: Episode) -> dict:
     return out
 
 
+def _look(ep: Episode) -> str:
+    """The name of the episode's look ("" when it can't be told)."""
+    try:
+        from .looks import look_for
+        return look_for(ep.slug, ep.load("script.json"))["name"]
+    except Exception:
+        return ""
+
+
 def _made_for(ep: Episode) -> dict:
     """{beat id: [its words, its frames, its start]}: what the shots are made for, kept with them, so another run of
-    the episode can tell which still fit."""
+    the episode can tell which still fit. The outro says nothing, but its shot has the episode's title in it: every
+    episode's outro is as long, and one was laid over another's."""
     at = {t["id"]: t for t in ep.load("timeline.json")}
-    return {i: [str(b.get("say") or ""), at[i]["frames"], at[i]["start"]]
+    title = str(ep.load("script.json").get("title") or "")
+    return {i: [title if i == "outro" else str(b.get("say") or ""), at[i]["frames"], at[i]["start"]]
             for i, b in ((beat_id(ci, bi, b), b) for ci, bi, b in ep.beats()) if i in at}
 
 
@@ -337,14 +349,26 @@ def _restore(ep: Episode) -> dict | None:
             print("Cinema: the saved 3D shots don't fit this version of the episode; planning new ones", flush=True)
             return None
         dst = ep.path("cinema", "plan.json").parent
+        keep = {s["id"] for s in fit}
         for s in fit:
             if (src / s["id"]).is_dir():
                 shutil.copytree(src / s["id"], dst / s["id"], dirs_exist_ok=True)
+            clip = dst / s["id"] / "clip.mp4"
+            if clip.exists() and _frames(clip) != s["frames"]:   # damaged: built again, not left without a shot
+                print(f"Cinema: the saved clip of {s['id']} is damaged; it is built again", flush=True)
+                clip.unlink()
+                keep.discard(s["id"])
         results = json.loads((src / "results.json").read_text()) if (src / "results.json").exists() else {}
-        keep = {s["id"] for s in fit}
         ep.save("cinema/results.json", {k: v for k, v in results.items() if k in keep})
         ep.save("cinema/made-for.json", now)
         out = {**plan_, "shots": fit}
+        if plan_.get("look") and plan_["look"] != _look(ep):
+            # A new run draws its own look when the script's was used lately: the shots kept theirs, and the episode around
+            # them came out in other colours. The look they were made in is the episode's.
+            script = ep.load("script.json")
+            ep.save("script.json", {**script, "look": plan_["look"]})
+            if _look(ep) != plan_["look"]:
+                print(f"Cinema: the saved 3D shots were made in the look '{plan_['look']}', the episode is now '{_look(ep)}'", flush=True)
         ep.save("cinema/plan.json", out)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
         if src.exists():
@@ -728,7 +752,7 @@ def _images_used(ep: Episode) -> int:
 
 # kit functions Claude isn't shown: the ones the pipeline adds, the checks kit.done runs, and flicker (the rules forbid it)
 PIPELINE_ONLY = {"drop_texts", "back_texts", "cover_pops", "drop_objects", "check_frame", "text_report", "check_camera", "check_pops", "flicker",
-                 "image_plane"}   # a shot has no image files to load
+                 "image_plane", "image_material"}   # a shot has no image files to load
 
 
 def _kit_api() -> str:
@@ -926,7 +950,7 @@ def _apply_edits(script: str, text: str) -> str | None:
     """Apply SEARCH/REPLACE blocks; None if a block's SEARCH text isn't in the script exactly once, a block is
     malformed, or the edits break the script's syntax (a full script in a code block is taken as a rewrite)."""
     text = text.replace("\r\n", "\n")
-    blocks = re.findall(r"<<<<<<< SEARCH[ \t]*\n(.*?)\n=======[ \t]*\n(.*?)\n?>>>>>>> REPLACE", text, re.S)
+    blocks = re.findall(r"<{7,} SEARCH[ \t]*\n(.*?)\n={7,}[ \t]*\n(.*?)\n?>{7,} REPLACE", text, re.S)
     if len(blocks) != len(re.findall(r"^<<<<<<<", text, re.M)):
         return None   # (never half of the edits, nor the markers themselves as the script)
     if not blocks:
@@ -1637,7 +1661,7 @@ def _ask(prompt: str, cwd: Path, images: bool) -> dict:
     sp.write_text(_system(), encoding="utf-8")
     cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json", "--model", MODEL,
            "--system-prompt-file", str(sp), "--tools", "Read", "--allowedTools", "Read",
-           "--max-turns", "6" if images else "4", "--no-session-persistence", "--strict-mcp-config"]
+           "--max-turns", "6", "--no-session-persistence", "--strict-mcp-config"]
     try:
         r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=1800,
                            encoding="utf-8", errors="replace")
@@ -1652,8 +1676,17 @@ def _ask(prompt: str, cwd: Path, images: bool) -> dict:
 
 
 def _limited(res: dict) -> bool:
+    text = re.sub(r"not your usage limit", "", str(res.get("result", "")) + str(res.get("errors", "")), flags=re.I)
+    # ("You've hit your session limit · resets 3:45pm", or weekly, Sonnet, monthly spend: any "hit your ..." is a limit)
+    return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|hit your |resets? at", text, re.I))
+
+
+def _passing(res: dict) -> bool:
+    """A failed call that a few minutes may mend: Claude's servers busy or not answering, or a lost connection."""
     text = str(res.get("result", "")) + str(res.get("errors", ""))
-    return bool(res.get("is_error")) and bool(re.search(r"usage limit|rate limit|limit reached|hit your limit|resets? at", text, re.I))
+    return bool(res.get("is_error")) and bool(re.search(
+        r"API Error: 5\d\d|overloaded|high load|temporar|connection|connect to|timed out|no response|stalled|stopped arriving"
+        r"|status\.claude\.com", text, re.I))
 
 
 def tint_filter(tint: str = "", k: float = 0.0) -> str:
@@ -2012,7 +2045,8 @@ class _Usage:
 
 
 def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: bool) -> str | None:
-    """A call, waiting out usage limits (checked every 30 minutes). The reply text, or None."""
+    """A call, waiting out usage limits (checked every 30 minutes) and short outages. The reply text, or None."""
+    tries = 0
     while True:
         res = _ask(prompt, cwd, images)
         usage.add(res)
@@ -2021,6 +2055,11 @@ def _call(prompt: str, cwd: Path, images: bool, usage: _Usage, wait_for_limits: 
         if _limited(res) and wait_for_limits:
             print(f"  usage limit reached ({str(res.get('result', ''))[:160]}); waiting 30 minutes", flush=True)
             time.sleep(1800)
+            continue
+        if _passing(res) and tries < 4 and not _past():   # (a shot whose first call failed was given up for good)
+            tries += 1
+            print(f"  Claude is not answering ({str(res.get('result', ''))[:160]}); trying again in {2 * tries} minutes", flush=True)
+            time.sleep(120 * tries)
             continue
         if res.get("is_error"):
             print(f"  Claude call failed: {str(res.get('result') or res.get('subtype') or '')[:300]}", flush=True)
@@ -2042,6 +2081,8 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
         print(f"  {s.get('id', '')} text check off ({type(e).__name__}: {e})", flush=True)
     reply = _call(f"{brief}\n\n{WRITE}", shot_dir, ref.exists(), usage, wait)
     script = _code(reply or "")
+    if reply and not script:   # cut off, or no code in it: asked once more (the shot was given up for good)
+        script = _code(_call(f"{brief}\n\n{WRITE}", shot_dir, ref.exists(), usage, wait) or "")
     if not script:
         return False, "no script written", 0
     good = None   # the last script that rendered its test frames: a shot is never dropped while one exists
@@ -2085,15 +2126,17 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
             if reply is None:
                 return True, "review failed; the shot as it was is used", n
             print(f"  {s['id']} look {n}: {reply.strip().splitlines()[0][:160] if reply.strip() else '(empty)'}", flush=True)
-            if reply.strip().upper().startswith("OFF TOPIC"):
-                return False, "off topic: " + re.sub(r"\s+", " ", reply.strip()[9:]).strip(" :-")[:200], n
-            if reply.strip().upper().startswith("OK") and t.get("unreadable"):
+            # ("**OK**" is an OK; "OK, but ..." with edits under it is not: they were thrown away)
+            passed = bool(re.match(r"[\W_]*OK", reply, re.I)) and "<<<<<<<" not in reply
+            if re.match(r"[\W_]*OFF TOPIC", reply, re.I):
+                return False, "off topic: " + re.sub(r"\s+", " ", re.split("off topic", reply, maxsplit=1, flags=re.I)[1]).strip(" :-*")[:200], n
+            if passed and t.get("unreadable"):
                 # the look passed it, the measurement didn't: the text is fixed first
                 print(f"  {s['id']} text {n}: {t['unreadable'][0][:160]}", flush=True)
                 seen.append("text: " + "; ".join(t["unreadable"])[:200])
                 reply = _call(f"{brief}\n\n{look}" + TEXTFIX.format(why="\n".join("- " + u for u in t["unreadable"]), script=script),
                               shot_dir, True, usage, wait)
-            elif reply.strip().upper().startswith("OK") and "\nPOPS" in t["check"] and not last_round:
+            elif passed and "\nPOPS" in t["check"] and not last_round:
                 # things popping in and out of view as they travel (the conveyor's boxes): fixed before the motion check
                 why = t["check"].split("\nPOPS", 1)[1].split("\n", 1)[0]
                 print(f"  {s['id']} pops {n}: {why[:160]}", flush=True)
@@ -2101,7 +2144,7 @@ def _build_one(ep: Episode, s: dict, recipe: str, shot_dir: Path, usage: _Usage,
                 reply = _call(f"{brief}\n\n{look}" + MOTION.format(why="Moving things pop in or out in plain view" + why
                               + "\nGive each a way in and out: a machine housing, chute or tunnel mouth it rides into and "
                               "out of, or start and end its path outside the frame.", script=script), shot_dir, True, usage, wait)
-            elif reply.strip().upper().startswith("OK"):
+            elif passed:
                 # the stills look right: now the motion, every frame at low resolution
                 m = preview(shot_dir, s["frames"], n)
                 if m is not None and m.get("text") and not last_round:
