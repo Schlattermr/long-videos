@@ -84,6 +84,18 @@ def _formula(text: str, cells: list, row: int) -> tuple:
     return lo, hi, [cells[n - 1] for n in used]
 
 
+_LOSS = re.compile(r"\b(?:loss|losses|lost|loses|losing|shortfall|short|gap|deficit|debt|drop|dropped|fall|fell|down|decline|cut|less|fewer|behind|"
+                   r"owed|owes|burned|hole|difference)\b", re.I)
+
+
+def _round_spare(value, unit: float) -> float:
+    """How far a result may be from a big figure printed in round numbers: "$220M" can be anything from 215 to 225. None
+    for one below a thousand, or with only one digit before its zeros."""
+    digits = re.sub(r"\D", "", (re.search(r"\d[\d,]*(?:\.\d+)?", str(value)) or [""])[0]).lstrip("0")
+    zeros = len(digits) - len(digits.rstrip("0"))
+    return unit * 10 ** zeros / 2 if "." not in str(value) and len(digits) - zeros >= 2 and unit * int(digits or 0) >= 1000 else 0.0
+
+
 def _sheet(shot: dict) -> list:
     rows = [r for r in shot.get("rows") or [] if isinstance(r, dict)]
     cells, bad = [figure(r.get("value")) for r in rows], []
@@ -97,9 +109,13 @@ def _sheet(shot: dict) -> list:
         a, b, unit, how = cells[k]
         # the sign or size is sometimes in the label ("percent of visitors", "in millions"): then only the digits are judged
         kinds = {c[3] for c in used} | {how}
-        factors = [1.0] + ([100.0, .01] if len(kinds & {"%", "¢"}) != 1 or "" in kinds else []) \
+        # (or the formula itself turns a share into a percent, "=B1/B2*100")
+        factors = [1.0] + ([100.0, .01] if len(kinds & {"%", "¢"}) != 1 or "" in kinds or re.search(r"[*/×÷]\s*100\b", str(r["formula"])) else []) \
             + ([1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9] if "size" in kinds and "" in kinds else [])
-        if not any(lo * f <= b + unit / 2 and hi * f >= a - unit / 2 for f in factors):   # (cut short rather than rounded: fine)
+        if a >= 0 and _LOSS.search(str(r.get("label") or "")):   # "Loss  $4.3B" is shown without its minus
+            factors += [-f for f in factors]
+        spare = max(unit / 2, _round_spare(r.get("value"), unit))
+        if not any(min(lo * f, hi * f) <= b + spare and max(lo * f, hi * f) >= a - spare for f in factors):   # (cut short rather than rounded: fine)
             bad.append(f"row {k + 1} {r.get('label', '')!r} shows {r.get('value')} but {r['formula']} gives about "
                        f"{(lo + hi) / 2:,.6g}")
     return bad
@@ -108,7 +124,7 @@ def _sheet(shot: dict) -> list:
 def _adds_up(lines: list, total: dict, what: str) -> list:
     """A receipt's printed lines against its total."""
     amounts, tot = [figure(x.get("amount")) for x in lines], figure((total or {}).get("amount"))
-    if not tot or not amounts or None in amounts:
+    if not tot or not amounts or None in amounts or any((a[3] == "%") != (tot[3] == "%") for a in amounts):   # ("Tax  13%": not an amount to add)
         return []
     lo, hi = sum(a[0] for a in amounts), sum(a[1] for a in amounts)
     short = hi < tot[0] - tot[2] / 2 and len(amounts) > 1   # (one line alone is an example from a longer receipt)
@@ -131,7 +147,7 @@ def _shares(split: dict, total: dict) -> list:
         out.append(f"the parts add up to more than the total, {total.get('amount')}")
     for p, s in zip(parts, shown):
         v, x = shots._amount(p.get("value")), (s[0] + s[1]) / 2
-        if v and x and not any(abs(v / f - x) <= max(s[2], .01 * abs(x)) for f in (1, 100, 1e3, 1e6, 1e9)):
+        if v and x and not any(abs(v / f - x) <= max(s[2], .01 * abs(x)) for f in (1, 100, 1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9)):   # (3.2 for "$3.2B")
             if not tot or abs(v / 100 * (tot[0] + tot[1]) / 2 - x) > max(s[2], .02 * abs(x)):   # (a percent beside dollars is fine)
                 out.append(f"part {p.get('label', '')!r} is drawn at {v} but says {p.get('text')}")
     return out

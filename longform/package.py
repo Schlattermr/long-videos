@@ -288,18 +288,16 @@ def thumbnail(ep: Episode, theme: dict) -> list:
 
 def description(ep: Episode, music_credit: str) -> str:
     sc, sheet = ep.load("script.json"), ep.load("research.json")
-    parts = [sc.get("description_hook", "").strip(), ""]
+    # what the fact sheet and the beats list, whatever shape Claude gave it (a chapter card's "facts": null stopped the finish)
+    rows = lambda key: [x for x in (sheet.get(key) if isinstance(sheet, dict) and isinstance(sheet.get(key), list) else []) if isinstance(x, dict)]
+    parts = [str(sc.get("description_hook") or "").strip(), ""]
     parts += [f"{_clock(t)} {name}" for t, name in chapters(ep)]
-    used = {f for _, _, b in ep.beats() for f in b.get("facts", [])}
+    used = {str(f) for _, _, b in ep.beats() for f in (b["facts"] if isinstance(b.get("facts"), list) else [b.get("facts")]) if f}
     srcs, seen = [], set()
-    for f in sheet.get("facts", []):
-        if (not used or f.get("id") in used) and f.get("url") and f["url"] not in seen:
+    for f in [f for f in rows("facts") if not used or str(f.get("id")) in used] + rows("series") + rows("quotes"):
+        if isinstance(f.get("url"), str) and f["url"].strip() and f["url"] not in seen:
             seen.add(f["url"])
-            srcs.append(f"- {f.get('source', 'Source')}: {f['url']}")
-    for s in sheet.get("series", []) + sheet.get("quotes", []):
-        if s.get("url") and s["url"] not in seen:
-            seen.add(s["url"])
-            srcs.append(f"- {s.get('source', 'Source')}: {s['url']}")
+            srcs.append(f"- {f.get('source') or 'Source'}: {f['url']}")
     if srcs:
         parts += ["", "Sources:"] + srcs
     thumbs = ep.load("final/thumbs.json") if ep.has("final/thumbs.json") else {}

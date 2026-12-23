@@ -198,7 +198,7 @@ def eleven_history(text: str, voice: str, since: float, waits: tuple = (0,)) -> 
                 if not isinstance(page.get("history"), list):
                     break
                 for it in page["history"]:
-                    if (" ".join(str(it.get("text") or "").split()) == " ".join(text.split())
+                    if (_said(it.get("text") or "") == _said(text)   # (the same words, however the history writes them)
                             and it.get("voice_id") in (None, voice) and it.get("model_id") in (None, ELEVENLABS_MODEL)
                             and (it.get("date_unix") or since) >= since - 120):
                         a = requests.get(f"{ELEVEN_API}/v1/history/{it['history_item_id']}/audio", headers=head, timeout=300)
@@ -647,6 +647,8 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
                        "(VOICE_NO_NEW=1: an episode redone from its saved takes)")
     for attempt in range(0 if words else (1 if eleven else 4)):   # ElevenLabs bills each request: no blind retries
         since = time.time()
+        if eleven:   # noted before it is sent: a run stopped while the chapter is being read finds its audio next time
+            gone.write_text(json.dumps(stamp | {"text": full, "since": since}))
         try:
             words = (_take_words(full, take, voice, before, after, rate, pitch) if delivery
                      else _take_words(full, take, voice, before, after))   # spoken: the same beats with audio tags
@@ -656,11 +658,13 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
             if take.stat().st_size > 1000 and words:
                 keep()
                 break
-        except LostReply:   # remembered, so a later run looks for it before it sends the words again
-            gone.write_text(json.dumps(stamp | {"text": full, "since": since}))
+        except LostReply:   # the note stays, so a later run looks for the audio before it sends the words again
             raise
-        except TTSFatal:
-            raise
+        except RuntimeError as e:   # refused, or never read: nothing was paid for
+            gone.unlink(missing_ok=True)
+            if eleven or isinstance(e, TTSFatal):
+                raise
+            print(f"  chapter take failed ({str(e)[:120]}); retrying", flush=True)
         except Exception as e:
             if eleven:
                 raise

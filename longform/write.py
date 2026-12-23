@@ -517,6 +517,11 @@ def research(ep: Episode) -> dict:
             'goes in that entry\'s own "source_note", never in "source".\n'
             + competition.brief(ep, for_research=True))
     sheet = llm.ask_json(system, user, max_tokens=32000, web=True)
+    if not any(isinstance(f, dict) for f in _part(sheet, "facts")) or not isinstance(sheet, dict):
+        print("  research: the reply had no facts; asking again", flush=True)
+        sheet = llm.ask_json(system, user, max_tokens=32000, web=True)
+        if not any(isinstance(f, dict) for f in _part(sheet, "facts")) or not isinstance(sheet, dict):
+            raise RuntimeError("the research came back without facts")   # (kept, it would be read again by every later try)
     clean_sources(sheet)
     ep.save("research.json", sheet)
     return sheet
