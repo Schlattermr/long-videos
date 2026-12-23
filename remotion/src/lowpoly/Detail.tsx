@@ -944,7 +944,7 @@ export const StringLights: React.FC<{a: V3; b: V3; n?: number; sag?: number; c?:
 export const Screen: React.FC<{p: V3; r?: number; w: number; h: number; map: THREE.Texture}> = ({p, r, w, h, map}) => (
 	<At p={p} r={r}>
 		<B s={[w + .08, h + .08, .06]} p={[0, 0, .03]} c="#111218" rough={.3} />
-		<mesh position={[0, 0, .061]}><planeGeometry args={[w, h]} /><meshBasicMaterial map={map} toneMapped={false} /></mesh>
+		<mesh position={[0, 0, .061]}><planeGeometry args={[w, h]} /><meshBasicMaterial map={map} /></mesh>
 	</At>
 );
 

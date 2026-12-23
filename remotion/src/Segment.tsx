@@ -70,9 +70,10 @@ const _size = new THREE.Vector3();
 const unitOf = (m: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => {
 	if (m.userData.unit) return m.userData.unit;
 	let u: THREE.Object3D = m, p = m.parent;
+	// a thing made to go whole (a shelf unit, a forklift, a story prop): never half of it, however big (looked for
+	// first: a car's body is over the size below, and a sign lost its board and kept its post)
+	for (let w = p; w && w !== scene; w = w.parent) if (w.userData.whole) { m.userData.unit = w; return w; }
 	while (p && p !== scene && !p.userData.person) {
-		// a thing made to go whole (a shelf unit, a forklift, a rack): never half of it, however big
-		if (p.userData.whole) { u = p; break; }
 		if (p.userData.span === undefined) p.userData.span = new THREE.Box3().setFromObject(p).getSize(_size).length();
 		if (p.userData.span > 2.4) break;
 		u = p; p = p.parent;
@@ -262,6 +263,8 @@ const faceRot = (a: ActorSpec, x: number, z: number, base: number, cam: V3 | nul
 	if (a.face && all[a.face]) return Math.atan2(all[a.face][0] - x, all[a.face][1] - z);
 	return base;
 };
+// poses that take the right hand to the face, and those that use it at all (the left one hangs)
+const AT_FACE: Pose[] = ['phone', 'think', 'facepalm'], RIGHT_BUSY: Pose[] = [...AT_FACE, 'point', 'present', 'wave', 'cheer', 'handshake'];
 const SEATED = (p?: string) => p === 'sit' || p === 'sit_slump';
 const poseAt = (a: ActorSpec, t: number): Pose => {
 	const ps = a.poses ?? [];
@@ -333,6 +336,8 @@ const onTable = (plan: Plan | undefined, pos: [number, number], type: string, us
 	used.set(t.join(), k + 1);
 	return [(t[0] + t[1]) / 2 + [0, -.22, .22, -.11, .11][k % 5] * w, (t[2] + t[3]) / 2 + d * .32];
 };
+// the props with a front: a screen, a face (the sign has one on both sides)
+const FACED = new Set(['laptop', 'tv', 'easel', 'servers']);
 const TABLETOP = new Set(['laptop', 'phone', 'phone_old', 'cash', 'gold_bars', 'piggy_bank', 'newspaper', 'coffee', 'burger', 'dvd_stack', 'trophy']);
 const prepared = new WeakMap<ShotSpec, ShotSpec>();
 const prepare = (shot: ShotSpec): ShotSpec => {
@@ -494,7 +499,7 @@ const fitAll = (base: Cam, pts: V2[], mv?: string): Cam => {
 // Cameras are placed in front of the subject (the way they face), so a close-up never
 // shows the back of someone's head; a two-shot looks across the line between two people
 // from the side the set's wide camera is on.
-const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number}[] = [], everyone: V2[] = []): Cam => {
+const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number; front?: number}[] = [], everyone: V2[] = []): Cam => {
 	const set = SETS[shot.set] ?? SETS.office;
 	const c = shot.camera ?? {};
 	const subj = c.subject && spots[c.subject] ? spots[c.subject] : null;
@@ -528,6 +533,9 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 			const th = things[c.prop ?? 0] ?? things[0];
 			if (!th) break;
 			let dx = set.wide.pos[0] - th.at[0], dz = set.wide.pos[2] - th.at[2]; const n = Math.hypot(dx, dz) || 1; dx /= n; dz /= n;
+			// (something with a face, turned from there, is filmed from the side it faces: an insert of the laptop
+			// someone types on was a black lid)
+			if (th.front !== undefined && Math.sin(th.front) * dx + Math.cos(th.front) * dz < .2) { dx = Math.sin(th.front); dz = Math.cos(th.front); }
 			const d = Math.max(.8, th.size * 2.2);   // with room left round it after a push-in
 			// (something on the floor from lower down and farther off: the room round it in the picture,
 			// not a patch of bare floor)
@@ -738,6 +746,11 @@ const placePaper = (p: PaperSpec, shots: ShotSpec[], asked: string, taken: Taken
 			const q = place(shot, a, ts, cam.pos, spots), g = groundAt(set, q.x, q.z);
 			return [[q.x - .35, g, q.z - .35], [q.x + .35, g + 1.85, q.z + .35]];
 		});
+		// (a head counts for more than legs: a note went over the edge of a face rather than over someone's knees)
+		for (const a of actors) {
+			const q = place(shot, a, ts, cam.pos, spots), y = groundAt(set, q.x, q.z) + 1.42 - (SEATED(poseAt(a, ts)) ? .31 : 0);
+			for (let n = 0; n < 4; n++) solid.push([[q.x - .16, y, q.z - .16], [q.x + .16, y + .42, q.z + .16]]);
+		}
 		for (const [c, w, h] of WORDS[shot.set]?.(shot.opts ?? {}) ?? []) solid.push([[c[0] - w / 2, c[1] - h / 2, c[2] - .05], [c[0] + w / 2, c[1] + h / 2, c[2] + .05]]);
 		for (const th of things) { const r = th.size / 2; solid.push([[th.at[0] - r, th.at[1] - r, th.at[2] - r], [th.at[0] + r, th.at[1] + r, th.at[2] + r]]); }
 		for (const [lo, hi] of solid) {
@@ -870,8 +883,13 @@ const stage = (shot: ShotSpec, t: number) => {
 		const tall = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1) >= 1 && p.dx === undefined && p.dz === undefined && p.y === undefined;
 		let pos: [number, number] = p.pos ?? (mk ? (tall ? [mk[0] + (mk[0] > 0 ? -1 : 1) * 1.1, mk[1] - .2] : [mk[0] + (p.dx ?? 0), mk[1] + (p.dz ?? .5)]) : [0, 0]);
 		// a laptop at the desk of someone typing is under their hands (they sit off the desk's middle: it stood beside them, and they typed on air)
-		const typist = p.type === 'laptop' && p.at && p.dx === undefined && !p.pos ? actors.find((a) => a.mark === p.at && !a.walk && a.poses?.some(([, q]) => q === 'type')) : undefined;
-		if (typist) { pos = [spots[typist.id][0], pos[1]]; p = {...p, rot: p.rot ?? rots[typist.id] + Math.PI}; }   // (its screen to them, not to the camera)
+		// (dx 0 is the prompt's own example, not a place of its own; and where they type, not where they are now: the
+		// laptop slid along the desk with someone getting up from it)
+		const typist = p.type === 'laptop' && p.at && !p.dx && !p.pos ? actors.find((a) => a.mark === p.at && !a.walk && a.poses?.some(([, q]) => q === 'type')) : undefined;
+		if (typist) {
+			const from = typist.poses!.find(([, q]) => q === 'type')![0], at = place(shot, typist, from + .7, null, {});
+			pos = [at.x, pos[1]]; p = {...p, rot: p.rot ?? at.rot + Math.PI};   // (its screen to them, not to the camera)
+		}
 		// on whatever is under it (a desk, a table, the floor), not where the script guessed: never in the
 		// air, never sunk into the furniture. Up high (a shelf) as told. Something that belongs on a table
 		// (or that the script put at table height) and has none under it goes on the nearest one in reach,
@@ -888,11 +906,13 @@ const stage = (shot: ShotSpec, t: number) => {
 		// (out of doors it may go beyond where people walk: a plane by the terminal's window goes out on the apron)
 		const plan = room && !set.bounds ? {...room, bounds: [-99, 99, -99, 99] as Plan['bounds']} : room;
 		const free = (q: V2) => castBeat.every((c) => Math.hypot(c[0] - q[0], c[1] - q[1]) >= r);
-		const inFurniture = (q: V2) => !!plan && !clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6));
-		if (!TABLETOP.has(p.type) && (!free(pos) || inFurniture(pos))) {   // (nor half inside a shelf: episode 7's box)
-			search: for (let d = .1; d <= 3 + size / 2; d += .1) for (let k = 0; k < 24; k++) {
+		// (a car or a plane is as long as it is measured: kept only .6 m clear, its wing stood through the plane parked there)
+		const long = p.type === 'car' || p.type === 'plane';
+		const inFurniture = (q: V2, body = Math.min(size / 2, .6)) => !!plan && !clearAt(plan, q[0], q[1], [], body);
+		if (!TABLETOP.has(p.type) && (!free(pos) || inFurniture(pos, long ? size * .55 : undefined))) {   // (nor half inside a shelf: episode 7's box)
+			search: for (const body of [...(long ? [size * .55] : []), Math.min(size / 2, .6)]) for (let d = .1; d <= 3 + size / 2; d += .1) for (let k = 0; k < 24; k++) {
 				const q: V2 = [pos[0] + Math.cos(k / 24 * Math.PI * 2) * d, pos[1] + Math.sin(k / 24 * Math.PI * 2) * d];
-				if (free(q) && (!plan || clearAt(plan, q[0], q[1], [], Math.min(size / 2, .6)))) { pos = q; break search; }
+				if (free(q) && !inFurniture(q, body)) { pos = q; break search; }
 			}
 		}
 		return {...p, pos, y: groundAt(set, pos[0], pos[1])};
@@ -903,7 +923,7 @@ const stage = (shot: ShotSpec, t: number) => {
 		const h = (PROP_FRAME[p.type]?.[1] ?? .6) * (p.scale ?? 1) / 2;
 		return [[0, 0], [-h, -h], [h, -h], [-h, h], [h, h]].map(([dx, dz]) => [p.pos[0] + dx, p.pos[1] + dz] as V2);
 	});
-	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k, base: p.y ?? 0}; });
+	const things = props.map((p) => { const [cy, size] = PROP_FRAME[p.type] ?? [.3, .6], k = p.scale ?? 1; return {at: [p.pos[0], (p.y ?? 0) + cy * k, p.pos[1]] as V3, size: size * k, base: p.y ?? 0, front: FACED.has(p.type) ? p.rot ?? 0 : undefined}; });
 	// where the camera goes over the whole shot (what to hide is decided once for all of it)
 	const camSamples = [...[0, .25, .5, .75, .999].map((f) => cameraFor(shot, shot.start + f * (shot.end - shot.start), spots, rots, things, castAll))];
 	return {actors, spots, rots, castAll, castBeat, props, floorProps, things, camSamples};
@@ -963,8 +983,10 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 					const since = p.walking ? t - wk!.start : arrived ? t - wk!.end : t - poses[k][0];
 					const laughing = !!a.laugh && t >= a.laugh[0] && t < a.laugh[1];
 					const subject = shot.camera?.subject === a.id || actors.length === 1;
+					// what they hold is in the hand their poses leave free, all beat long (a case went up to the ear with the phone)
+					const left = !!a.holds && poses.some(([, q]) => (a.holds === 'briefcase' ? RIGHT_BUSY : AT_FACE).includes(q) && !(a.holds === 'phone' && q === 'phone'));
 					return <group key={a.id} userData={{person: a.id}}><LowPerson look={cast[a.id]} pose={pose} from={from} blend={Math.min(1, Math.max(0, since / .6))} since={since}
-						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} />{chair ? <Chair p={[p.x, groundAt(set, p.x, p.z), p.z]} r={p.rot} /> : null}</group>;
+						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} left={left} />{chair ? <Chair p={[p.x, groundAt(set, p.x, p.z), p.z]} r={p.rot} /> : null}</group>;
 				})}
 				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={[...castBeat, ...floorProps]} plan={PLANS[shot.set]} lens={{at: path.map((c) => c.pos), from: shot.start, to: shot.end, near: CLOSE.includes(shot.camera?.preset ?? 'wide') ? 1.9 : .85}} /></group>
 				<Occlude cams={camSamples} {...occlusion(shot, spots, things)} others={others} />

@@ -88,7 +88,14 @@ const mixRig = (a: Rig, b: Rig, u: number): Rig => ({
 	lean: lerp(a.lean, b.lean, u), hip: lerp(a.hip, b.hip, u), knee: lerp(a.knee, b.knee, u), drop: lerp(a.drop, b.drop, u),
 });
 
-const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: THREE.Material; wave: number; holds?: string; hand?: number}> = ({side, j, sleeve, skin, wave, holds, hand = 0}) => (
+// a case hangs straight down from the hand, along the leg, whatever the arm does (fixed to the forearm it stuck out in
+// the air in front of someone pointing); with someone sitting it lies on their lap
+const hang = (j: number[], side: 1 | -1, seated: number): THREE.Quaternion => {
+	const q = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+	return q(j[1], 0, j[0]).multiply(q(0, -side * (j[3] ?? 0), 0)).multiply(q(j[2], 0, 0)).invert().multiply(q(0, Math.PI / 2, 0)).slerp(new THREE.Quaternion(), seated);
+};
+
+const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: THREE.Material; wave: number; holds?: string; hand?: number; seated?: number}> = ({side, j, sleeve, skin, wave, holds, hand = 0, seated = 0}) => (
 	<group position={[0.21 * side, 1.42, 0]} rotation={[j[1], 0, j[0]]}><group rotation={[0, -side * (j[3] ?? 0), 0]}>
 		<mesh position={[0, -0.02, 0]} material={sleeve}><sphereGeometry args={[0.056, 16, 12]} /></mesh>
 		<mesh position={[0, -0.15, 0]} material={sleeve}><capsuleGeometry args={[0.054, 0.22, 6, 14]} /></mesh>
@@ -100,7 +107,8 @@ const Arm: React.FC<{side: 1 | -1; j: number[]; sleeve: THREE.Material; skin: TH
 				<mesh position={[0, -0.035, 0.005]} scale={[.8, 1.15, .55]} material={skin}><sphereGeometry args={[0.052, 14, 10]} /></mesh>
 				<mesh position={[0.03, -0.015, 0.02]} rotation={[0, 0, .5]} material={skin}><capsuleGeometry args={[0.014, 0.04, 4, 8]} /></mesh>
 			</group>
-			{holds ? <Held type={holds} /> : null}
+			{holds === 'briefcase' ? <group position={[0, -.33, 0]} quaternion={hang(j, side, seated)}><group position={[0, .44, 0]}><Held type={holds} /></group></group>
+				: holds ? <Held type={holds} /> : null}
 		</group>
 	</group></group>
 );
@@ -191,7 +199,7 @@ const Hair: React.FC<{style?: string; mat: THREE.Material}> = ({style = 'short',
 // about .6 m to the hand) swung back by PULL_BACK
 export const PULL_BACK = .5;
 export const PULL_HAND: [number, number, number] = [.21, 1.42 - .6 * Math.cos(PULL_BACK), -.6 * Math.sin(PULL_BACK)];
-export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string; since?: number; pull?: boolean}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds, since, pull}) => {
+export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: number; t: number; pos: [number, number, number]; rotY: number; laughing?: boolean; gesture?: number; phase?: number; holds?: string; left?: boolean; since?: number; pull?: boolean}> = ({look, pose, from, blend = 1, t, pos, rotY, laughing, gesture = .6, phase = 0, holds, left, since, pull}) => {
 	const m = useMemo(() => ({
 		skin: flat(look.skin, .6), shirt: flat(look.shirt), pants: flat(look.pants, .85), hair: flat(look.hair, .9),
 		jacket: flat(look.jacket ?? look.shirt), tie: flat(look.tie ?? '#000', .5), shoe: flat('#1c1c22', .45), lens: flat('#111', .3),
@@ -221,7 +229,7 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 	const lag = HOLD.includes(pose) ? 1 - smooth(((since ?? 99) - DUR) / .4) : 1;
 	const SH = rigAt(0), TW = rigAt(.05 * lag), EL = rigAt(.1 * lag), EL2 = rigAt(.1 * lag + .1), HD = rigAt(-.07 * lag), LN = rigAt(.05 * lag);
 	// a hand trails its forearm (it lags the elbow's movement), and rests a little curled
-	const flop = (k: 'r' | 'l') => holds && k === 'r' ? 0 : -.18 + Math.max(-.7, Math.min(.7, (EL[k][2] - EL2[k][2]) * -1.5));
+	const flop = (k: 'r' | 'l') => holds && (k === 'l') === !!left ? 0 : -.18 + Math.max(-.7, Math.min(.7, (EL[k][2] - EL2[k][2]) * -1.5));
 	const rig: Rig = {...SH, r: [SH.r[0], SH.r[1], EL.r[2], TW.r[3] ?? 0], l: [SH.l[0], SH.l[1], EL.l[2], TW.l[3] ?? 0], head: HD.head, lean: LN.lean};
 	const walkW = walkAt(0), walkPh = t * 7, step = Math.sin(walkPh) * walkW;
 	// standing: the weight moves from one leg to the other now and then; the hips swing over the
@@ -231,6 +239,7 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 	const bob = walkW * (.012 - Math.abs(Math.sin(walkPh)) * .024);   // lowest with the legs apart, highest passing
 	const b0 = bAt(0), sway = (from && from !== pose ? (STILL.includes(pose) ? 0 : b0) + (STILL.includes(from) ? 0 : 1 - b0) : STILL.includes(pose) ? 0 : 1);
 	const breathe = Math.sin(t * 2.2 + phase) * 0.008;
+	const satFrom = (from ?? pose) === 'sit' || (from ?? pose) === 'sit_slump', sitting = (seated ? b0 : 0) + (satFrom ? 1 - b0 : 0);
 	const shake = laughing ? Math.abs(Math.sin(t * 13)) * 0.05 : 0;
 	const wave = 0;   // (the wave is in MOTION now)
 	const sleeve = look.jacket ? m.jacket : m.shirt;
@@ -270,8 +279,8 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 							<mesh position={[-0.11, 1.3, 0.125]} rotation={[-.16, 0, 0]} material={m.shirt}><primitive object={rounded([0.06, 0.012, 0.01])} attach="geometry" /></mesh>
 						</> : null}
 						{look.tie ? <mesh position={[0, 1.25, 0.17]} rotation={[-0.15, 0, 0]} material={m.tie}><primitive object={rounded([0.05, 0.32, 0.02])} attach="geometry" /></mesh> : null}
-						<Arm side={1} j={rig.r} sleeve={sleeve} skin={m.skin} wave={wave} holds={holds} hand={flop('r')} />
-						<Arm side={-1} j={rig.l} sleeve={sleeve} skin={m.skin} wave={0} hand={flop('l')} />
+						<Arm side={1} j={rig.r} sleeve={sleeve} skin={m.skin} wave={wave} holds={left ? undefined : holds} hand={flop('r')} seated={sitting} />
+						<Arm side={-1} j={rig.l} sleeve={sleeve} skin={m.skin} wave={0} holds={left ? holds : undefined} hand={flop('l')} seated={sitting} />
 						<mesh position={[0, 1.5, 0]} material={m.skin}><cylinderGeometry args={[0.05, 0.058, 0.1, 14]} /></mesh>
 						<group position={[0, 1.6, 0]} rotation={[rig.head[0] * (laughing ? 1 + Math.sin(t * 13) * 0.3 : 1), rig.head[1] - twist * .6, shift * .02]}>
 							<mesh position={[0, 0.07, 0]} scale={[1, 1.15, 1]} material={m.skin}><sphereGeometry args={[0.13, 24, 18]} /></mesh>
@@ -286,7 +295,7 @@ export const LowPerson: React.FC<{look: Look; pose: Pose; from?: Pose; blend?: n
 									<mesh material={m.frame} geometry={rounded([0.03, 0.006, 0.006])} />
 								</group>
 							) : null}
-							{pose === 'phone' ? <mesh position={[0.15, 0.05, 0.02]} material={m.lens}><primitive object={rounded([0.03, 0.16, 0.08])} attach="geometry" /></mesh> : null}
+							{pose === 'phone' && holds !== 'phone' ? <mesh position={[0.15, 0.05, 0.02]} material={m.lens}><primitive object={rounded([0.03, 0.16, 0.08])} attach="geometry" /></mesh> : null}
 						</group>
 					</group>
 				</group>
