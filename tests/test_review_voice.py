@@ -157,7 +157,7 @@ def test_elevenlabs_is_never_voiced_beat_by_beat(tmp_path, monkeypatch):
     sent = eleven(monkeypatch, post)
     with pytest.raises(voice.TTSFatal):
         voice.voice_episode(ep)
-    sent = eleven(monkeypatch, lambda url, json=None, **k: answer(json["text"]))
+    sent = eleven(monkeypatch, lambda url, json=None, **k: answer(json["text"]), [])   # the history can be read, and has no such audio
     voice.voice_episode(ep)
     assert [c.kwargs["json"]["text"] for c in sent.call_args_list] == ["Four five six."]   # only the one not made
 

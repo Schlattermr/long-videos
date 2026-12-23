@@ -55,6 +55,10 @@ class TTSFatal(RuntimeError):
     model). The run stops at once: no retries to spend, and no other voice stepped in."""
 
 
+class MaybeMade(RuntimeError):
+    """ElevenLabs kept answering with a server error: the audio was most likely never made, but a later run looks first."""
+
+
 class LostReply(TTSFatal):
     """ElevenLabs probably made (and billed) the audio, but its answer never arrived and it isn't in the account's
     history yet. Sending the words again could pay for them twice, so the run stops."""
@@ -118,7 +122,7 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
     body = {"text": text, "model_id": ELEVENLABS_MODEL,
             "voice_settings": {"stability": ELEVENLABS_STABILITY, "speed": ELEVENLABS_SPEED}}
     context = {k: v for k, v in (("previous_text", previous_text), ("next_text", next_text)) if v}
-    last, since = "", time.time()
+    last, since, doubt = "", time.time(), False
 
     def lost(why):   # the words may be paid for already: look for them, never send them again
         print(f"  ElevenLabs' answer was lost ({why[:120]}); looking for the audio in the account's history", flush=True)
@@ -170,12 +174,13 @@ def eleven_speech(text: str, voice: str = "", previous_text: str = "", next_text
                     pass
         time.sleep(wait)
         if last.startswith(("500 ", "503 ")):   # the voice may have been made all the same: looked for (free) before it is sent again
+            doubt = True
             got, _ = eleven_history(text, voice, since)
             if got:
                 with _used_lock:
                     _used["characters"] += len(text)
                 return got
-    raise RuntimeError(f"ElevenLabs failed after retries ({last})")
+    raise (MaybeMade if doubt else RuntimeError)(f"ElevenLabs failed after retries ({last})")
 
 
 HISTORY_WAITS = (0, 15, 45, 90, 150)   # seconds before each look for a lost answer (a long chapter may still be being read)
@@ -664,7 +669,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
             if take.stat().st_size > 1000 and words:
                 keep()
                 break
-        except LostReply:   # the note stays, so a later run looks for the audio before it sends the words again
+        except (LostReply, MaybeMade):   # the note stays, so a later run looks for the audio before it sends the words again
             raise
         except RuntimeError as e:   # refused, or never read: nothing was paid for
             gone.unlink(missing_ok=True)

@@ -28,7 +28,7 @@ def test_a_run_killed_while_a_chapter_is_read_finds_its_audio_next_time(tmp_path
     assert sent.call_count == 0 and not (ep.dir / "audio" / "take-00.raw.lost.json").exists()
 
 
-@pytest.mark.parametrize("status", [401, 503])
+@pytest.mark.parametrize("status", [401, 429])
 def test_a_refused_request_leaves_no_note_to_stop_the_next_run(tmp_path, monkeypatch, status):
     ep = episode(tmp_path, monkeypatch, [["One two three.", "Four five six."]])
     no = lambda *a, **k: type("R", (), {"ok": False, "status_code": status, "text": "no", "headers": {}, "json": lambda s: {}})()
@@ -38,6 +38,18 @@ def test_a_refused_request_leaves_no_note_to_stop_the_next_run(tmp_path, monkeyp
     sent = eleven(monkeypatch, lambda *a, **k: answer(SAID))   # a key that can't read the history
     voice.voice_episode(ep)
     assert sent.call_count == 1
+
+
+def test_audio_that_turns_up_after_repeated_server_errors_is_found_by_the_next_run(tmp_path, monkeypatch):
+    ep = episode(tmp_path, monkeypatch, [["One two three.", "Four five six."]])
+    no = type("R", (), {"ok": False, "status_code": 503, "text": "no", "headers": {}, "json": lambda s: {}})()
+    eleven(monkeypatch, lambda *a, **k: no, [])
+    with pytest.raises(voice.TTSFatal):
+        voice.voice_episode(ep)
+    times = {"alignment": {"characters": list(SAID), "character_start_times_seconds": [i * .1 for i in range(len(SAID))]}}
+    sent = eleven(monkeypatch, lambda *a, **k: answer(SAID), [dict(ITEM, alignments=times)])
+    voice.voice_episode(ep)
+    assert sent.call_count == 0
 
 
 @pytest.mark.parametrize("status", [500, 503])
