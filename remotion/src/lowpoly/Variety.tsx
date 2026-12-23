@@ -43,7 +43,7 @@ export const Prop: React.FC<{p: PropSpec; t: number}> = ({p, t}) => {
 		case 'burger': body = (<group>{[['#d9a35a', .02], ['#5a3322', .05], ['#e8c547', .065], ['#d9a35a', .09]].map(([col, y], i) => <mesh key={i} position={[0, y as number, 0]} material={m(col as string)}><cylinderGeometry args={[.1, .1, i === 3 ? .05 : .025, 8]} /></mesh>)}</group>); break;
 		case 'dvd_stack': body = (<group>{Array.from({length: 6}, (_, i) => <Box key={i} s={[.14, .02, .19]} p={[0, .01 + i * .021, 0]} c={['#1b3f99', '#c1272d', '#2a9d8f', '#e9c46a', '#6a4c93', '#264653'][i]} />)}</group>); break;
 		case 'tv': body = (<group><Box s={[1.1, .65, .06]} p={[0, .55, 0]} c="#111" /><mesh position={[0, .55, .035]} material={m('#000', c)}><planeGeometry args={[1.0, .56]} /></mesh><Box s={[.3, .24, .2]} p={[0, .12, 0]} c="#222" /></group>); break;
-		case 'trophy': body = (<group><Box s={[.2, .08, .2]} p={[0, .04, 0]} c="#3a2a1a" /><mesh position={[0, .25, 0]} material={m('#e0b23a')}><coneGeometry args={[.12, .3, 8]} /></mesh></group>); break;
+		case 'trophy': body = (<group><Box s={[.2, .08, .2]} p={[0, .04, 0]} c="#3a2a1a" />{/* a cup on a stem, with handles (it was a cone, point up: a traffic cone) */}<mesh position={[0, .14, 0]} material={m('#e0b23a')}><cylinderGeometry args={[.025, .06, .12, 14]} /></mesh><mesh position={[0, .29, 0]} material={m('#e0b23a')} castShadow><cylinderGeometry args={[.12, .04, .2, 20]} /></mesh><mesh position={[0, .391, 0]} material={m('#8a6a1a')}><cylinderGeometry args={[.105, .105, .004, 20]} /></mesh>{[-1, 1].map((x) => <mesh key={x} position={[x * .115, .31, 0]} material={m('#e0b23a')}><torusGeometry args={[.05, .012, 8, 18]} /></mesh>)}</group>); break;
 		case 'easel': {
 			const up = (p.label ?? 'up') !== 'down';
 			body = (<group><Box s={[.04, 1.6, .04]} p={[-.3, .8, 0]} c="#5a3a22" /><Box s={[.04, 1.6, .04]} p={[.3, .8, 0]} c="#5a3a22" />
@@ -55,10 +55,10 @@ export const Prop: React.FC<{p: PropSpec; t: number}> = ({p, t}) => {
 			<mesh key={i} position={[-.2 + (i % 2) * .1, .4 + i * .2, .41]} material={m('#000', Math.sin(t * 7 + i * 1.7) > 0 ? '#3ddc84' : '#0b3d22')}><planeGeometry args={[.05, .05]} /></mesh>))}</group>); break;
 		case 'car': body = <D.Car c={c} />; break;
 		case 'plane': body = (<group position={[0, .36, 0]}><mesh rotation={[0, 0, Math.PI / 2]} material={m('#e9edf5')}><cylinderGeometry args={[.35, .3, 4, 8]} /></mesh><Box s={[.8, .06, 4.2]} p={[.2, 0, 0]} c="#d0d6e0" /><Box s={[.5, .9, .06]} p={[-1.8, .5, 0]} c={c} /></group>); break;
-		case 'sign': body = (<group><Box s={[.06, 1.6, .06]} p={[0, .8, 0]} c="#555" /><mesh position={[0, 1.7, 0]}><planeGeometry args={[1.4, .5]} /><meshBasicMaterial map={textTex(p.label ?? 'SALE', c, '#ffffff', 700, 250)} /></mesh></group>); break;
+		case 'sign': body = (<group><Box s={[.06, 1.6, .06]} p={[0, .8, 0]} c="#555" />{[0, Math.PI].map((r) => <group key={r} rotation={[0, r, 0]}><mesh position={[0, 1.7, .035]}><planeGeometry args={[1.4, .5]} /><meshBasicMaterial map={textTex(p.label ?? 'SALE', c, '#ffffff', 700, 250)} /></mesh></group>)}</group>); break;   // (in front of its post, and read from either side: from behind it was a bare post)
 		default: body = <Box s={[.3, .3, .3]} p={[0, .15, 0]} c={c} />;
 	}
-	return <group position={[p.pos[0], p.y ?? 0, p.pos[1]]} rotation={[0, p.rot ?? 0, 0]} scale={p.scale ?? 1}>{body}</group>;
+	return <group userData={{whole: true}} position={[p.pos[0], p.y ?? 0, p.pos[1]]} rotation={[0, p.rot ?? 0, 0]} scale={p.scale ?? 1}>{body}</group>;
 };
 
 // Something held in the right hand (drawn inside the forearm, at the hand).
