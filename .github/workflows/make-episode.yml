@@ -120,6 +120,26 @@ jobs:
           sudo rm -f /var/lib/man-db/auto-update; I="sudo apt-get install -y -qq --no-install-recommends ffmpeg"; timeout 300 $I > /dev/null || { sudo dpkg --configure -a; sudo apt-get update -qq && $I > /dev/null; }   # skip the slow index refresh unless needed
           pip install -q -r requirements.txt
           if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then npm install -g @anthropic-ai/claude-code > /dev/null; fi
+      - name: Fetch the 3D shots an earlier run paid for
+        # Only for an episode that was started before (reuse, or the planned one made again after a failure).
+        if: inputs.part != 'plan'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE: ${{ github.repository }}-private
+          REUSE: ${{ inputs.reuse }}
+        run: |
+          FROM="${REUSE:-$(cat private/work/next 2>/dev/null || true)}"
+          if [ -z "$FROM" ] || [ ! -d "private/takes/$FROM" ]; then echo "No earlier run to take 3D shots from"; exit 0; fi
+          for i in 1 2 3; do
+            if gh release download "shots-$FROM" -R "$PRIVATE" -p shots.tar -D "$RUNNER_TEMP" --clobber 2> "$RUNNER_TEMP/shots.err"; then
+              mkdir -p saved-shots && tar -xf "$RUNNER_TEMP/shots.tar" -C saved-shots
+              echo "Found $(ls saved-shots/*/clip.mp4 | wc -l) finished 3D shots of $FROM"; exit 0
+            fi
+            if grep -qi "release not found\|no assets" "$RUNNER_TEMP/shots.err"; then echo "$FROM has no saved 3D shots"; exit 0; fi
+            sleep $((i * 5))
+          done
+          cat "$RUNNER_TEMP/shots.err"
+          echo "::error::Could not look up the 3D shots saved for $FROM; stopping before anything is paid for twice"; exit 1
       - name: Script, voice, photos, timeline
         id: prep
         timeout-minutes: 80   # inside the job's 90 (the longest so far was 51), so the takes paid for are still saved below
@@ -188,6 +208,7 @@ jobs:
             echo "shards=[0]" >> "$GITHUB_OUTPUT"   # unused (render is skipped), but keeps the matrix valid
             echo "Planned. Read private/work/$SLUG/plan.md; the 'make' run finishes it."
           else
+            if [ -d saved-shots ]; then mkdir -p "episodes/$SLUG" && cp -r saved-shots "episodes/$SLUG/cinema-saved"; fi
             python -u -m longform prepare --slug "$SLUG" --topic "$TOPIC" --shards "$MACHINES"
             echo "shards=$(python -c "import json;print(json.dumps(list(range(len(json.load(open('episodes/$SLUG/shards.json')))))))")" >> "$GITHUB_OUTPUT"
             echo "go=true" >> "$GITHUB_OUTPUT"
@@ -242,6 +263,7 @@ jobs:
           path: |
             episodes/
             !episodes/**/media/candidates/**
+            !episodes/**/cinema-saved/**
           retention-days: 3
 
   render:

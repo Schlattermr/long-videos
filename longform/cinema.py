@@ -283,6 +283,9 @@ def plan(ep: Episode) -> dict:
     (made for every episode, whatever the shot count) comes last."""
     if ep.has("cinema/plan.json"):
         return ep.load("cinema/plan.json")
+    kept = _restore(ep)
+    if kept:
+        return kept
     first = _intro(ep) if INTRO else []
     last = next((t for t in ep.load("timeline.json") if t["id"] == "outro"), None) if OUTRO else None
     n = target(ep, (sum(s["frames"] for s in first) + (last["frames"] if last else 0)) / FPS)
@@ -302,6 +305,54 @@ def plan(ep: Episode) -> dict:
         out["shots"] = [s for s in out["shots"] if s["start"] + s["frames"] / FPS <= end["start"] + 1e-3] + [end]
         print(f"Cinema: the outro gets its own shot ({end['title']})", flush=True)
     ep.save("cinema/plan.json", out)
+    try:
+        ep.save("cinema/made-for.json", _made_for(ep))
+    except (OSError, ValueError, KeyError) as e:   # only a later run needs it: never a reason to lose this one's shots
+        print(f"Cinema: a later run won't be able to use these shots again ({type(e).__name__}: {str(e)[:120]})", flush=True)
+    return out
+
+
+def _made_for(ep: Episode) -> dict:
+    """{beat id: [its words, its frames, its start]}: what the shots are made for, kept with them, so another run of
+    the episode can tell which still fit."""
+    at = {t["id"]: t for t in ep.load("timeline.json")}
+    return {i: [str(b.get("say") or ""), at[i]["frames"], at[i]["start"]]
+            for i, b in ((beat_id(ci, bi, b), b) for ci, bi, b in ep.beats()) if i in at}
+
+
+def _restore(ep: Episode) -> dict | None:
+    """The plan and paid clips an earlier run of this episode saved (cinema-saved/, put there by the workflow): used again
+    where every beat of a shot still has the same words and the same length, moved with them if they start elsewhere.
+    A shot that no longer fits is left out. None when there is nothing to use."""
+    src = ep.dir / "cinema-saved"
+    try:
+        plan_, was = (json.loads((src / f).read_text()) for f in ("plan.json", "made-for.json"))
+        now, fit = _made_for(ep), []
+        for s in plan_["shots"]:
+            ids = s["beats"]
+            if ids and all(i in was and i in now and was[i][:2] == now[i][:2] for i in ids) \
+                    and all(abs((now[i][2] - now[ids[0]][2]) - (was[i][2] - was[ids[0]][2])) < 1e-2 for i in ids):
+                fit.append(dict(s, start=round(s["start"] - was[ids[0]][2] + now[ids[0]][2], 3)))
+        if not fit:
+            print("Cinema: the saved 3D shots don't fit this version of the episode; planning new ones", flush=True)
+            return None
+        dst = ep.path("cinema", "plan.json").parent
+        for s in fit:
+            if (src / s["id"]).is_dir():
+                shutil.copytree(src / s["id"], dst / s["id"], dirs_exist_ok=True)
+        results = json.loads((src / "results.json").read_text()) if (src / "results.json").exists() else {}
+        keep = {s["id"] for s in fit}
+        ep.save("cinema/results.json", {k: v for k, v in results.items() if k in keep})
+        ep.save("cinema/made-for.json", now)
+        out = {**plan_, "shots": fit}
+        ep.save("cinema/plan.json", out)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+        if src.exists():
+            print(f"Cinema: the saved 3D shots could not be used ({type(e).__name__}: {str(e)[:160]}); planning new ones", flush=True)
+            shutil.rmtree(ep.dir / "cinema", ignore_errors=True)
+        return None
+    print(f"Cinema: {len(delivered(ep))} of {len(plan_['shots'])} 3D shots saved by an earlier run are used again; "
+          f"{len(todo(ep))} still to build", flush=True)
     return out
 
 
@@ -655,7 +706,7 @@ def references(ep: Episode):
     budget = image_budget(len(shots))
     for s in shots:
         out = ep.path("cinema", s["id"], "reference.png")
-        if out.exists() or not s.get("frame_prompt"):
+        if out.exists() or not s.get("frame_prompt") or (out.parent / "clip.mp4").exists():   # (a clip saved by an earlier run)
             continue
         if used >= budget:
             print(f"Cinema: image budget ({budget}) reached; {s['id']} has no reference frame", flush=True)

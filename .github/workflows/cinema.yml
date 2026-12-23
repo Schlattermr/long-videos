@@ -91,6 +91,35 @@ jobs:
             git rebase --abort 2>/dev/null || true; sleep $((i * 3))
           done
           [ -n "$PUSHED" ] || echo "::warning::Could not save the Blender scripts to the private repository"
+      - name: Keep the finished 3D shots privately
+        # The clips cost Modal time, and this run's own copy is deleted when it ends, failed or not. They go to a release of
+        # the private repository (not into its git history, which would only ever grow); the last 4 episodes' are kept.
+        # Make episode with reuse = this slug puts them back (longform/cinema.py, _restore).
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE: ${{ github.repository }}-private
+          SLUG: ${{ inputs.slug }}
+        run: |
+          cd "episodes/$SLUG/cinema"
+          ls */clip.mp4 > /dev/null 2>&1 || { echo "No finished 3D shots to keep yet"; exit 0; }
+          ls plan.json made-for.json results.json */clip.mp4 */sound.json 2>/dev/null > "$RUNNER_TEMP/shots.txt" || true
+          tar -cf "$RUNNER_TEMP/shots.tar" -T "$RUNNER_TEMP/shots.txt"
+          SAVED=""
+          for i in 1 2 3; do
+            gh release view "shots-$SLUG" -R "$PRIVATE" > /dev/null 2>&1 \
+              || gh release create "shots-$SLUG" -R "$PRIVATE" --title "3D shots: $SLUG" --notes "To use them again: Make episode with reuse = $SLUG" || true
+            if gh release upload "shots-$SLUG" "$RUNNER_TEMP/shots.tar" -R "$PRIVATE" --clobber; then SAVED=1; break; fi
+            sleep $((i * 5))
+          done
+          if [ -n "$SAVED" ]; then
+            echo "$(ls */clip.mp4 | wc -l) finished 3D shots saved to the private repository"
+            gh release list -R "$PRIVATE" --limit 50 --json tagName --jq '.[].tagName | select(startswith("shots-"))' | sort -r | tail -n +5 \
+              | while read -r t; do gh release delete "$t" -R "$PRIVATE" --cleanup-tag --yes || true; done
+          else
+            echo "::warning::Could not save the finished 3D shots to the private repository"
+          fi
       - name: Shots still to build
         id: left
         if: always()

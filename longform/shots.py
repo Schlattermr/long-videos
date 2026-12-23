@@ -884,7 +884,9 @@ def lint(ep: Episode) -> list:
                 b["shot"] = fixed
             if notes:
                 report.append({"beat": beat_id(ci, bi, b), "fixes": notes})
-        for bi, note in variety.cap_media(ch.get("beats", [])):   # (a reused script written before the cap too)
+        numbers = variety.shows_numbers(sc)
+        for bi, note in (variety.cap_media(ch.get("beats", []), numbers)   # (a reused script written before the cap too)
+                         + (variety.break_note_rows(ch.get("beats", []), numbers) if ci else [])):
             report.append({"beat": beat_id(ci, bi, ch["beats"][bi]), "fixes": [note]})
     ep.save("script.json", sc)
     ep.save("shots.json", report)

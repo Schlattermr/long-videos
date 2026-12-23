@@ -38,7 +38,7 @@ share one).
 
 Variety matters: a whole episode of the same look gets dull. Vary the rhythm (a short run of graphics,
 then a long run of board evidence, a scene where people act; never a strict alternating pattern),
-mix the board's item types (not always a note beside a number) and the graphic kinds, and give each
+mix the board's item types (not always a note beside a number; never two beats in a row with nothing but one note) and the graphic kinds, and give each
 scene a different set and camera (many different sets across the episode). Real photos make it feel like a documentary: about half the
 board beats should carry one, around 12-20 in an episode, every one a different picture (never
 the same photo twice). Named people, buildings, products and documents first; for everyday

@@ -398,9 +398,91 @@ def _media_words(shot: dict) -> str:
             "comic": first(shot.get("panels"), "caption")}.get(k, "")
 
 
-def cap_media(beats: list) -> list:
+def _media_rows(shot: dict) -> list:
+    """What a media shot says, line by line, each with the word it comes in on: [{"text", "on"?}]."""
+    rows = []
+    for x in shot.get({"broadcast": "lines", "thread": "messages", "desktop": "windows", "comic": "panels"}.get(shot.get("kind"), "")) or []:
+        if not isinstance(x, dict):
+            continue
+        text = str(x.get("text") or x.get("caption") or x.get("title") or "").strip()
+        if text and shot["kind"] == "thread" and x.get("from"):
+            text = f"{x['from']}: {text}"
+        if text:
+            rows.append({"text": text, **({"on": x["on"]} if x.get("on") else {})})
+    return rows
+
+
+# a sum of money or a percentage, as written on screen ("$650M", "-60.6%", "$1.3 billion"); a bare number may be a date
+_FIGURE = re.compile(r"(?<![\w.,$])([-+\u2212]?)([$\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)(%|[KMBT]\b| (?:thousand|million|billion|trillion)\b)?(?![\w%]|[.,]\d)", re.I)
+
+
+def _figure_item(text: str, label: str, **timing) -> dict | None:
+    """label: used when it names the same figure; else the line's own other words, so a number is never put under
+    a headline about something wider (one company's fall under "stocks plunge"). A board number from the one sum or percentage in a line, or None (none there, or several: which one is meant?)."""
+    hits = [m for m in _FIGURE.finditer(str(text or "")) if m[2] or (m[4] or "") == "%"]
+    if len(hits) != 1 or re.match(r"\s*(?:-|\u2013|to\b)\s*[$\u20ac\u00a3]?\d", text[hits[0].end():]):   # ("$5 to 10" is a range)
+        return None
+    m = hits[0]
+    if m[0].strip("-+\u2212 ").lower() not in label.lower():
+        own = " ".join(f"{text[:m.start()].rstrip(' :,-')} {text[m.end():].lstrip(' :,.-')}".split())
+        label = own or label
+    digits, unit = m[3].replace(",", ""), m[4] or ""
+    out = {"type": "number", "value": float(digits) if "." in digits else int(digits), "prefix": m[2], "suffix": unit if len(unit) > 1 else unit.upper(),
+           "label": label, **timing}
+    if m[1] in ("-", "\u2212"):
+        out["value"] = -out["value"]
+    if "." in digits:
+        out["decimals"] = len(digits.split(".")[1])
+    return out
+
+
+def _lone(shot) -> str:
+    """The type of a board's only item ('' for anything else): what makes two beats in a row look the same."""
+    items = (shot or {}).get("items") or [] if (shot or {}).get("kind") == "board" else []
+    return str(items[0].get("type") or "") if len(items) == 1 and isinstance(items[0], dict) else ""
+
+
+def _media_board(shot: dict, before: str, numbers: bool) -> dict | None:
+    """A media shot's content as board evidence: its figure as a big number, or its lines as a list, whichever the
+    beat before (its lone item's type) didn't just show. None when it has neither."""
+    from . import shots
+    head, rows = shots._short(_media_words(shot), 60), _media_rows(shot)
+    number = next((n for n in (_figure_item(r["text"], head, **({"on": r["on"]} if r.get("on") else {})) for r in rows) if n), None) if numbers else None
+    lines = {"type": "list", "title": head, "items": [{**r, "mark": "none"} for r in rows[:5]]} if len(rows) > 1 else None   # (statements: a tick would call them done)
+    if lines and lines["title"].lower() == rows[0]["text"].lower():
+        lines["title"] = ""
+    order = (lines, number) if before == "number" else (number, lines)
+    item = next((x for x in order if x), None)
+    return {"kind": "board", "items": [item]} if item else None
+
+
+NOTE_ROW = 2   # beats in a row that may show nothing but one written note
+
+
+def break_note_rows(beats: list, numbers: bool = True) -> list:
+    """A run of beats that each show one lone note is a run of the same card (seven in a row, 45 seconds, in one
+    chapter). Every second one that names a sum or a percentage shows it as a big number instead, with its words
+    under it. [(beat index, note)]; beats changed in place."""
+    out, before, run = [], "", 0
+    for bi, b in enumerate(beats):
+        t = _lone(b.get("shot"))
+        if t == "note" and before == "note" and numbers:
+            it = b["shot"]["items"][0]
+            n = _figure_item(it.get("text"), str(it.get("text") or ""), **{k: it[k] for k in ("on", "at") if k in it})
+            if n:
+                b["shot"], t = {**b["shot"], "items": [n]}, "number"
+                out.append((bi, "a second lone note in a row -> its number"))
+        run = run + 1 if t == "note" else 0
+        if run == NOTE_ROW + 1:
+            print(f"  shots: more than {NOTE_ROW} lone notes in a row from {b.get('id') or bi}", flush=True)
+        before = t
+    return out
+
+
+def cap_media(beats: list, numbers: bool = True) -> list:
     """Keeps a chapter's media shots to one run of at most MEDIA_BEATS beats in a row (the first); any other media
-    beat becomes a board note of its main words. [(beat index, note)] for what was changed; beats changed in place."""
+    beat's content goes on the board: its figure, its lines as a list, else a note of its main words (numbers: whether
+    the format shows numbers). [(beat index, note)] for what was changed; beats changed in place."""
     from . import shots
     out, run, done = [], 0, False
     for bi, b in enumerate(beats):
@@ -413,7 +495,8 @@ def cap_media(beats: list) -> list:
             continue
         done = True
         words = shots._short(_media_words(sh), 60)
-        b["shot"] = {"kind": "board", "items": [{"type": "note", "text": words}]} if words \
+        board = _media_board(sh, _lone(beats[bi - 1].get("shot")) if bi else "", numbers)
+        b["shot"] = board if board else {"kind": "board", "items": [{"type": "note", "text": words}]} if words \
             else shots.fallback({"kind": "board"}, str(b.get("say") or ""), {})
         out.append((bi, f"{sh['kind']} past its {MEDIA_BEATS} beats -> board"))
     return out
@@ -437,6 +520,12 @@ def _as_note(it: dict) -> str:
         text = shots._text_of(it)
         return text if text and len(text) <= 60 else ""
     return ""
+
+
+def shows_numbers(script: dict) -> bool:
+    """Whether the episode's format uses board numbers (enforce turns them into notes when it doesn't)."""
+    f = format_of(script)
+    return not f or "number" in f["items"]
 
 
 def enforce(shot: dict, script: dict, say: str, notes: list) -> dict:
