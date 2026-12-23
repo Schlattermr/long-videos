@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from . import llm
-from .episode import Episode
+from .episode import Episode, no_line, spoken
 
 SKILL = (Path(__file__).parent / "prompts" / "humanizer.md").read_text()
 CUE_KEYS = ("on", "close_on")   # (an overlay's "until" is "beat", "next", "segment" or a number: never a word)
@@ -82,17 +82,17 @@ def _numbers(text: str) -> list:
 
 def problem(old: str, new: str, keep: list) -> str:
     """Why a rewritten line can't be used ('' if it can)."""
-    if not new.strip():
+    if not new.strip() or no_line(new):
         return "empty"
-    spoken = _words(new)
+    said = _words(new)
     for cue in keep:
         target = _words(cue)
-        if target and not any(spoken[i:i + len(target)] == target or (len(target) == 1 and spoken[i].startswith(target[0]))
-                              for i in range(len(spoken))):
+        if target and not any(said[i:i + len(target)] == target or (len(target) == 1 and said[i].startswith(target[0]))
+                              for i in range(len(said))):
             return f"lost the cue word {cue!r}"
     if _numbers(old) != _numbers(new):
         return "changed a number"
-    n_old, n_new = len(_words(old)), len(spoken)
+    n_old, n_new = len(_words(old)), len(said)
     if n_old and not (n_old / 2 <= n_new <= n_old * 2):
         return "length changed too much"
     return ""
@@ -119,7 +119,7 @@ def humanize(ep: Episode) -> dict:
             continue
         ans = ans if isinstance(ans, dict) else {"lines": ans}   # (the lines alone, as a list)
         # line numbers as ints (Claude sometimes writes "3")
-        new = {int(x["line"]): str(x.get("say") or "").strip() for x in (ans.get("lines") if isinstance(ans.get("lines"), list) else [])
+        new = {int(x["line"]): spoken(x.get("say")) for x in (ans.get("lines") if isinstance(ans.get("lines"), list) else [])
                if isinstance(x, dict) and re.fullmatch(r"\s*\d+\s*", str(x.get("line")))}
         before = sum(len(_words(b["say"])) for _, b in lines)
         proposed = {i: new[i] for i in range(len(lines)) if new.get(i) and new[i] != lines[i][1]["say"]}

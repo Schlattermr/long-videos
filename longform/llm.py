@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 
 from .config import CLAUDE_EFFORT, CLAUDE_MODEL, CLAUDE_MODEL_LIGHT, CLAUDE_MODEL_PLAN, LLM_BACKEND
 
@@ -182,12 +183,23 @@ def ask(system: str, user, max_tokens: int = 4000, light: bool = False, web: boo
         _PLAN["on"] = False
 
 
+RETRY_WAIT = 30   # seconds before the one more try a passing failure gets when there is no API key to turn to
+# Trying again can't help with these, or would cost as long again as the first try did.
+_LASTING = re.compile(r"\blimit\b|quota|credit|billing|/login|unauthori|authenticat|api key|invalid|selected model|too long|timed out|policy|not found|No such file", re.I)
+
+
 def _ask(system: str, user, max_tokens: int, light: bool, web: bool) -> str:
     """`user` is a string, or a list of content blocks (text and images, see image_block).
     light=True: the cheaper model, for simple jobs. web=True: Claude may search and read the web."""
     global _cc_failures
-    errors = []
-    for name, fn in _backends():
+    errors, order = [], _backends()
+    if [n for n, _ in order] == ["Claude Code"]:   # nothing to fall back on: an overload or a lost connection would end the run
+        order = order * 2
+    for name, fn in order:
+        if errors and len(order) == 2 and order[0] == order[1]:
+            if _LASTING.search(errors[0]) or _cc_failures > 3:   # (Claude is down: the steps that can do without it go on)
+                break
+            time.sleep(RETRY_WAIT)
         try:
             text = fn(system, user, max_tokens, light, web) if web else fn(system, user, max_tokens, light)
             if name == "Claude Code":
@@ -280,7 +292,7 @@ def ask_json(system: str, user, max_tokens: int = 8000, light: bool = False, web
         # The answer is there but not as JSON (usually prose after a web search): have it rewritten
         # as JSON, without searching again, rather than redoing the whole call.
         try:
-            return parse_json(ask(system, "This was asked for:\n" + asked[-3000:] + "\n\nThe answer came back as prose. "
+            return parse_json(ask(system, "This was asked for:\n" + asked[-12000:] + "\n\nThe answer came back as prose. "
                                   "Rewrite it as the JSON asked for, keeping every finding, URL and number. Reply with "
                                   "the JSON only.\n\nThe answer:\n" + text, max_tokens, light, False, plan))
         except Exception as e:

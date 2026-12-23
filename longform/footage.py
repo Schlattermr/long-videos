@@ -8,6 +8,7 @@ episode never waits on this. Clips are cut small (720p) and kept in media/footag
 import json
 import re
 import subprocess
+import time
 
 import requests
 
@@ -20,6 +21,8 @@ META = "https://archive.org/metadata/{}"
 DOWNLOAD = "https://archive.org/download/{}/{}"
 MAX_CLIPS = 5            # per episode
 MAX_BYTES = 120_000_000  # the longest source file fetched
+FETCH_SECONDS = 240      # the longest one film's download may take
+TOTAL_SECONDS = 600      # after this long on an episode's film, the rest become photos (all of it runs on the prepare step's clock)
 CLIP_SECONDS = 40        # what is kept of a film
 MIN_LINES = 460          # a picture this tall is good enough (640x480 transfers, a few lines cropped)
 OK_COLLECTIONS = {"prelinger", "nasa"}
@@ -105,12 +108,15 @@ def fetch(item: dict, dest, need: float = 4.0) -> dict | None:
     if not f:
         return None
     raw = dest.with_suffix(".src.mp4")
+    began = time.time()
     try:
         with requests.get(DOWNLOAD.format(ident, requests.utils.quote(f["name"])), headers=HEADERS, stream=True, timeout=60) as r:
             r.raise_for_status()
             with open(raw, "wb") as fh:
-                for chunk in r.iter_content(1 << 20):
+                for chunk in r.iter_content(1 << 16):
                     fh.write(chunk)
+                    if time.time() - began > FETCH_SECONDS:
+                        raise RuntimeError("too slow to download")
         total = duration(raw)
         if total < max(4.0, need) or upright(raw):
             return None
@@ -177,7 +183,7 @@ def gather(ep: Episode) -> dict:
     script = ep.load("script.json")
     index = ep.load("media/footage.json") if ep.has("media/footage.json") else {}
     changed, used = False, 0
-    tried = {}
+    tried, began = {}, time.time()
     timing = ep.load("audio/timing.json") if ep.has("audio/timing.json") else {}
     for ci, ch in enumerate(script.get("chapters") or []):
         for bi, b in enumerate(ch.get("beats") or []):
@@ -198,6 +204,8 @@ def gather(ep: Episode) -> dict:
                     try:
                         need = num((timing.get(bid) or {}).get("seconds")) + num((b.get("edit") or {}).get("pause"))
                         for item in search(q):
+                            if time.time() - began > TOTAL_SECONDS:
+                                break
                             if any(v.get("landing") == f"https://archive.org/details/{item['identifier']}" for v in index.values()):
                                 continue   # no film twice in an episode
                             dest = ep.path("media", "footage", f"{bid}.mp4")
