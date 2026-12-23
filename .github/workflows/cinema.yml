@@ -47,10 +47,30 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: prepared, path: episodes}
       - uses: actions/download-artifact@v4
+        id: earlier
         if: ${{ !inputs.first }}   # the first call has none yet
         continue-on-error: true
         # the shots an earlier call delivered, stored as <slug>/cinema/...: extract into episodes/
         with: {name: cinema, path: episodes}
+      - name: Fetch the shots an earlier call delivered from their saved copy
+        # Only when the download above failed: this call would build, and pay for, every shot again.
+        id: back
+        if: ${{ !inputs.first && steps.earlier.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE: ${{ github.repository }}-private
+          SLUG: ${{ inputs.slug }}
+        run: |
+          for i in 1 2 3; do
+            if gh release download "shots-$SLUG" -R "$PRIVATE" -p shots.tar -D "$RUNNER_TEMP" --clobber 2> "$RUNNER_TEMP/shots.err"; then
+              mkdir -p "episodes/$SLUG/cinema" && tar -xf "$RUNNER_TEMP/shots.tar" -C "episodes/$SLUG/cinema"
+              echo "Found $(ls "episodes/$SLUG/cinema"/*/clip.mp4 | wc -l) finished 3D shots"; exit 0
+            fi
+            if grep -qi "release not found\|no assets" "$RUNNER_TEMP/shots.err"; then echo "The earlier call finished no shot"; exit 0; fi
+            sleep $((i * 5))
+          done
+          cat "$RUNNER_TEMP/shots.err"
+          echo "::error::Could not look up the 3D shots already finished; stopping before they are paid for twice"; exit 1
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - name: Install (Claude Code, ffmpeg, Modal) and deploy the Blender renderer to Modal
@@ -95,7 +115,7 @@ jobs:
         # The clips cost Modal time, and this run's own copy is deleted when it ends, failed or not. They go to a release of
         # the private repository (not into its git history, which would only ever grow); the last 4 episodes' are kept.
         # Make episode with reuse = this slug puts them back (longform/cinema.py, _restore).
-        if: always()
+        if: always() && steps.back.outcome != 'failure'   # (without the earlier call's shots it would replace them with fewer)
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
@@ -128,7 +148,7 @@ jobs:
           echo "${n:-0} shots still to build"
           [ "${n:-0}" -gt 0 ] 2>/dev/null && echo "more=true" >> "$GITHUB_OUTPUT" || echo "more=false" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.back.outcome != 'failure'
         with:
           name: cinema
           overwrite: true   # a later call replaces it with everything delivered so far
