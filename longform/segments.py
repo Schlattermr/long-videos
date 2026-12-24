@@ -380,7 +380,9 @@ def scene_props(ep: Episode, seg: dict) -> dict:
                 q["until"] = round(clk.end - .1, 3)
             if q.get("type") in ("tag", "counter"):   # a number that counts: done, and held a moment, before it goes
                 q["at"] = round(max(clk.start, min(q["at"], q["until"] - 2.8)), 3)
-            rows = [r for r in q.get("items", []) or [] if isinstance(r, dict)]   # (a plain string item shows with the paper)
+            if "items" in q:   # (anything but a list there stopped the render)
+                q["items"] = q["items"] if isinstance(q["items"], list) else []
+            rows = [r for r in q.get("items", []) if isinstance(r, dict)]   # (a plain string item shows with the paper)
             for j, it in enumerate(rows):
                 at = clk.at(it) if (it.get("on") or it.get("at") is not None) else q["at"] + .4 + j * .9
                 it.pop("on", None)
@@ -692,13 +694,14 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                         q["flash"], last_flash = True, q["at"]
             for key in ("events",):
                 if key in q:
-                    q[key] = [list(e) for e in q[key]]
+                    q[key] = [list(e) for e in shots._list(q[key]) if isinstance(e, (list, tuple))]
             if q.get("type") == "dots" and it.get("close_on"):
                 ca = clk.word(it["close_on"])
                 if ca is not None:
                     q["close_at"] = round(ca, 3)
             if q.get("type") == "list":
-                rows = [r for r in q.get("items", []) if isinstance(r, dict)]
+                q["items"] = shots._list(q.get("items"))
+                rows = [r for r in q["items"] if isinstance(r, dict)]
                 for j, row in enumerate(rows):
                     at = clk.at(row) if (row.get("on") or row.get("at") is not None) else q["at"] + .5 + j * .8
                     row.pop("on", None)
