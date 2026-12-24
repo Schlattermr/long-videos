@@ -468,7 +468,7 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
         new, media = _web_photos_follow(ep, bid, new, pool)
     if built:   # part of a build: its parts and title stay as the build has them
         key = BUILT[kind]
-        new = dict(new, **{key: copy.deepcopy(old.get(key) or [])}, title=old.get("title", new.get("title")))
+        new = dict(new, **{key: copy.deepcopy(old.get(key) or [])}, **({"title": old["title"]} if "title" in old else {}))
         if kind != "split":   # (a page goes on only under the very same heading; a receipt also by its lines)
             new.update({f: old[f] for f in ("heading", "left", "right") if f in old})
         if kind in ("flow", "web"):
