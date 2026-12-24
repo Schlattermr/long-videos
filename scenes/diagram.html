@@ -1009,7 +1009,7 @@ function buildWeb(b, i) {
         `<img src="${n.src}" style="display:block;width:232px;height:232px;object-fit:cover;filter:sepia(.18) contrast(1.05)">
          <div style="font-family:Caveat;font-size:44px;line-height:1;color:${INK};padding:10px 0 4px">${esc(n.label)}</div>
          ${n.role ? `<div style="font-family:Inter;font-weight:700;font-size:21px;color:#6b6457;padding-bottom:12px">${esc(n.role)}</div>` : `<div style="height:10px"></div>`}
-         ${n.credit ? `<div style="position:absolute;left:16px;top:232px;font:500 11px Inter;color:#fff;text-shadow:0 1px 2px #000;max-width:228px;text-align:left">${esc(n.credit)}</div>` : ""}`, cardLayer);
+         ${n.credit ? `<div class="credit" style="position:absolute;left:16px;top:14px;width:228px;height:228px;display:flex;align-items:flex-end;font:500 11px/1.25 Inter;color:#fff;text-shadow:0 1px 2px #000;text-align:left"><span>${esc(n.credit)}</span></div>` : ""}`, cardLayer);
       aim(card.querySelector("img"), n.focus);
     } else {   // a name card
       card = paper(`width:280px;padding:30px 20px 22px;text-align:center;color:${INK}`,
@@ -1327,7 +1327,8 @@ function buildSplit(b, i) {
     fit(head, 76, 40, SW, 90);
     const bill = el("div", `position:absolute;left:${SX}px;top:${BY}px;width:${SW}px;height:${BH}px;box-sizing:border-box;border-radius:10px;background:#d7e6c8;border:6px solid #6d8f5a;overflow:hidden;
       box-shadow:0 12px 24px rgba(0,0,0,.35);opacity:0`, `<div style="position:absolute;inset:14px;border:3px solid rgba(80,110,64,.5);border-radius:6px"></div>
-      <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:900 110px Inter;color:rgba(80,110,64,.35)">$1</div>`, view);
+      <div class="one" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:900 110px Inter;color:rgba(80,110,64,.35)">$1</div>`, view);
+    const one = bill.querySelector(".one"), cutUp = Math.min(...b.split.parts.map(p => p.at));   // (it showed through the first part)
     // cents of a dollar or percents that don't make up the whole leave the rest of the bill bare (28¢ and 20¢ filled it)
     const tot = b.split.parts.reduce((a, p) => a + p.value, 0) || 1, sum = tot < 99 && b.split.parts.every(p => /[¢%]/.test(p.text)) ? 100 : tot;
     let acc = 0;
@@ -1344,6 +1345,7 @@ function buildSplit(b, i) {
     UPDATES.push(t => {
       const u = clamp((t - b.split.at) / .4);
       head.style.opacity = u; bill.style.opacity = u;
+      one.style.opacity = 1 - clamp((t - cutUp) / .3);
       for (const g of segs) { const v = ease(clamp((t - g.p.at) / .5)); g.s.style.transform = `scaleX(${v})`; g.row.style.opacity = clamp((t - g.p.at) / .3); g.row.style.transform = `translateX(${(1 - ease(clamp((t - g.p.at) / .4))) * 40}px)`; }
     });
     // (zoom 0 = the whole box: pushed in on the bar, the receipt slid off the left edge)

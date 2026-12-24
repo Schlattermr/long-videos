@@ -1011,6 +1011,9 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
                 b["highlight"] = {"id": hl, "at": late(max(clk.at({"at": .75}), max([x["at"] for x in links] or [0]) + .9), .8)}
                 if b.get("cut") and (prev.get("highlight") or {}).get("id") == hl:   # the ring already round it stays
                     b["highlight"]["at"] = round(clk.start - 5, 3)
+            was = prev.get("highlight") if b.get("cut") else None
+            if was and was["id"] != (b.get("highlight") or {}).get("id"):   # wiped off .45 s before the cut: drawn whole, and seen, first
+                was["at"] = round(min(was["at"], max(prev["start"], prev["end"] - 1.6)), 3)
         elif shot.get("kind") in GRAPHIC_DATA:
             if shot.get("kind") == "web" and prev and prev.get("kind") == "web":   # a person once up keeps their card
                 same_ids(shot, prev["nodes"])

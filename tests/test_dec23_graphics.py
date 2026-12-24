@@ -271,3 +271,35 @@ def test_pins_are_not_covered_and_a_tiny_country_is_named(tmp_path, monkeypatch)
     assert len(names) == 4 and len(a["pins"]) == 4
     assert not any(x["x"] - 10 < px < x["r"] + 10 and x["y"] < py < x["b"] for x in names for px, py in a["pins"])
     assert of(b, "Singapore") and of(b, "Bermuda")
+
+
+def test_a_ring_that_goes_at_the_next_line_is_drawn_whole_first(tmp_path, monkeypatch):
+    nodes = [{"id": "a", "label": "Banks"}, {"id": "b", "label": "Acme"}, {"id": "c", "label": "Fund"}]
+    flow = {"kind": "flow", "title": "Money", "nodes": nodes, "links": [{"from": "a", "to": "b", "on": "papa"}], "highlight": "b"}
+    on = [flow, dict(flow, links=[{"from": "a", "to": "b"}, {"from": "b", "to": "c"}], highlight="c")]
+    first, second = episode(tmp_path, monkeypatch, on, 8.0)["beats"]
+    assert second["cut"] and first["start"] <= first["highlight"]["at"] <= first["end"] - .45 - .6 - .5   # (wiped from .45 s before the cut, .6 s to draw)
+    stays = episode(tmp_path, monkeypatch, [flow, dict(flow)], 8.0)["beats"]
+    assert stays[0]["highlight"]["at"] > first["highlight"]["at"] and stays[1]["highlight"]["at"] < 8   # (one that stays is not hurried)
+
+
+@browser
+def test_the_dollar_sign_goes_when_the_dollar_is_cut_up(tmp_path, monkeypatch):
+    r = {"kind": "split", "heading": "BILL", "items": [["Milk", "$4"]], "total": "$4",
+         "split": {"parts": [{"label": "Farmer", "value": 60, "text": "60¢", "on": "lima"}, {"label": "Shop", "value": 40, "text": "40¢", "on": "november"}]}}
+    before, after = draw(tmp_path, monkeypatch, [r], [3.8, 7.9])
+    assert of(before, "$1") and not of(after, "$1")
+
+
+@browser
+def test_a_photos_long_credit_stays_on_the_photo(tmp_path, monkeypatch):
+    real = segments.diagram_data
+
+    def with_photo(ep, seg):
+        data = real(ep, seg)
+        data["beats"][0]["nodes"][0].update(src="data:image/gif;base64,R0lGODlhAQABAAAAACw=", credit="A Photographer With A Long Name Indeed / Wikimedia Commons, CC BY-SA 4.0, cropped")
+        return data
+    monkeypatch.setattr(segments, "diagram_data", with_photo)
+    f, = draw(tmp_path, monkeypatch, [{"kind": "web", "title": "People", "nodes": [{"id": "a", "label": "Ann"}, {"id": "b", "label": "Bo"}], "links": [{"from": "a", "to": "b"}]}], [7.9])
+    credit, name = next(x for x in f["texts"] if x["text"].startswith("A Photographer")), of(f, "Ann")[0]
+    assert credit["b"] - credit["y"] > 20 and credit["b"] < name["y"]
