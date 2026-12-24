@@ -118,10 +118,11 @@ def test_words_written_on_the_board_can_be_read_on_every_look():
         with Image.open(SCENES / "assets" / f"{look['board']}.jpg") as im:
             a, b = lum(im.convert("RGB").resize((1, 1)).getpixel((0, 0))), lum([int(pen[i:i + 2], 16) for i in (1, 3, 5)])
         assert (max(a, b) + .05) / (min(a, b) + .05) > 3, name
-        if look["board"] in inked:   # arrows and rings there: a darker shade of the accent
+        if look["board"] in inked:   # arrows and rings there: the same darker shade as on the boards
             b = lum([int(st["accent"][i:i + 2], 16) * .55 for i in (1, 3, 5)])
             assert (max(a, b) + .05) / (min(a, b) + .05) > 3, name
     assert html.count("color:${PEN}") == 2
+    assert "* .55).toString" in html and "* .55).toString" in (SCENES / "board.html").read_text()   # one shade on both
 
 
 # ---- runs of beats
