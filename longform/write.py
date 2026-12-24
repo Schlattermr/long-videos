@@ -184,7 +184,7 @@ DOCUMENT (a typed page that types itself in; lines can be highlighted or blacked
      last, big, counting up, and the camera pushes in on it. Use it when a list of costs or losses adds up to the
      shocking number. The total must be the real figure from the fact sheet, and the lines must add up to it),
    "stamp": "CONFIDENTIAL" (optional)}
-  Up to 14 short lines, amounts at most 18 characters. It is shown as a reconstruction: every word must be quoted from, or plainly stated in, the
+  Up to 14 lines of at most 110 characters, amounts at most 18. It is shown as a reconstruction: every word must be quoted from, or plainly stated in, the
   fact sheet (what the memo, filing, email or terms actually said); never invent a signature, a letterhead or words
   someone didn't write. A receipt lists items with amounts (a fee breakdown, what something cost).
 SPLIT (your receipt: a till receipt of everyday things prints, then each dollar of it is divided up):
