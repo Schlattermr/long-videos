@@ -670,10 +670,10 @@ def check_frame(objs=None, margin: float = 0.04) -> list:
     # leaves at the end, down to nothing, is meant)
     late = max(1, FRAMES - 12)
     for o in _live((objs or []) + _labels):
-        s.frame_set(FRAMES)
-        end = max(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).scale)
+        s.frame_set(FRAMES)   # (its size in the set: it may come on with the group it is in)
+        end = max(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.to_scale())
         s.frame_set(late)
-        before = max(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).scale)
+        before = max(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.to_scale())
         if end > 1e-4 and before < .9 * end:
             problems.append({"object": o.name, "frame": late, "problem": "still appearing in the last 0.4 s: "
                              "it comes on too late to be read before the cut"})
@@ -767,7 +767,9 @@ def text_report(step: int = 3) -> dict:
                 why.append(("edge", "cut off by the frame edge or behind the camera"))
             mid = sum(pts, Vector()) / 8
             normal = (mw.to_3x3() @ Vector((0, 0, 1))).normalized()
-            turn = math.degrees(math.acos(max(-1.0, min(1.0, normal.dot((cam - mid).normalized())))))
+            # (off to the side of a wide lens a card square to the camera faces past it, and is still drawn undistorted)
+            turn = min(math.degrees(math.acos(max(-1.0, min(1.0, normal.dot(d.normalized())))))
+                       for d in (cam - mid, sc.camera.matrix_world.to_3x3() @ Vector((0, 0, 1))))
             if turn > TEXT_MAX_TURN:
                 why.append(("turn", f"turned {turn:.0f} degrees away from the camera" + (" (seen from behind)" if turn > 90 else "")))
             a = world_to_camera_view(sc, sc.camera, mw @ Vector((0, 0, 0)))
@@ -812,8 +814,15 @@ def text_report(step: int = 3) -> dict:
     return out
 
 
+def _is_mist(ob) -> bool:
+    """A volume and no surface: haze a script made itself, under any name (a sign seen through it was "hidden")."""
+    outs = [n for sl in ob.material_slots if sl.material and sl.material.node_tree
+            for n in sl.material.node_tree.nodes if n.type == "OUTPUT_MATERIAL"]
+    return bool(outs) and all(n.inputs["Volume"].is_linked and not n.inputs["Surface"].is_linked for n in outs)
+
+
 def _ray(s, dg, origin, d, far: float = 1000.0):
-    """The first surface a ray from the camera meets: haze boxes and objects hidden from the render
+    """The first surface a ray from the camera meets: haze, and objects hidden from the render,
     are looked through. (distance, object name) or None."""
     o, gone = origin.copy(), 0.0
     for _ in range(6):
@@ -821,7 +830,7 @@ def _ray(s, dg, origin, d, far: float = 1000.0):
         if not hit:
             return None
         gone += (loc - o).length
-        if ob is not None and (ob.name.startswith("haze") or ob.hide_render):
+        if ob is not None and (ob.name.startswith("haze") or ob.hide_render or _is_mist(ob)):
             o = loc + d * 1e-3
             continue
         return gone, ob.name if ob else ""
@@ -1004,6 +1013,9 @@ def check_pops(step: int = 3) -> list:
             hit = _ray(sc, dg, cam, d.normalized(), far=d.length + size)
             if hit and hit[1] != o.name and hit[0] < d.length - size / 2:
                 continue   # inside or behind something when it comes or goes: fine
+            if min(dims) < .15 * size and any((sum((t.matrix_world @ Vector(v) for v in t.bound_box), Vector()) / 8 - c).length < size * .6
+                                              for t in (x.evaluated_get(dg) for x in sc.objects if x.type == "FONT")):
+                continue   # a label (a flat card with words on it): it is meant to pop on, also where it glides along
             # where and which way it was going, for cover_pops: the nearest two samples it is drawn in
             near = [r for r in (rows[k:k + 2] if on else rows[max(0, k - 2):k]) if r[1] >= .05 * top]
             way = (near[-1][2] - near[0][2]) if len(near) > 1 else (rows[k][2] - rows[k - 1][2])
@@ -1318,7 +1330,7 @@ def done(bloom: float = 0.25, grain: float = 0.02, vignette: float = 0.3, warmth
             dg = bpy.context.evaluated_depsgraph_get()
             for t in _texts:
                 o = bpy.data.objects.get(t["object"])
-                if o is not None and t["object"] not in first and max(o.evaluated_get(dg).scale) > 1e-3:
+                if o is not None and t["object"] not in first and max(o.evaluated_get(dg).matrix_world.to_scale()) > 1e-3 and _shown(o):
                     first[t["object"]] = f
         for t in _texts:
             t["shows"] = first.get(t["object"])

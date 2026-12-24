@@ -8,7 +8,8 @@ sources), the tags, the custom thumbnail, English captions, the Education catego
 "altered or synthetic content" box ticked.
 
 By default it is scheduled, not posted at once, so there is time to watch it and cancel it in
-Zernio's dashboard (Zernio keeps its own copy of the files).
+Zernio's dashboard (Zernio keeps its own copy of the files). Zernio uploads it to YouTube, as a private
+video, up to 15 minutes early: after that it can only be stopped in YouTube Studio.
 
 Settings (environment variables; GitHub secrets and repository variables in CI):
   ZERNIO_API_KEY    API key (secret)
@@ -265,10 +266,11 @@ def main() -> int:
     failed = 0   # how many times Zernio has already reported that it couldn't publish this episode
     if record_path.exists():
         old = json.loads(record_path.read_text())
-        if old.get("publish") != "failed":
+        if old.get("publish") == "failed":
+            failed = old.get("failed") or 1
+        elif not never_went_out(key, old):
             print(f"Already posted: {json.dumps(old)}")
             return 0
-        failed = old.get("failed") or 1
         print("The last attempt failed at Zernio; posting it again", flush=True)
     tz = ZoneInfo(os.getenv("POST_TIMEZONE") or "America/Chicago")
     at = when(os.getenv("POST_AT", ""), tz, float(os.getenv("REVIEW_HOURS") or 18), day=os.getenv("POST_DAY", ""))
@@ -318,8 +320,24 @@ def main() -> int:
             record_path.write_text(json.dumps(record, indent=2))
             return 1
     print(f"  {'Sent' if at is None else 'Scheduled'} (Zernio post {post_id}). "
-          "Cancel or move it in Zernio's dashboard before then if needed.", flush=True)
+          + ("" if at is None else "To stop or move it, use Zernio's dashboard at least 20 minutes before then: Zernio uploads "
+             "the video up to 15 minutes early, and after that it can only be stopped in YouTube Studio."), flush=True)
     return 0
+
+
+def never_went_out(key: str, record: dict) -> bool:
+    """Whether the post on record failed or was cancelled at Zernio after it was scheduled (the record only says that Zernio
+    took it). One that Zernio no longer has stops the posting: deleted there, or only hidden, which can't be told apart."""
+    if record.get("publish") == "succeeded" or not record.get("postId"):
+        return False
+    try:
+        return _call("GET", f"/posts/{record['postId']}", key).get("status") in ("failed", "cancelled")
+    except ZernioError as e:
+        if e.status != 404:
+            raise
+        sys.exit(f"::error::Zernio no longer has this episode's post ({record['postId']}), as when it is deleted in its dashboard. If "
+                 "the video is not on YouTube either (look in YouTube Studio, private ones too), delete zernio-post.json from "
+                 "the episode's release and run this again.")
 
 
 def already_there(key: str, external_id: str) -> dict | None:

@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from . import media, photos
 from .config import SCENES
-from .episode import Episode, beat_id
+from .episode import Episode, beat_id, spoken
 
 FONTS = SCENES / "assets" / "fonts"
 
@@ -65,6 +65,7 @@ def _best_thumb_photo(files: list, sc: dict, th: dict, names: dict):
         return files[0]
 
 
+NUMBER_WIDTH = 640   # pixels of the 1280 a thumbnail's number may take: the subject is on the other side
 MAX_RENDERED = 6   # thumbnail ideas rendered per episode (an image takes seconds); the best three are kept
 
 
@@ -99,10 +100,10 @@ def _background(ep: Episode, sc: dict, th: dict, i: int):
         except Exception as e:
             print(f"  thumbnail scene {i} failed to render ({str(e)[:120]}); using a photo", flush=True)
     src = _photo_background(ep, sc, th)
-    if not src:   # reuse the first photo of the episode
+    if not src:   # one of the episode's own photos, looked at the same way (its first one could show anything)
         idx = ep.load("media/index.json") if ep.has("media/index.json") else {}
-        first = next((v for v in idx.values() if v), None)
-        src = ep.dir / first["file"] if first else None
+        own = {ep.dir / v["file"]: v.get("query") or "" for v in idx.values() if v and (ep.dir / v["file"]).exists()}
+        src = _best_thumb_photo(list(own)[:4], sc, th, own) if own else None
     return src
 
 
@@ -157,13 +158,13 @@ def compose(src, th: dict, title: str, accent: str, bg: str = "#111") -> Image.I
     from .write import foreign_money
     number = str(th.get("number") or "")
     if number and not foreign_money(number):   # thumbnails show US dollars only
-        fn = ImageFont.truetype(font, 210)
-        wide = d.textlength(number, font=fn)
-        if wide > 1280 - 2 * margin:   # a long number shrinks to the frame
-            fn = ImageFont.truetype(font, int(210 * (1280 - 2 * margin) / wide))
+        # a long number shrinks to its side of the picture, or it covers the subject; past 120 points only to stay in the frame
+        size, wide = 210, d.textlength(number, font=ImageFont.truetype(font, 210)) / 210
+        size = int(min(size, max(NUMBER_WIDTH / wide, 120), (1280 - 2 * margin) / wide))
+        fn = ImageFont.truetype(font, size)
         x = 1280 - margin - d.textlength(number, font=fn) if right else margin
         d.text((x, y), number, font=fn, fill=col(style["number"]), stroke_width=9, stroke_fill="black")
-        y += 255
+        y += round(255 * size / 210)
     words = " ".join(str(th.get("text") or "").split() or title.split()).upper()
     # at most 3 lines, every word whole: more words than fit at 12 letters a line get longer lines
     lines = next((x for x in (textwrap.wrap(words, w, break_long_words=False) for w in range(12, len(words) + 13)) if len(x) <= 3))
@@ -296,14 +297,15 @@ def description(ep: Episode, music_credit: str) -> str:
     sc, sheet = ep.load("script.json"), ep.load("research.json")
     # what the fact sheet and the beats list, whatever shape Claude gave it (a chapter card's "facts": null stopped the finish)
     rows = lambda key: [x for x in (sheet.get(key) if isinstance(sheet, dict) and isinstance(sheet.get(key), list) else []) if isinstance(x, dict)]
-    parts = [str(sc.get("description_hook") or "").strip(), ""]
+    parts = [spoken(sc.get("description_hook")), ""]   # (no fact ids, notes or markdown)
     parts += [f"{_clock(t)} {name}" for t, name in chapters(ep)]
     used = {str(f) for _, _, b in ep.beats() for f in (b["facts"] if isinstance(b.get("facts"), list) else [b.get("facts")]) if f}
     srcs, seen = [], set()
     for f in [f for f in rows("facts") if not used or str(f.get("id")) in used] + rows("series") + rows("quotes"):
-        if isinstance(f.get("url"), str) and f["url"].strip() and f["url"] not in seen:
-            seen.add(f["url"])
-            srcs.append(f"- {f.get('source') or 'Source'}: {f['url']}")
+        link = re.search(r"(?:https?://|www\.)\S+", str(f.get("url") or ""))   # ("not available", or a note after the link, isn't one)
+        if link and (url := link.group().rstrip(",;")) not in seen:
+            seen.add(url)
+            srcs.append(f"- {f.get('source') or 'Source'}: {url}")
     if srcs:
         parts += ["", "Sources:"] + srcs
     thumbs = ep.load("final/thumbs.json") if ep.has("final/thumbs.json") else {}
@@ -335,6 +337,11 @@ def description(ep: Episode, music_credit: str) -> str:
     return text
 
 
+def _listed(v) -> list:
+    """Tags as a list; Claude sometimes writes them as one line of text."""
+    return [x.strip() for x in re.split(r"[,\n#]", v) if x.strip()] if isinstance(v, str) else v if isinstance(v, list) else []
+
+
 def hashtags(sc: dict, n: int = 3) -> list:
     """Up to n hashtags: the outline's own, else the shortest-worded of its tags, CamelCased, with
     the channel's (CHANNEL_HASHTAG, from the private settings) last."""
@@ -343,7 +350,7 @@ def hashtags(sc: dict, n: int = 3) -> list:
         t = "".join(w if w.isupper() and len(w) > 1 else w[:1].upper() + w[1:] for w in words)
         return t if 2 < len(t) <= 30 and not t.isdigit() else ""
     channel = tag(os.getenv("CHANNEL_HASHTAG", ""))
-    pool = sc.get("hashtags") or sorted(sc.get("tags") or [], key=lambda x: len(str(x).split()))
+    pool = _listed(sc.get("hashtags")) or sorted(_listed(sc.get("tags")), key=lambda x: len(str(x).split()))
     out = []
     for x in pool:
         t = tag(x)
@@ -533,7 +540,7 @@ def package(ep: Episode, theme: dict, built: dict) -> dict:
     meta = {"episode": ep.slug, "title": sc["title"], "title_format": sc.get("title_format", ""), "title_format_from": sc.get("title_format_from", ""),
             "title_options": others,
             "thumbnail_options": [f"{t.get('number', '')} {t.get('text', '')}".strip() for t in (pk.get("thumbnails") or [])[MAX_RENDERED:10] if isinstance(t, dict)],
-            "tags": [str(t) for t in (sc.get("tags") or []) if isinstance(t, (str, int, float))],
+            "tags": [str(t) for t in _listed(sc.get("tags")) if isinstance(t, (str, int, float))],
             "seconds": built["seconds"], "video": built["file"], "thumbnail": thumb, "thumbnails": thumbs,
             "captions": str(ep.dir / "final" / "captions.srt"), "description": desc,
             "altered_or_synthetic": True}

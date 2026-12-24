@@ -153,4 +153,4 @@ def test_the_workflow_saves_the_clips_and_puts_them_back(tmp_path):
     assert "no saved 3D shots" in sh(fetch).stdout
     (ci / "private/work").mkdir()
     (ci / "private/work/next").write_text(slug)
-    assert "no saved 3D shots" in sh(fetch, REUSE="").stdout   # the planned episode, made again after a failure
+    assert "no saved 3D shots" in sh(fetch, REUSE="", PART="make").stdout   # the planned episode, made again after a failure
