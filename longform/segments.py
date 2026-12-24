@@ -1268,7 +1268,7 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
             if m.get("focus"):
                 node["focus"] = m["focus"]
             if m.get("needs_credit"):
-                node["credit"] = m["credit"][:90]
+                node["credit"] = _credit_line(m["credit"])
         nodes.append(node)
     was = _up(prev, "nodes", lambda n: (n["id"], n["label"]))   # a string doesn't wait for a card that is already up
     when = {n["id"]: clk.start - 5 if (n["id"], n["label"]) in was else n["at"] for n in nodes}
@@ -1983,17 +1983,16 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
             continue
         prev_print = prev_out if (seg["kind"] == "board" and n and segs[n - 1]["kind"] == "scene"
                                   and print_style(seg) != "none") else None
-        under = sorted(_hidden(ep) & {bid for bid, _, _ in seg["beats"]})
-        covered = len(under) == len(seg["beats"])   # all of it under 3D shots: nothing to draw
+        covered = {bid for bid, _, _ in seg["beats"]} <= _hidden(ep)   # all of it under 3D shots: nothing to draw
         spec = {"covered": seg["frames"]} if covered else scene_props(ep, seg) if seg["kind"] == "scene" else \
             footage_spec(ep, seg) if seg["kind"] == "footage" else \
-            diagram_data(ep, seg) if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
+            {k: v for k, v in diagram_data(ep, seg).items() if k != "files"} if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
         fades = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
             (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "")
         eras = variety.era_filter(era_spans(ep, seg))
         fade = fades + rewind_filter(seg) + eras
         sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None,
-                   fades + rewind_filter(seg, 9999) + eras + COLOUR, under)   # (today's year left out: a finish after New Year's Eve re-rendered it)
+                   fades + rewind_filter(seg, 9999) + eras + COLOUR)   # (today's year left out: a finish after New Year's Eve re-rendered it)
         sig_file = out.with_suffix(".sig")
         kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free
         if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:
