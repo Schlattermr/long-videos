@@ -1887,9 +1887,10 @@ def rewind_filter(seg: dict, now: int | None = None) -> str:
         now = now or datetime.date.today().year
         # half a frame early, so the frame the beat starts on is the first of these and the frame at the end is not one
         # (the times are rounded: the beat's own picture showed for one frame before the tape)
-        a = max(0.0, round(t["start"] - seg["start"] - .5 / FPS, 3))
-        spin = round(a + REWIND - .3, 3)   # the counter rolls back, then PLAY
-        b = round(a + REWIND, 3)
+        a0 = t["start"] - seg["start"] - .5 / FPS
+        a = max(0.0, round(a0, 3))
+        spin = round(a0 + REWIND - .3, 3)   # the counter rolls back, then PLAY
+        b = round(a0 + REWIND, 3)
         on, rolling, playing = (f"enable='between(t,{a},{b})'", f"enable='between(t,{a},{spin})'", f"enable='between(t,{spin},{b})'")
         blink = f"enable='between(t,{a},{spin})*lt(mod((t-{a})*3\\,1)\\,.62)'"
         out += (f",drawbox=x=0:y=0:w=iw:h=ih:color=0x0d1016@1:t=fill:{on}"            # the picture gone

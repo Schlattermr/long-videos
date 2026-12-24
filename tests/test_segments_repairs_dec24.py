@@ -93,3 +93,22 @@ def test_a_photo_without_a_picture_keeps_the_persons_name_in_a_repaired_board():
     ep = make_ep("name", [note("a")])
     new, _ = vc._photos_follow(ep, "b0", {"items": [{"type": "photo", "query": "Ann Lee", "caption": "CFO"}]}, {})
     assert new["items"] == [{"type": "note", "text": "Ann Lee, CFO"}]
+
+
+def test_the_rewind_screen_is_as_long_at_the_start_of_a_segment_as_inside_one():
+    ep = make_ep("rewind", [note("a"), note("b")], frames=83)
+    seg = segments.plan_segments(ep)[0]
+    for k, (bid, beat, t) in enumerate(seg["beats"]):
+        only = dict(seg, beats=[(bid, dict(beat, edit={"transition": "rewind"}), t)])
+        a, b = (float(x) for x in segments.rewind_filter(only).split("between(t,")[1].split(")")[0].split(","))
+        assert len([f for f in range(166) if a <= f / 30 <= b]) == round(segments.REWIND * 30), k
+
+
+def test_the_check_never_looks_while_a_ring_is_half_drawn():
+    flow = {"kind": "flow", "title": "Money", "nodes": [{"id": "a", "label": "Banks"}, {"id": "b", "label": "Acme"}],
+            "links": [{"from": "a", "to": "b", "at": .9}], "highlight": "b"}
+    ep = make_ep("ring", [flow, note("x")], frames=150)
+    seg = segments.plan_segments(ep)[0]
+    ring = segments.diagram_data(ep, seg)["beats"][0]["highlight"]["at"]
+    at = vc._check_time(0.0, 5.0, vc._deliberate(ep))
+    assert 1.5 <= at < ring or at > ring + .6

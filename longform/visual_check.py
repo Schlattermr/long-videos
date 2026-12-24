@@ -115,11 +115,12 @@ def _in_group(ep: Episode, group: list | None) -> set | None:
 
 PUNCH_PAD = (0.3, 0.6)   # a punch line fades in a little before its word and out after it
 RECAP_S = 4.0            # the board's recap pull-back takes up at most the segment's last 4 s
+RING_S = 0.65            # the marker ring round a graphic's main thing takes up to 0.6 s to draw
 
 
 def _deliberate(ep: Episode) -> list:
     """[(start, end)] in episode time where the picture is meant to look odd: a punch line in big type
-    over a dimmed graphic, the board pulling back to a recap of tiny cards, or the rewind screen. A frame taken there reads as
+    over a dimmed graphic, a ring being drawn, the board pulling back to a recap of tiny cards, or the rewind screen. A frame taken there reads as
     covered or unreadable to the judge, and its repair (a "plain version") can't change it."""
     out = []
     try:   # under a 3D shot: the beat is left empty on purpose
@@ -133,6 +134,9 @@ def _deliberate(ep: Episode) -> list:
                     if (b.get("edit") or {}).get("transition") == "rewind"]
             if seg["kind"] == "diagram":
                 for b in segments.diagram_data(ep, seg)["beats"]:
+                    for ring in (b.get("highlight"), b.get("focus")):   # half a circle reads as a stray curve (three flows lost theirs)
+                        if ring:
+                            out.append((seg["start"] + ring["at"], seg["start"] + ring["at"] + RING_S))
                     for p in b.get("punches", []):
                         out.append((seg["start"] + p["at"] - PUNCH_PAD[0], seg["start"] + p["until"] + PUNCH_PAD[1]))
             elif seg["kind"] == "board" and any((b.get("shot") or {}).get("recap") for _, b, _ in seg["beats"]):
