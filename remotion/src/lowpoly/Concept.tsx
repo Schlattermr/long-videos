@@ -28,7 +28,7 @@ const Grid: React.FC<{c: string; t: number}> = ({c, t}) => {
 	}, [c]);
 	return (
 		<group>
-			<mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[60, 60]} /><meshStandardMaterial color="#07090f" roughness={.25} metalness={.6} /></mesh>
+			<mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[60, 60]} /><meshStandardMaterial color="#07090f" roughness={.6} metalness={.6} />{/* (glossier, the idea's light lay on it like a flame at the camera's feet) */}</mesh>
 			<primitive object={lines} position={[0, .004, 0]} />
 			{/* a ring of light under the idea, breathing */}
 			<mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, .01, -2.6]} material={glow(c)}><ringGeometry args={[1.9 + Math.sin(t * 1.4) * .04, 1.96 + Math.sin(t * 1.4) * .04, 64]} /></mesh>
