@@ -79,8 +79,16 @@ ALIASES = {"graph": "chart", "line_chart": "chart", "bar_chart": "chart", "image
            "typing": "type", "on_phone": "phone", "calling": "phone", "waving": "wave", "arms_crossed": "crossed",
            "shake_hands": "handshake", "closeup": "close", "close_up": "close", "zoom": "push", "zoom_in": "push",
            "zoom_out": "pull", "dolly_in": "push", "dolly_out": "pull", "static": "still", "pan": "pan_right",
-           "centre": "center", "middle": "center", "money": "cash", "computer": "laptop", "newspaper_stack": "newspaper"}
+           "centre": "center", "middle": "center", "money": "cash", "computer": "laptop", "newspaper_stack": "newspaper",
+           "cash_stack": "cash", "money_stack": "cash", "box": "boxes", "suitcase": "briefcase", "television": "tv",
+           "supermarket": "store", "shop": "store", "mall": "store", "stage": "keynote", "courthouse": "courtroom",
+           "harbor": "port", "harbour": "port", "dock": "port", "airplane": "jet", "private_jet": "jet", "living_room": "home",
+           "house": "home", "laboratory": "lab", "conference_room": "boardroom", "meeting_room": "boardroom",
+           "server_room": "data_center", "stock_exchange": "trading_floor", "tv_studio": "newsroom", "press_room": "press_conference",
+           "diner": "restaurant", "cafe": "restaurant", "bar": "restaurant", "police_station": "interrogation"}
+SURE = 0.78   # how close a misspelt set, pose or object must be: a "contract" was drawn as a crate, a chair as a car
 BASE_MARKS = ["left", "center", "right", "back_left", "back_right"]
+ROLE_SEATS = {"judge", "suspect", "detective"}   # a seat that says who someone is: only for whoever the script puts there
 SCENE_SHARE = 0.2   # at most this share of the narration over 3D scenes
 
 
@@ -111,13 +119,13 @@ def catalogue() -> dict:
     return {"sets": sets, "spots": spots, "seats": seats, "poses": poses, "props": props, "board": board, "islands": islands}
 
 
-def _closest(word, choices, default):
+def _closest(word, choices, default, cutoff: float = 0.6):
     w = str(word or "").strip().lower().replace(" ", "_").replace("-", "_")
     if w in choices:
         return w
     if ALIASES.get(w) in choices:
         return ALIASES[w]
-    hit = difflib.get_close_matches(w, list(choices), n=1, cutoff=0.6)
+    hit = difflib.get_close_matches(w, list(choices), n=1, cutoff=cutoff)
     return hit[0] if hit else default
 
 
@@ -219,6 +227,7 @@ def _ticks(rows: list) -> list:
 
 
 def _board_item(it: dict, titles: dict, chapter: int, notes: list) -> dict | None:
+    it = {k: v for k, v in it.items() if v is not None}   # ("events": null on a note stopped the board)
     cat, src = catalogue(), it
     t = it.get("type")
     if t not in cat["board"]:
@@ -371,7 +380,7 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
         if not isinstance(shot.get("opts"), dict):
             shot.pop("opts", None)
         s = shot.get("set")
-        shot["set"] = _closest(s, cat["sets"], "office")
+        shot["set"] = _closest(s, cat["sets"], "office", SURE)
         if shot["set"] != s:
             notes.append(f"set {s!r} -> {shot['set']!r}")
         marks = cat["sets"][shot["set"]]
@@ -397,22 +406,26 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             xy = cat["spots"].get(shot["set"], {})
             near = lambda k: any(k in xy and q in xy and math.dist(xy[k], xy[q]) < .5 for q in taken) or k in taken
             seats = cat["seats"].get(shot["set"], [])
-            sits = any(_closest(p, cat["poses"], "stand") in ("sit", "sit_slump") for p in [a.get("pose")] + [c.get("pose") for c in _dicts(a.get("then"))])
-            if sits and m not in seats and not a.get("walk"):
-                # sitting where there is nothing to sit on: on a free seat of the place, if it has one
-                # (else the renderer brings a chair)
-                free = [x for x in seats if not near(x)]
+            sits = any(_closest(p, cat["poses"], "stand", SURE) in ("sit", "sit_slump") for p in [a.get("pose")] + [c.get("pose") for c in _dicts(a.get("then"))])
+            seats_free = [x for x in seats if x not in ROLE_SEATS]
+            def seat(at):
+                """Sitting where there is nothing to sit on: on a free seat of the place, if it has one (else the renderer
+                brings a chair)."""
+                free = [x for x in seats_free if at not in seats and not near(x)]
                 if free:
                     notes.append(f"{a['id']} moved to {free[0]!r} (sits on it)")
-                    m = free[0]
+                return free[0] if free else at
+            if sits and not a.get("walk"):
+                m = seat(m)
             if near(m):   # two people on (or right by) one spot would stand inside each other
-                free = [x for x in (seats if m in seats else []) + marks if not near(x)]   # a seat's sitter to another seat first
+                free = [x for x in (seats_free if m in seats else []) + [x for x in marks if x not in ROLE_SEATS] if not near(x)]   # a seat's sitter to another seat first
                 m = free[0] if free else m
                 notes.append(f"{a['id']} moved to {m!r} (spot taken)")
             taken.add(m)
             a["mark"] = m
-            a["pose"] = _closest(a.get("pose"), cat["poses"], "stand")
-            a["then"] = [dict(c, pose=_closest(c.get("pose"), cat["poses"], "stand")) for c in _dicts(a.get("then"))]
+            a["pose"] = _closest(a.get("pose"), cat["poses"], "stand", SURE)
+            a["then"] = [dict(c, pose=_closest(c.get("pose"), cat["poses"], "stand", SURE)) for c in _dicts(a.get("then"))]
+            going = a.get("walk")
             if isinstance(a.get("walk"), str):   # "walk": "left" means walk to that mark
                 a["walk"] = {"to": a["walk"]}
             if isinstance(a.get("walk"), dict):
@@ -438,10 +451,14 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
                         a.pop("walk")
                 if isinstance(a.get("walk"), dict):
                     taken.add(a["walk"]["to"])
+            if sits and going and not a.get("walk"):   # a walk that can't be taken: seated now, not at the script's next check
+                taken.discard(m)
+                m = a["mark"] = seat(m)
+                taken.add(m)
             if not isinstance(a.get("laugh"), (dict, bool, type(None))):
                 a["laugh"] = True
             if a.get("holds") and a["holds"] not in HOLDS:
-                h = _closest(a["holds"], HOLDS, None)
+                h = _closest(a["holds"], HOLDS, None, SURE)
                 notes.append(f"{a['id']} holds {h!r}, not {a['holds']!r}" if h else f"{a['id']} can't hold {a['holds']!r}")
                 a["holds"] = h
                 if not h:
@@ -458,7 +475,7 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
         shot["cast"] = actors
         props = []
         for p in _dicts(shot.get("props")):
-            t = _closest(p.get("type"), cat["props"], None)
+            t = _closest(p.get("type"), cat["props"], None, SURE)
             if not t:
                 notes.append(f"dropped prop {p.get('type')!r}")
                 continue
@@ -534,6 +551,9 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
             if not isinstance(it, dict):
                 continue
             it = _board_item(dict(it), titles, chapter, notes)
+            if it and it.get("type") == "strike" and not items:   # nothing before it to cross out: the board stood empty
+                notes.append("strike with nothing to cross out: shown as a note")
+                it = _timing(it, {"type": "note", "text": _text_of(it)}) if _text_of(it) else None
             if it:
                 items.append(it)
         if len(items) > MAX_ITEMS:   # the board's layout has room for three
@@ -770,7 +790,7 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
     shot = _plain(shot) if isinstance(shot, dict) else {}
     if (shot or {}).get("kind") == "scene":
         who = next((a["id"] for a in _dicts(shot.get("cast")) if a.get("id") in cast), None)
-        return {"kind": "scene", "set": _closest(shot.get("set"), catalogue()["sets"], "office"),
+        return {"kind": "scene", "set": _closest(shot.get("set"), catalogue()["sets"], "office", SURE),
                 "camera": {"preset": "medium" if who else "wide", "move": "push", **({"subject": who} if who else {})},
                 "cast": [{"id": who, "mark": "center", "pose": "think"}] if who else []}
     line = " ".join(str(say).split()[:8]).rstrip(",.;:") + "…"
@@ -832,8 +852,10 @@ def bookends(sc: dict) -> None:
         th = sc.get("thumbnail") if isinstance(sc.get("thumbnail"), dict) else {}
         # the picture they clicked on, when it's a 3D scene, fading up as the hook says what they clicked for
         first = dict(th["shot"], kind="scene") if th.get("kind") == "scene" and isinstance(th.get("shot"), dict) else None
-        first = first or next((b.get("shot") for ch in chs for b in ch.get("beats", [])
-                               if isinstance(b, dict) and (b.get("shot") or {}).get("kind") == "scene"), None)
+        # (a "Scene" counts: put right only later, it gave a script no way in until it was checked a second time, and
+        # everything after it moved)
+        first = first or next((b["shot"] for ch in chs for b in ch.get("beats", [])
+                               if isinstance(b, dict) and _scene_set(b.get("shot"))), None)
         if first:
             cast = [{"id": a["id"], "mark": a.get("mark"), "pose": "stand" if a.get("walk") else a.get("pose", "stand"),
                      **({"holds": a["holds"]} if a.get("holds") else {})}
@@ -878,7 +900,7 @@ def lint(ep: Episode) -> list:
                 fixed = variety.vary_scene(fixed, ep.slug, beat_id(ci, bi, b), notes)
             notes = moved.get(id(b), []) + notes
             if fixed["kind"] != "scene" and empty(fixed) and str(b.get("say") or "").strip():
-                fixed = fallback(fixed, b["say"], cast)   # an empty board or diagram: the line's first words
+                fixed = fix_shot(fallback(fixed, b["say"], cast), cast, titles, ci)[0]   # an empty board or diagram: the line's first words
                 notes.append(f"empty {fixed['kind']}: the line's words instead")
             if notes or fixed != b.get("shot"):
                 b["shot"] = fixed
@@ -898,8 +920,8 @@ def lint(ep: Episode) -> list:
 
 
 def _scene_set(shot) -> str | None:
-    if isinstance(shot, dict) and str(shot.get("kind") or "").lower() == "scene":
-        return _closest(shot.get("set"), catalogue()["sets"], "office")
+    if isinstance(shot, dict) and str(shot.get("kind") or "").strip().lower() == "scene":
+        return _closest(shot.get("set"), catalogue()["sets"], "office", SURE)
     return None
 
 
@@ -923,7 +945,9 @@ def as_board(shot: dict, say: str) -> dict:
             items.append({"type": "list", "title": p.get("text", ""), "items": p["items"], **timing})
         elif _text_of(p):
             text = _worded(p, p.get("text") or p.get("label")) if t in ("tag", "counter") else _text_of(p)
-            items.append({"type": "note", "text": _short(text, 60), **timing})
+            text = re.sub(r"^\s*(?:an? )?(?:staged )?(?:reconstruction|dramati[sz]ation)\b[\s:.,\u2013\u2014-]*", "", text, flags=re.I)   # (said of the scene, which is gone: not of the figure beside it)
+            if text:
+                items.append({"type": "note", "text": _short(text, 60), **timing})
     return {"kind": "board", "items": items[:MAX_ITEMS]} if items else fallback({"kind": "board"}, say, {})
 
 
@@ -972,13 +996,30 @@ def _spoken_years(say: str) -> set:
 
 
 def _clip_event(t: str) -> str:
-    """An event short enough for an index card: its first clause, at most 8 words, not ending on 'by'."""
+    """An event short enough for an index card: its first clause, whole if it fits the card (70 characters), else cut at
+    a word with "…" ("Acme sells its last two theatres to Harbour" read as if that were the buyer's name)."""
     t = re.sub(r"\s*\(.*?\)", "", str(t))
-    t = re.split(r"[;,]\s", t)[0]
-    ws = _whole_number(t.split()[:8], t.split()[8:])
-    while len(ws) > 2 and ws[-1].lower() in DANGLING:
-        ws.pop()
-    return " ".join(ws)
+    t = re.split(r";\s|(?:(?<=[a-z\d%])|(?<=\d[KMBT]))\.\s+(?=[A-Z])", t)[0]
+    parts = re.split(r",\s", t)
+    t = parts[0] if len(parts[0].split()) >= 3 or len(parts) == 1 else ", ".join(parts[:2])
+    return _quoted(t, 70)
+
+
+_MONTHS = "january february march april may june july august september october november december".split()
+
+
+def _month(date: str) -> int:
+    """The month of an event's date ("2020-08", "Aug 2, 2020"), 0 if it has none."""
+    m = re.match(r"\d{4}-(\d\d)", date) or re.search(r"\b(" + "|".join(x[:3] for x in _MONTHS) + r")[a-z]*\b", date, re.I)
+    if not m:
+        return 0
+    return int(m[1]) if m[1].isdigit() else 1 + [x[:3] for x in _MONTHS].index(m[1].lower())
+
+
+def _card_date(date) -> str:
+    """A date as a card shows it: "2020-08" is "Aug 2020", "2019-01-07" is "Jan 7, 2019"."""
+    m = re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])(?:-(\d\d))?", str(date).strip())
+    return str(date) if not m else f"{_MONTHS[int(m[2]) - 1][:3].title()} " + (f"{int(m[3])}, " if m[3] else "") + m[1]
 
 
 def as_graphic(b: dict, research: dict, used: set) -> dict | None:
@@ -989,7 +1030,9 @@ def as_graphic(b: dict, research: dict, used: set) -> dict | None:
     facts = {str(f.get("id")): f for f in _dicts(research.get("facts"))}
     mine = [facts[str(i)] for i in _list(b.get("facts")) if str(i) in facts]
     text = " ".join([say] + [str(f.get("claim", "")) for f in mine])
-    urls, spoken = {str(f.get("url")) for f in mine if f.get("url")}, _words(say)
+    urls = {str(f.get("url")) for f in mine if f.get("url")}
+    stems = lambda t: {w.rstrip("s") for w in _words(t) - _AMOUNT_WORDS}
+    spoken = stems(say)
     # (only what the line itself says counts: its fact notes are about the whole paragraph, and a line
     # with no number in it ("the second shelf is made of data") is not a chart)
     numeric = bool(re.search(r"\d", say)) or bool(set(re.findall(r"[a-z]+", say.lower())) & (_AMOUNT_WORDS | set(_TENS)))
@@ -1001,10 +1044,11 @@ def as_graphic(b: dict, research: dict, used: set) -> dict | None:
             continue
         if not numeric:
             break
-        name = _words(se.get("name")) | _words(se.get("unit"))
-        said = len(name & spoken)
+        # (what it measures, never who: "Acme Motors car count" is not about every line that names Acme Motors)
+        what = stems(" ".join(w for w in re.sub(r"\(.*?\)", "", f"{se.get('name')} {se.get('unit')}").split() if w[:1].islower()))
+        said = len(what & spoken)
         sc_ = said + (2 if se.get("url") in urls else 0)
-        if said >= 2 and sc_ > score:
+        if said >= 2 and said * 2 > len(what) and sc_ > score:
             best, score = (k, se, pts), sc_
     if best:
         k, se, pts = best
@@ -1014,25 +1058,38 @@ def as_graphic(b: dict, research: dict, used: set) -> dict | None:
         size = f" {size.group(0)}" if size else ""   # "USD billions": the points are plain numbers of them
         money = "$" in unit or "usd" in unit.lower() or "dollar" in unit.lower()
         hit = next((str(p[0]) for p in pts if str(p[0]) in text), None)
-        out = {"kind": "chart", "title": _short(re.sub(r"\s*\(.*?\)", "", str(se.get("name") or "")), 60),
+        title = _short(re.sub(r"\s*\(.*?\)", "", str(se.get("name") or "")), 60)
+        percent = bool(re.search(r"%|\bper ?cent", unit, re.I))
+        # what the figures count, when neither a sign nor the title says it ("-11" was a price in cents)
+        rest = " ".join(re.sub(r"US\$|USD|\$|\bdollars?\b|\b(?:thousand|million|billion|trillion|mn|bn|[kmbt])s?\b", " ", unit, flags=re.I).split())
+        if rest and not percent and any(r.rstrip("s") not in title.lower() for r in _words(rest)):
+            title = f"{title} ({_short(rest, 26)})"
+        out = {"kind": "chart", "title": title,
                "style": "line" if len(pts) >= 5 else "bars", "prefix": "$" if money else "",
-               "suffix": "%" if "%" in unit else "", "points": [{"label": str(p[0]), "value": _amount(f"{p[1]}{size}")} for p in pts[:16]]}
+               "suffix": "%" if percent else "", "points": [{"label": str(p[0]), "value": _amount(f"{p[1]}{size}")} for p in pts[-16:]]}
         if hit:
             out["highlight"] = hit
         return out
     # a timeline: the dates it names, with the events either side of them
     events = [e for e in _list(research.get("timeline")) if isinstance(e, (list, tuple)) and len(e) >= 2]
     yrs = _spoken_years(say)
-    hits = [i for i, e in enumerate(events) if str(e[0])[:4] in yrs]
+    hits = [i for i, e in enumerate(events) if _years(e[0]) & yrs]
     if hits and len(events) >= 2:
-        lo = max(0, min(hits) - 2)
+        # the one the line is about: its month said, then the most of its words (of a year's five events the first was circled)
+        # (a month right before its year, not "by January of the next year"; the names in every event say nothing)
+        months = {i + 1 for i, x in enumerate(_MONTHS) if re.search(rf"\b{x}\b(?: [\w-]+)?,? (?:\d{{4}}|two thousand|twenty|nineteen|eighteen)\b", say, re.I)}
+        cards = [stems(_clip_event(e[1])) for e in events]
+        like = {i: 3 * (_month(str(events[i][0])) in months) + sum(sum(w in c for c in cards) < 3 for w in cards[i] & spoken) for i in hits}
+        focus = max(hits, key=lambda i: like[i])
+        sure = like[focus] >= (1 if len(hits) == 1 else 2) and [*like.values()].count(like[focus]) == 1   # (else no card is circled)
+        lo = max(0, focus - 2)
         pick = events[lo:lo + 5]
         # (not a strip mostly of cards an earlier one showed)
         if sum(("event", str(e[0]), str(e[1])) in used for e in pick) * 2 > len(pick):
             hits = []
     if hits and len(events) >= 2:
         used.update(("event", str(e[0]), str(e[1])) for e in pick)
-        return {"kind": "timeline", "events": [{"date": str(e[0]), "text": _clip_event(e[1])} for e in pick], "focus": hits[0] - lo}
+        return {"kind": "timeline", "events": [{"date": _card_date(e[0]), "text": _clip_event(e[1])} for e in pick], **({"focus": focus - lo} if sure else {})}
     # stacks: two or more dollar amounts on its paper tags
     stacks = []
     for p in _dicts(sh.get("paper")):

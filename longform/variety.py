@@ -304,10 +304,10 @@ def tag_for(script: dict, chapter: int) -> str:
 # ---------------------------------------------------------------- era
 
 def era_for_year(year) -> str:
-    try:
-        y = int(str(year)[:4])
-    except (TypeError, ValueError):
+    m = re.search(r"(?<!\d)(1\d{3}|20\d\d)(?!\d)", str(year))   # (1987, "1950s", "the late 1950s", "July 1969"; 0 or 87 is no year)
+    if not m:
         return ""
+    y = int(m[1])
     if y < 1930:
         return "silent"
     if y < 1970:
@@ -400,11 +400,14 @@ def _media_words(shot: dict) -> str:
 
 def _media_rows(shot: dict) -> list:
     """What a media shot says, line by line, each with the word it comes in on: [{"text", "on"?}]."""
+    from . import shots
     rows = []
     for x in shot.get({"broadcast": "lines", "thread": "messages", "desktop": "windows", "comic": "panels"}.get(shot.get("kind"), "")) or []:
         if not isinstance(x, dict):
             continue
-        text = str(x.get("text") or x.get("caption") or x.get("title") or "").strip()
+        said = [str(t).strip() for t in shots._texts(x.get("lines"))[:2] if isinstance(t, str) and t.strip()] if shot["kind"] == "desktop" else []
+        text = ": ".join([str(x.get("title")).strip()] * bool(x.get("title")) + [", ".join(said)]) if said else \
+            str(x.get("text") or x.get("caption") or x.get("title") or "").strip()   # (a window is what it says, not "Inbox")
         if text and shot["kind"] == "thread" and x.get("from"):
             text = f"{x['from']}: {text}"
         if text:
@@ -416,16 +419,26 @@ def _media_rows(shot: dict) -> list:
 _FIGURE = re.compile(r"(?<![\w.,$])([-+\u2212]?)([$\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)(%|[KMBT]\b| (?:thousand|million|billion|trillion)\b)?(?![\w%]|[.,]\d)", re.I)
 
 
+# the first half of a range, or of a choice, whose figure comes after it ("5-10%", "5 to 10%", "3 or 4%")
+_RANGE = re.compile(r"\d[\d,.]*\s*(?:-|\u2013|\u2014|/|to\b|or\b|and\b)\s*$", re.I)
+
+
 def _figure_item(text: str, label: str, **timing) -> dict | None:
-    """label: used when it names the same figure; else the line's own other words, so a number is never put under
-    a headline about something wider (one company's fall under "stocks plunge"). A board number from the one sum or percentage in a line, or None (none there, or several: which one is meant?)."""
-    hits = [m for m in _FIGURE.finditer(str(text or "")) if m[2] or (m[4] or "") == "%"]
-    if len(hits) != 1 or re.match(r"\s*(?:-|\u2013|to\b)\s*[$\u20ac\u00a3]?\d", text[hits[0].end():]):   # ("$5 to 10" is a range)
+    """A board number from the one sum or percentage in a line, or None (none there, several, or a range: which one is
+    meant?). label: used when it names the same figure; else the line's own other words, so a number is never put under
+    a headline about something wider (one company's fall under "stocks plunge"); the whole line when the figure stands in
+    the middle of a sentence ("Fees of on each sale" is no label)."""
+    text = str(text or "")
+    hits = [m for m in _FIGURE.finditer(text) if m[2] or (m[4] or "") == "%"]
+    if len(hits) != 1 or re.match(r"\s*(?:-|\u2013|to\b)\s*[$\u20ac\u00a3]?\d", text[hits[0].end():]) or _RANGE.search(text[:hits[0].start()]):
         return None
     m = hits[0]
-    if m[0].strip("-+\u2212 ").lower() not in label.lower():
-        own = " ".join(f"{text[:m.start()].rstrip(' :,-')} {text[m.end():].lstrip(' :,.-')}".split())
-        label = own or label
+    bare = lambda x: x[0].strip("-+\u2212 ").lower()
+    if bare(m) not in [bare(x) for x in _FIGURE.finditer(label)]:
+        left, right = text[:m.start()].rstrip(), text[m.end():]
+        clean = (not left or left[-1] in ":,-") and (not right.strip() or right[0] in " :,.")
+        own = " ".join(f"{left.rstrip(' :,-')} {right.lstrip(' :,.-')}".split())
+        label = (own if clean else text.strip()) or label
     digits, unit = m[3].replace(",", ""), m[4] or ""
     out = {"type": "number", "value": float(digits) if "." in digits else int(digits), "prefix": m[2], "suffix": unit if len(unit) > 1 else unit.upper(),
            "label": label, **timing}
@@ -449,7 +462,7 @@ def _media_board(shot: dict, before: str, numbers: bool) -> dict | None:
     head, rows = shots._short(_media_words(shot), 60), _media_rows(shot)
     number = next((n for n in (_figure_item(r["text"], head, **({"on": r["on"]} if r.get("on") else {})) for r in rows) if n), None) if numbers else None
     lines = {"type": "list", "title": head, "items": [{**r, "mark": "none"} for r in rows[:5]]} if len(rows) > 1 else None   # (statements: a tick would call them done)
-    if lines and lines["title"].lower() == rows[0]["text"].lower():
+    if lines and lines["title"].rstrip("…").lower() in rows[0]["text"].lower():   # (a thread's first message was its title and, after a name, its first row)
         lines["title"] = ""
     order = (lines, number) if before == "number" else (number, lines)
     item = next((x for x in order if x), None)
@@ -494,7 +507,8 @@ def cap_media(beats: list, numbers: bool = True) -> list:
             run += 1
             continue
         done = True
-        words = shots._short(_media_words(sh), 60)
+        rows = _media_rows(sh)
+        words = shots._short(rows[0]["text"] if sh["kind"] == "desktop" and rows else _media_words(sh), 60)
         board = _media_board(sh, _lone(beats[bi - 1].get("shot")) if bi else "", numbers)
         b["shot"] = board if board else {"kind": "board", "items": [{"type": "note", "text": words}]} if words \
             else shots.fallback({"kind": "board"}, str(b.get("say") or ""), {})
