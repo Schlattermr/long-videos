@@ -217,7 +217,7 @@ def test_paid_3d_shots_are_found_after_a_second_failure(runner):  # noqa: F811
         [ "$2" = view ] || cp shots.tar "$RUNNER_TEMP/shots.tar"\n""")
     gh.chmod(0o755)
     runner("mkdir -p s01; echo clip > s01/clip.mp4; tar -cf shots.tar s01")
-    env = {"RUNNER_TEMP": str(runner.dir / "tmp"), "PRIVATE": "p"}
+    env = {"RUNNER_TEMP": str(runner.dir / "tmp"), "PRIVATE": "p", "PART": "all"}
     (runner.dir / "tmp").mkdir()
     for prev, now in (("old", "redo-1"), ("redo-1", "redo-2"), ("redo-2", "redo-3")):
         r = runner(fetch, REUSE=prev, **env)
@@ -226,3 +226,21 @@ def test_paid_3d_shots_are_found_after_a_second_failure(runner):  # noqa: F811
         r = runner(made + keep.replace("${{ steps.prep.outputs.slug }}", now).replace("${{ steps.prep.outcome }}", "failure"))
         assert r.returncode == 0 and f"reuse = {now}" in r.stdout, r.stdout + r.stderr
         runner("rm -rf saved-shots")
+    r = runner(fetch, **env)   # a whole new episode is not given the planned one's shots, nor stopped for them
+    assert r.returncode == 0 and "new episode" in r.stdout and not (runner.dir / "saved-shots").exists()
+
+
+@pytest.mark.parametrize("beats,used", [(["b1"], True), (["b2"], False)])
+def test_the_finish_takes_paid_shots_from_their_saved_copy(finish, beats, used):
+    plan = lambda b: json.dumps({"shots": [{"id": "s01", "beats": b}]})  # noqa: E731
+    d = finish.dir / "episodes/e1/cinema"
+    d.mkdir()
+    (d / "plan.json").write_text(plan(["b1"]))
+    save = finish.dir / "save/s01"
+    save.mkdir(parents=True)
+    (save / "clip.mp4").write_text("clip")
+    (save.parent / "plan.json").write_text(plan(beats))
+    (finish.dir / "bin/gh").write_text('#!/bin/bash\ntar -cf "$RUNNER_TEMP/shots.tar" -C save .\n')
+    (finish.dir / "tmp").mkdir()
+    r = finish(_step("make-episode.yml", "Fetch the finished 3D shots from their saved copy"), RUNNER_TEMP=str(finish.dir / "tmp"), PRIVATE="p")
+    assert r.returncode == 0 and (d / "s01/clip.mp4").exists() == used and ("::warning::" in r.stdout) != used, r.stdout + r.stderr

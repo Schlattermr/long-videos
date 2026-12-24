@@ -127,7 +127,9 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           PRIVATE: ${{ github.repository }}-private
           REUSE: ${{ inputs.reuse }}
+          PART: ${{ inputs.part }}
         run: |
+          if [ -z "$REUSE" ] && [ "${PART:-all}" = all ]; then echo "A new episode: no earlier 3D shots"; exit 0; fi   # (not the planned one's)
           FROM="${REUSE:-$(cat private/work/next 2>/dev/null || true)}"
           if [ -z "$FROM" ] || [ ! -d "private/takes/$FROM" ]; then echo "No earlier run to take 3D shots from"; exit 0; fi
           # (a try that failed before its own 3D shots were made notes whose shots it had)
@@ -382,10 +384,35 @@ jobs:
         # Uploaded from episodes/*/segments/, so stored as <slug>/segments/...: extract into episodes/.
         with: {pattern: "segments-*", path: episodes, merge-multiple: true}
       - uses: actions/download-artifact@v4
+        id: cinema
         if: needs.blender.result != 'skipped'
         continue-on-error: true   # no shots delivered: the beats keep their normal visuals
         # Uploaded from episodes/*/cinema/..., so stored as <slug>/cinema/...: extract into episodes/.
         with: {name: cinema, path: episodes}
+      - name: Fetch the finished 3D shots from their saved copy
+        # Only when the download above failed: the shots are paid for (cinema.yml saved them), and the video would do without.
+        if: steps.cinema.outcome == 'failure'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE: ${{ github.repository }}-private
+          SLUG: ${{ needs.prepare.outputs.slug }}
+        run: |
+          D="episodes/$SLUG/cinema"; NEW="$RUNNER_TEMP/saved-shots"; mkdir -p "$NEW"
+          for i in 1 2 3; do
+            if gh release download "shots-$SLUG" -R "$PRIVATE" -p shots.tar -D "$RUNNER_TEMP" --clobber 2> "$RUNNER_TEMP/shots.err"; then
+              tar -xf "$RUNNER_TEMP/shots.tar" -C "$NEW"
+              # (saved by an earlier try with another plan: made for other lines)
+              python -c "import json,sys;a,b=([(s['id'],s['beats']) for s in json.load(open(f))['shots']] for f in sys.argv[1:]);sys.exit(a!=b)" "$NEW/plan.json" "$D/plan.json" \
+                || { echo "::warning::The saved 3D shots are for another plan; the video is made without them"; exit 0; }
+              rm "$NEW/plan.json"; cp -r "$NEW/." "$D/"
+              echo "Found $(ls "$D"/*/clip.mp4 | wc -l) finished 3D shots"; exit 0
+            fi
+            if grep -qi "release not found\|no assets" "$RUNNER_TEMP/shots.err"; then echo "No 3D shot was finished"; exit 0; fi
+            sleep $((i * 5))
+          done
+          cat "$RUNNER_TEMP/shots.err"
+          echo "::warning::Could not fetch the finished 3D shots; the video is made without them"
       - name: Check the rendered segments arrived
         run: |
           n=$(ls episodes/${{ needs.prepare.outputs.slug }}/segments/*.mp4 2>/dev/null | wc -l)
