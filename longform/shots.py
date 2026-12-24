@@ -1400,7 +1400,7 @@ def _fix_document(shot: dict, notes: list) -> dict:
         if isinstance(ln, (list, tuple)) and len(ln) >= 2:   # ["Booking fee", "$4"]
             ln = {"text": ln[0], "amount": ln[1]}
         ln = {"text": ln} if isinstance(ln, str) else dict(ln) if isinstance(ln, dict) else None
-        text = _short((ln or {}).get("text"), 110)
+        text = _quoted((ln or {}).get("text"), 110)
         if not text:
             continue
         if len(lines) >= MAX_LINES:

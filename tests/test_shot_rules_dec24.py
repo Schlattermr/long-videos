@@ -182,3 +182,10 @@ def test_two_people_never_end_on_one_spot_when_walks_fill_the_place():
         for spots in ([a["mark"] for a in shot["cast"]], [(a.get("walk") or {}).get("to", a["mark"]) for a in shot["cast"]]):
             assert all(math.dist(xy[p], xy[q]) >= .5 for i, p in enumerate(spots) for q in spots[i + 1:]), shot["cast"]
         assert shots.fix_shot(copy.deepcopy(shot), cast, TITLES, 1)[0] == shot
+
+
+def test_a_document_line_too_long_for_the_page_says_it_was_cut():
+    fix = lambda t: _fix({"kind": "document", "style": "memo", "lines": [{"text": t}]})["lines"][0]["text"]
+    long = fix("we expect the review to be over by spring " * 4)
+    assert long.endswith("…") and len(long) <= 110
+    assert fix("Pay by Friday.") == "Pay by Friday." and fix(long) == long   # the same at the next check
