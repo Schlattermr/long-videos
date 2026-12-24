@@ -217,6 +217,12 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
         plan = ["medium", "wide", "close", "low"]   # (a wide second: medium, close and low all look alike)
     else:
         plan = ["wide", "high"] if shot["set"] not in ("city", "map_room") else ["wide"]
+    # nobody is filmed over the shoulder of someone walking (or as they walk themselves): the shoulder leaves the shot
+    # (a walk takes up to about 5 s, and starts sooner than told if it would run past the beat)
+    walks = max((a["walk"]["start"] for a in actors if a.get("walk") and a["id"] in (subject, other)), default=None)
+    off = lambda at: walks is not None and t0 + at < walks + 5
+    if cam.get("preset") == "over_shoulder" and off(0):
+        cam["preset"] = "two_shot"
     moves = ["push", "orbit", "pan_left", "still", "pull", "pan_right"]
     out, prev, k, flip = [], None, 0, False
     for i in range(len(bounds) - 1):
@@ -235,10 +241,10 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
             piece["camera"] = cam   # the same angle either side of the insert
         else:
             prev = prev or before
-            for _ in range(len(plan)):
+            for _ in range(2 * len(plan)):
                 p = plan[k % len(plan)]
                 k += 1
-                if p != prev:
+                if p != prev and not (p == "over_shoulder" and off(a)):
                     break
             prev = p
             # the shots on one person go back and forth between the two
