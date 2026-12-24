@@ -14,8 +14,8 @@ Run by `python -m longform.cinema still|render <shot folder>`, which sets:
   CINEMA_OUT     the still's PNG, or the frame pattern for a render (…/frame_####)
   CINEMA_RANGE   with render: only frames first-last (the shot is rendered in chunks)
   CINEMA_SAMPLES EEVEE samples (32 by default); with CINEMA_ENGINE=CYCLES, Cycles samples (48)
-  CINEMA_ENGINE  CYCLES to render with Cycles on the GPU (the hero shots' final render, set by longform/cinema.py);
-                 anything else: EEVEE, which every test and preview uses
+  CINEMA_ENGINE  CYCLES to render with Cycles on the GPU (set by longform/cinema.py for every run, unless CINEMA_RENDERER=eevee);
+                 anything else: EEVEE
   CINEMA_SCALE   resolution percentage (100; lower only for quick tests)
 Units: 1 Blender unit = 1 metre. Frames count from 1.
 """
@@ -51,7 +51,7 @@ _cues = []     # [frame, effect] of everything that pops in, for the shot's soun
 # ------------------------------------------------------------------ scene
 
 def _cycles(s) -> None:
-    """Cycles on the GPU for a hero shot's final render: OptiX, else CUDA (or HIP, Metal, oneAPI). With no GPU this
+    """Cycles on the GPU: OptiX, else CUDA (or HIP, Metal, oneAPI). With no GPU this
     raises, so the render fails in seconds and is done in EEVEE instead (Cycles on two CPU cores would take hours)."""
     s.render.engine = "CYCLES"
     c = s.cycles
@@ -83,7 +83,7 @@ def _cycles(s) -> None:
 
 
 def start(samples: int | None = None) -> bpy.types.Scene:
-    """An empty scene set up for the shot: 1920x1080, 30 fps, EEVEE, frames 1..CINEMA_FRAMES, AgX
+    """An empty scene set up for the shot: 1920x1080, 30 fps, frames 1..CINEMA_FRAMES, AgX
     colour, soft volumetric shadows. Call first."""
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     s = bpy.context.scene

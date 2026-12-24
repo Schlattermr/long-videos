@@ -27,14 +27,14 @@ Settings (environment / repository variables):
                      45; each is about 100 of the free plan's 10,000 neurons a day)
   CINEMA_MODEL       the model that builds the shots (default claude-sonnet-5-6)
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 3)
-  CINEMA_HERO_ENGINE the final render of the hero shots (the intro's and the outro) in: cycles (default; on the Modal GPU,
-                     and a shot whose Cycles render fails is rendered again in EEVEE) or eevee. Tests and previews are EEVEE
-  CINEMA_HERO_SAMPLES Cycles samples for them (48, with denoising)
+  CINEMA_RENDERER    what every Blender run (test frames, previews, final renders) uses: cycles (default; on the Modal GPU, and
+                     what Cycles can't deliver is rendered in EEVEE instead) or eevee (six times faster, plainer light)
+  CINEMA_CYCLES_SAMPLES Cycles samples (48, with denoising)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
   CINEMA_BUILDERS    shots Claude builds at once (default 3)
   CINEMA_GPUS        Blender runs at once, each on its own GPU at Modal (default 10, the Starter plan's limit). Every Blender run goes
                      to Modal (blender/modal_render.py, deployed first; needs MODAL_TOKEN_ID/MODAL_TOKEN_SECRET)
-  CINEMA_MINUTES     a time budget: no new shot is started in its last 45 minutes, and a usage limit is not
+  CINEMA_MINUTES     a time budget: no new shot is started in its last 60 minutes (45 in EEVEE), and a usage limit is not
                      waited out past it; shots not built are set aside ("deferred") for the next job to
                      build (GitHub's machines stop a job at 6 hours); blank = no budget
   CINEMA_SKILL_DIR   the cinema skill's copy (default private/skills/cinema-skill), for its recipes
@@ -66,9 +66,10 @@ INTRO_MAX_S = float(os.getenv("CINEMA_INTRO_MAX_S") or 24)
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
 RENDER_CHUNK = 90   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
                     # and each one's PNGs come back from Modal in one piece; fewer, longer runs pay fewer start-ups
-HERO_ENGINE = (os.getenv("CINEMA_HERO_ENGINE") or "cycles").strip().lower()
-HERO_SAMPLES = os.getenv("CINEMA_HERO_SAMPLES") or "48"
-HERO_CHUNK = 30   # Cycles frames are slow: smaller chunks, spread over more GPUs, stay inside Modal's hour
+RENDERER = (os.getenv("CINEMA_RENDERER") or "cycles").strip().lower()
+CYCLES_SAMPLES = os.getenv("CINEMA_CYCLES_SAMPLES") or "48"
+LAST_START = 60 if RENDERER == "cycles" else 45   # minutes: a shot built, tested and rendered in Cycles can take most of an hour
+CYCLES_CHUNK = 60   # Cycles frames are slow (about 7 s at 1080p): smaller chunks stay inside Modal's hour
 BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
 STARTED = time.time()
@@ -775,7 +776,7 @@ def _system() -> str:
     """The part of every call that never changes (rules and toolkit), first and identical each time, so
     every call after the first reads it from the prompt cache."""
     return f"""You write and repair Blender 5 Python scripts (build.py) that build one cinematic 3D shot each,
-rendered with EEVEE (a few with Cycles). Answer only in the format asked, with no explanation around it.
+rendered with {"Cycles" if RENDERER == "cycles" else "EEVEE"}. Answer only in the format asked, with no explanation around it.
 
 A build.py starts:
     import os, sys; sys.path.insert(0, os.environ["CINEMA_KIT"]); import kit
@@ -1037,14 +1038,26 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
     return subprocess.CompletedProcess(cmd, res["returncode"], res["stdout"], res["stderr"])
 
 
+NO_GPU = "CYCLES needs a GPU"   # (blender/kit.py's words)
+
+
 def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 3600,
-                frames: tuple = (), extra: dict | None = None) -> subprocess.CompletedProcess:
+                frames: tuple = (), extra: dict | None = None, engine: str = "") -> subprocess.CompletedProcess:
+    """One Blender run in RENDERER (or `engine`). Where Cycles finds no GPU it can use, the run is done in EEVEE."""
+    engine = engine or RENDERER
+    if engine == "cycles":
+        extra = {"CINEMA_ENGINE": "CYCLES", "CINEMA_SAMPLES": CYCLES_SAMPLES, **(extra or {})}
     meta = json.loads((shot_dir / "shot.json").read_text())
     env = {**{k: v for k, v in os.environ.items() if k.startswith("CINEMA_")}, "CINEMA_KIT": str(KIT), "CINEMA_SHOT": str(shot_dir), "CINEMA_MODE": mode,
            "CINEMA_FRAMES": str(meta["frames"]), "CINEMA_FRAME": str(frame or meta["frames"] // 2), "CINEMA_OUT": out,
            "CINEMA_RANGE": f"{frames[0]}-{frames[1]}" if frames else "", **(extra or {})}
     with GPU:
-        return _run_modal(shot_dir, env, timeout)
+        r = _run_modal(shot_dir, env, timeout)
+    if engine == "cycles" and r.returncode and NO_GPU in (r.stderr or "") + (r.stdout or ""):
+        print(f"  {shot_dir.name}: Cycles found no GPU it can use at Modal; this run is done in EEVEE", flush=True)
+        return run_blender(shot_dir, mode, out, frame, timeout, frames,
+                           {k: v for k, v in (extra or {}).items() if k not in ("CINEMA_ENGINE", "CINEMA_SAMPLES")}, "eevee")
+    return r
 
 
 def _test_frames(shot_dir: Path, frames: list, pattern: Path) -> tuple:
@@ -1908,46 +1921,40 @@ def _bad_frames(frames_dir: Path, rng: tuple) -> list:
     return bad
 
 
-def is_hero(s: dict) -> bool:
-    """The shots that carry the episode's first and last seconds: the cold open's shots and the outro."""
-    return s["id"] == "outro" or s["id"].startswith("intro")
-
-
 def render_shot(ep: Episode, s: dict, mend=None) -> Path | None:
-    """The shot's final render. The hero shots go through Cycles first (better light, true haze and depth of field);
-    if that doesn't deliver (no GPU kind Cycles can use at Modal, a timeout, a bad frame), the same shot is rendered
-    again in EEVEE, so the episode never loses a shot to the nicer renderer. mend: called with the faults when the
-    Cycles render has text that can't be read, to put it right before the EEVEE render (two full renders at most:
-    the same text used to be rendered in both, mended, then rendered in both again)."""
-    if is_hero(s) and HERO_ENGINE == "cycles":
-        print(f"  {s['id']}: final render in Cycles ({HERO_SAMPLES} samples)", flush=True)
+    """The shot's final render, in Cycles (better light, true haze and depth of field than EEVEE); if that doesn't
+    deliver (a timeout, a bad frame), the same shot is rendered again in EEVEE, so the episode never loses a shot to
+    the nicer renderer. mend: called with the faults when the Cycles render has text that can't be read, to put it
+    right; it returns what is still wrong. The second render is then in Cycles again, in which the mended text was
+    tested (two full renders at most)."""
+    if RENDERER == "cycles":
+        print(f"  {s['id']}: final render in Cycles ({CYCLES_SAMPLES} samples)", flush=True)
         try:
-            clip = _render_shot(ep, s, {"CINEMA_ENGINE": "CYCLES", "CINEMA_SAMPLES": HERO_SAMPLES}, HERO_CHUNK)
+            clip = _render_shot(ep, s, "cycles")
         except subprocess.TimeoutExpired:
             clip = None
         if clip:
             return clip
-        if mend and (faults := ep.dir / "cinema" / s["id"] / "text_faults.json").exists():
-            mend(json.loads(faults.read_text()))
+        if mend and (faults := ep.dir / "cinema" / s["id"] / "text_faults.json").exists() and not mend(json.loads(faults.read_text())):
+            return _render_shot(ep, s, "cycles")
         print(f"  {s['id']}: the Cycles render did not deliver; rendering it again in EEVEE", flush=True)
-    return _render_shot(ep, s, None, RENDER_CHUNK)
+    return _render_shot(ep, s, "eevee")
 
 
-def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path | None:
-    """The whole animation rendered at Modal (with `extra` Blender settings), finished and encoded to exactly the
-    shot's frames."""
+def _render_shot(ep: Episode, s: dict, engine: str) -> Path | None:
+    """The whole animation rendered at Modal in cycles or eevee, finished and encoded to exactly the shot's frames."""
     from .segments import ENC
     shot_dir = ep.dir / "cinema" / s["id"]
     frames_dir = shot_dir / "frames"
     (shot_dir / "text_faults.json").unlink(missing_ok=True)   # (an earlier render's must not pass for this one's)
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir()
-    t0 = time.time()
+    t0, chunk = time.time(), CYCLES_CHUNK if engine == "cycles" else RENDER_CHUNK
     ranges = [(a, min(a + chunk - 1, s["frames"])) for a in range(1, s["frames"] + 1, chunk)]
 
     def one(rng):
         return run_blender(shot_dir, "render", str(frames_dir / "frame_####"),
-                           timeout=max(1800, (rng[1] - rng[0] + 1) * 60), frames=rng, extra=extra)
+                           timeout=max(1800, (rng[1] - rng[0] + 1) * 60), frames=rng, engine=engine)
 
     with ThreadPoolExecutor(len(ranges)) as ex:   # each chunk on its own GPU, side by side
         runs = list(ex.map(one, ranges))
@@ -1960,7 +1967,7 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
             print(f"  {s['id']}: frames {rng[0]}-{rng[1]} came back damaged; rendering them again", flush=True)
             runs[i] = one(rng)
     r = next((x for x in runs if x.returncode), runs[-1])
-    gpu = next((ln for ln in (r.stdout or "").splitlines() if ln.startswith("CYCLES on ")), "") if extra else ""
+    gpu = next((ln for ln in (r.stdout or "").splitlines() if ln.startswith("CYCLES on ")), "")
     if gpu:   # (the README says to look for it)
         print(f"  {s['id']}: {gpu}", flush=True)
     n = len(list(frames_dir.glob("frame_*.png")))
@@ -1988,10 +1995,10 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
         (shot_dir / "render_faults.json").write_text(json.dumps(faults))
         shutil.rmtree(frames_dir, ignore_errors=True)
         return None
-    # Cycles can light a shot far darker than EEVEE, in which it was tested and approved (a sky seen through haze):
-    # one that can't be made out at the test frames is rendered in EEVEE instead (render_shot)
+    # Cycles can light a shot far darker than EEVEE (a sky seen through haze): one that can't be made out at the
+    # test frames is rendered in EEVEE instead (render_shot)
     edge = TEXT_FADE_S * FPS
-    steady = [f for f in test_frames(s["frames"]) if edge <= f <= s["frames"] - edge] if extra else []
+    steady = [f for f in test_frames(s["frames"]) if edge <= f <= s["frames"] - edge] if engine == "cycles" else []
     grey = _gray(clip) if steady else []
     murky = [f"frame {f}: {w}" for f in steady if f <= len(grey) for w in [_murky(grey[f - 1])] if w]
     if murky:
@@ -2321,7 +2328,7 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         save(s["id"], entry)
 
     def work(s):
-        if stop.is_set() or _past(45):   # out of time, or a usage limit hit: the next job builds it
+        if stop.is_set() or _past(LAST_START):   # out of time, or a usage limit hit: the next job builds it
             with lock:
                 first = not stop.is_set()
                 stop.set()
@@ -2396,7 +2403,7 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
             entry["ok"] = bool(render_shot(ep, s, mend))
             faults = shot_dir / "text_faults.json"
             if not entry["ok"] and not mended and faults.exists() and not mend(json.loads(faults.read_text())):
-                entry["ok"] = bool(_render_shot(ep, s, None, RENDER_CHUNK))   # (EEVEE, in which the mended text was tested)
+                entry["ok"] = bool(_render_shot(ep, s, "eevee"))   # (Cycles, if it is on, has failed this shot already)
             # a render that went blank anyway, or still flashes after smoothing: one fix and one more render, if there's time
             if (shot_dir / "render_faults.json").exists() and not faults.exists() and not stop.is_set() and not _past(45):
                 entry["remade"] = True

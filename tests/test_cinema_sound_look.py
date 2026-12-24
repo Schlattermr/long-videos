@@ -17,9 +17,30 @@ def test_tags_mark_the_kind_of_picture_a_line_suggests():
     assert cinema._tags("He sat down and thought about it.") == ""
 
 
-def test_hero_shots_are_the_intro_and_the_outro():
-    assert cinema.is_hero({"id": "outro"}) and cinema.is_hero({"id": "intro2"})
-    assert not cinema.is_hero({"id": "s03"})
+def test_every_blender_run_is_in_cycles_unless_it_finds_no_gpu(tmp_path, monkeypatch):
+    """Test frames, previews and final renders alike; the backup is EEVEE, there and then."""
+    (tmp_path / "shot.json").write_text('{"frames": 90}')
+    ran, gpu = [], [True]
+
+    def modal(shot_dir, env, timeout):
+        ran.append((env.get("CINEMA_ENGINE", "EEVEE"), env.get("CINEMA_SAMPLES"), env.get("CINEMA_SCALE")))
+        ok = gpu[0] or "CINEMA_ENGINE" not in env
+        return subprocess.CompletedProcess([], 0 if ok else 1, "", "" if ok else "RuntimeError: CYCLES needs a GPU and none was found")
+    monkeypatch.setattr(cinema, "_run_modal", modal)
+    monkeypatch.setattr(cinema, "RENDERER", "cycles")
+    monkeypatch.setenv("CINEMA_SAMPLES", "32")   # (EEVEE's, as the workflow sets it)
+    small = {"CINEMA_SCALE": "25", "CINEMA_SAMPLES": "16"}
+    cinema.run_blender(tmp_path, "still", "x", 5)
+    cinema.run_blender(tmp_path, "render", "x", extra=small)
+    assert ran == [("CYCLES", "48", None), ("CYCLES", "16", "25")]
+    ran.clear()
+    gpu[0] = False
+    assert cinema.run_blender(tmp_path, "render", "x", extra=small).returncode == 0
+    assert ran == [("CYCLES", "16", "25"), ("EEVEE", "32", "25")]
+    ran.clear()
+    monkeypatch.setattr(cinema, "RENDERER", "eevee")
+    cinema.run_blender(tmp_path, "still", "x", 5)
+    assert ran == [("EEVEE", "32", None)]
 
 
 def test_tint_filter_runs_in_ffmpeg_and_leans_toward_the_tint():

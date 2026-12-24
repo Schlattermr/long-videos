@@ -86,7 +86,7 @@ def _fake_preview(tmp_path, monkeypatch, paint):
     import subprocess
     from PIL import Image
 
-    def run(shot_dir, mode, out, frame=0, timeout=0, frames=(), extra=None):
+    def run(shot_dir, mode, out, frame=0, timeout=0, frames=(), extra=None, engine=""):
         assert mode == "render" and extra["CINEMA_SCALE"] == str(cinema.PREVIEW_SCALE)
         for f in range(1, 91):
             Image.fromarray(paint(f).astype(np.uint8)).save(out.replace("####", f"{f:04d}") + ".png")
@@ -130,7 +130,7 @@ def _render_flicker(tmp_path, monkeypatch, frames=90):
     shot_dir.mkdir(parents=True)
     (shot_dir / "text_report.json").write_text('{"problems": [], "boxes": {}}')   # a shot with no text
 
-    def run(sd, mode, out, frame=0, timeout=0, frames=(), extra=None):
+    def run(sd, mode, out, frame=0, timeout=0, frames=(), extra=None, engine=""):
         for f in range(frames[0], frames[1] + 1):
             a = _scene(f % 40).astype(np.uint8)
             a[0:60, :] = 70 if f % 2 else 110

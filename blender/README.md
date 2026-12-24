@@ -9,9 +9,8 @@ prepare (cloud)     one Claude call picks the stretches of narration that get a 
                     briefs; Cloudflare paints a reference frame for each  → cinema/plan.json
 blender (cloud)     a few shots at once: one short Claude call writes build.py with kit.py; the code
                     renders test frames; another short call checks them against the reference and
-                    answers OK or small edits (at most 3 rounds); then Blender renders it (the intro's
-                    shots and the outro in Cycles, the rest in EEVEE), every run on its own GPU at
-                    Modal → cinema/<shot>/clip.mp4
+                    answers OK or small edits (at most 3 rounds); then Blender renders it, every run in
+                    Cycles on its own GPU at Modal → cinema/<shot>/clip.mp4
 render (cloud)      the 12 machines render every beat but the planned shots' own, which they leave empty
 finish (cloud)      each delivered shot is laid over its beats; the beats of a missing or failed shot are
                     rendered here with their normal visuals
@@ -36,12 +35,13 @@ Nothing else: each run deploys the renderer to Modal itself.
 
 ## How it runs
 
-Claude builds `CINEMA_BUILDERS` shots at once. Each Blender run (a shot's test frames, or 90 frames of
+Claude builds `CINEMA_BUILDERS` shots at once. Each Blender run (a shot's test frames, or 60 frames of
 its final render) goes to its own L4 GPU at Modal, up to `CINEMA_GPUS` at once; the Claude calls and
-ffmpeg stay on GitHub's machine. Measured: 1.1 s a 1080p frame (the old PC's RX 580: 3.8 s).
+ffmpeg stay on GitHub's machine. Measured there: 6.8 s a 1080p frame in
+Cycles (64 samples, with haze), 1.1 s in EEVEE.
 
 GitHub stops a job at 6 hours, so each blender job has a 320-minute budget: no shot is started in its
-last 45 minutes, and a Claude usage limit is not waited out past it. Shots it couldn't fit are set
+last 60 minutes, and a Claude usage limit is not waited out past it. Shots it couldn't fit are set
 aside (as is a shot that Modal could not run at all: an outage, or its spending limit), and a second job (then a third) carries on where it stopped, waiting the limit out first:
 about 18 hours in all. The finish waits for them. Shots still not built keep the beats' normal visuals.
 
@@ -59,8 +59,8 @@ about 18 hours in all. The finish waits for them. Shots still not built keep the
 | `CINEMA_MODEL` | claude-sonnet-5-6 | the model that builds shots |
 | `CINEMA_FIX_ROUNDS` | 3 | fix rounds after the first test |
 | `CINEMA_MIN_S` / `CINEMA_MAX_S` | 6 / 12 | a shot's length in seconds |
-| `CINEMA_HERO_ENGINE` | cycles | the final render of the hero shots (the intro's three and the outro) in `cycles` or `eevee`. See "Hero shots in Cycles" |
-| `CINEMA_HERO_SAMPLES` | 48 | Cycles samples for them (with denoising) |
+| `CINEMA_RENDERER` | cycles | `cycles` or `eevee`, for every Blender run. See "Every shot in Cycles" |
+| `CINEMA_CYCLES_SAMPLES` | 48 | Cycles samples (with denoising) |
 | `CINEMA_IMAGES` | one per shot, up to 45 | Cloudflare reference frames per episode at most (each ~100 of the free 10,000 daily neurons) |
 
 ## What it costs
@@ -74,7 +74,8 @@ reset (about 18 hours at most, see above) instead of failing. claude.ai → Sett
 effect on your plan.
 
 Modal: a test run of 3 minutes on an L4 cost $0.06. The Starter plan includes $30 of compute a month,
-about 40 L4-hours; half of an episode in shots is about 4 GPU-hours.
+about 40 L4-hours. In Cycles a 9-second shot takes about half an hour of GPU time to render and up to as much again in
+tests: an estimate from the measured seconds a frame, 10-12 GPU-hours for 12 shots.
 
 ## Trying one shot by hand
 
@@ -95,19 +96,18 @@ nothing in front of it (`kit.text_report`, written to `text_report.json`). Its c
 behind it is measured in the rendered pixels (at least 3:1). Claude is shown every fault in its tests; a shot
 with any fault left is not rendered, and a render with one is not used (its beats get their normal graphic).
 
-## Hero shots in Cycles
+## Every shot in Cycles
 
-The intro's shots and the outro are what a viewer sees first and last, so their final render uses Cycles (real
-light, haze and depth of field) on the Modal GPU instead of EEVEE. Everything before the final render (Claude's
-build, the test frames, the preview) stays in EEVEE, so the look is agreed there and Cycles only finishes it.
-`kit.start()` switches on `CINEMA_ENGINE=CYCLES`, set by `longform/cinema.py` for those renders alone: OptiX, else
-CUDA, 48 samples, adaptive, denoised, in 30-frame chunks (a chunk per GPU, so one stays inside Modal's hour).
+Every Blender run uses Cycles (real light, haze and depth of field) on the Modal GPU: the test frames, the whole-shot
+preview and the final render, so what Claude checks and what airs are lit the same way. `longform/cinema.py` sets
+`CINEMA_ENGINE=CYCLES` and `kit.start()` switches it on: OptiX, else CUDA, 48 samples (the small preview 16), adaptive,
+denoised, the final render in 60-frame chunks (a chunk per GPU, so one stays inside Modal's hour).
 
-If Cycles does not deliver (no usable GPU kind at Modal, a timeout, a damaged frame, a blank, unreadable or far too dark result)
-the same shot is rendered again in EEVEE, and the log says so ("the Cycles render did not deliver"), so the worst
-case is the old result plus the minutes the failed attempt took. Text that can't be read in the Cycles render is put
-right first (a dark card behind it, or left out), so a shot with bad text is rendered in full twice at most. `CINEMA_HERO_ENGINE=eevee` turns it off. Check the
-first run's log for `CYCLES on OPTIX` and the seconds per frame.
+EEVEE is only the backup. A run that finds no GPU Cycles can use is done in EEVEE there and then, and a shot whose Cycles
+render does not deliver (a timeout, a damaged frame, a blank or far too dark result) is rendered again in EEVEE; the log
+says so ("the Cycles render did not deliver"). Text that can't be read in the Cycles render is put right first (a dark
+card behind it, or left out) and the shot rendered in Cycles once more: two full renders at most.
+`CINEMA_RENDERER=eevee` puts everything back in EEVEE. Check a run's log for `CYCLES on OPTIX` and the seconds per frame.
 
 ## The channel's look
 

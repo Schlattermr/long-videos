@@ -4,8 +4,8 @@ longform/cinema.py's run_blender() sends one Blender run here (a shot's build.py
 frames, or one chunk of its final render) and gets back the files that run wrote. Everything else
 (the Claude calls, ffmpeg, splicing) stays on the GitHub machine. Blender is the `bpy` module from
 PyPI, the same 5.3.1 as on the PC; EEVEE draws on the NVIDIA GPU through Vulkan (checked by
-a benchmark: about 1.1 s a 1080p frame on an L4, against 3.8 s on the RX 580). The hero shots' final
-render uses Cycles on the same GPU (OptiX or CUDA, from the bpy wheel; the NVIDIA_DRIVER_CAPABILITIES below carry
+a benchmark: about 1.1 s a 1080p frame on an L4, against 3.8 s on the RX 580). Every
+render uses Cycles on the same GPU (about 6.8 s a 1080p frame there; OptiX or CUDA, from the bpy wheel; the NVIDIA_DRIVER_CAPABILITIES below carry
 the driver's OptiX library); a shot Cycles fails on is rendered again in EEVEE by longform/cinema.py.
 
 The blender jobs (.github/workflows/cinema.yml) deploy this before the shots are built (`modal deploy blender/modal_render.py`), with

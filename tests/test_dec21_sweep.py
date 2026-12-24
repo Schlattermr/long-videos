@@ -119,12 +119,12 @@ def test_a_photo_whose_thumbnails_all_fail_is_fetched_whole(tmp_path, monkeypatc
 
 
 def test_a_cycles_timeout_falls_back_to_eevee(monkeypatch):
-    def render(ep, s, extra, chunk):
-        if extra:
+    def render(ep, s, engine):
+        if engine == "cycles":
             raise subprocess.TimeoutExpired("modal", 1)
         return Path("clip.mp4")
     monkeypatch.setattr(cinema, "_render_shot", render)
-    monkeypatch.setattr(cinema, "HERO_ENGINE", "cycles")
+    monkeypatch.setattr(cinema, "RENDERER", "cycles")
     assert cinema.render_shot(None, {"id": "outro"}) == Path("clip.mp4")
 
 

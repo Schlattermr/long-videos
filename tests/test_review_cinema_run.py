@@ -119,7 +119,7 @@ def _renderer(level=None, frames=60):
         a = np.full_like(a, level)
         a[50:54, 90:94] = 240
 
-    def run(shot_dir, mode, out, frame=0, timeout=0, frames=(), extra=None):
+    def run(shot_dir, mode, out, frame=0, timeout=0, frames=(), extra=None, engine=""):
         for f in range(frames[0], frames[1] + 1):
             Image.fromarray(a).save(out.replace("####", f"{f:04d}") + ".png")
         (shot_dir / "text_report.json").write_text(json.dumps({"problems": [], "boxes": {}, "frames": 60}))
@@ -168,11 +168,11 @@ def test_a_cycles_render_too_dark_to_make_out_is_done_in_eevee(tmp_path, monkeyp
     (tmp_path / "cinema" / "outro").mkdir(parents=True)
     engines = []
 
-    def run(*a, extra=None, **k):
-        engines.append((extra or {}).get("CINEMA_ENGINE", "EEVEE"))
-        return _renderer(5 if extra else None)(*a, extra=extra, **k)
+    def run(*a, engine="", **k):
+        engines.append(engine.upper())
+        return _renderer(5 if engine == "cycles" else None)(*a, **k)
     monkeypatch.setattr(cinema, "run_blender", run)
-    monkeypatch.setattr(cinema, "HERO_ENGINE", "cycles")
+    monkeypatch.setattr(cinema, "RENDERER", "cycles")
     assert cinema.render_shot(_Ep(tmp_path), {"id": "outro", "frames": 120})
     assert engines[0] == "CYCLES" and engines[-1] == "EEVEE"
 

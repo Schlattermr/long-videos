@@ -69,7 +69,7 @@ def test_the_finished_clips_text_is_measured_at_full_size(tmp_path, monkeypatch,
     assert cinema.text_contrast(half, box, .5) < cinema.TEXT_CONTRAST < cinema.text_contrast(np.asarray(page), box)
     _shot(tmp_path)
     monkeypatch.setattr(cinema, "run_blender", _blender(lambda f: page, box))
-    assert cinema._render_shot(_Ep(tmp_path), {"id": "s01", "frames": 30}, {"CINEMA_ENGINE": "CYCLES"}, 30)
+    assert cinema._render_shot(_Ep(tmp_path), {"id": "s01", "frames": 30}, "cycles")
     assert "CYCLES on OPTIX" in capsys.readouterr().out   # (the README sends the owner to the log for it)
 
 
