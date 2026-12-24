@@ -66,7 +66,7 @@ def test_a_place_by_another_name_is_that_place(name, place):
     assert _fix({"kind": "scene", "set": name})["set"] == place
 
 
-@pytest.mark.parametrize("text", ["Fees of 5-10% on each sale", "Fees of 5 to 10%", "between 5 and 10% of sales", "20\u201120% of staff", "3 or 4%"])
+@pytest.mark.parametrize("text", ["Fees of 5-10% on each sale", "Fees of 5 to 10%", "between 5 and 10% of sales", "20\u201330% of staff", "3 or 4%"])
 def test_a_range_is_never_shown_as_its_upper_end(text):
     assert variety._figure_item(text, text) is None
 
