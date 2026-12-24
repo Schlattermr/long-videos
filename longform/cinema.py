@@ -1388,7 +1388,7 @@ def text_gate(shot_dir: Path, frames: int) -> list:
     return got.get("unreadable", ["the text check did not run"]) + _preview_text(shot_dir)
 
 
-_ADDED = re.compile(r"^[ \t]*kit\.(?:drop_texts|cover_pops)\(.*\)\n", re.M)   # lines the gates add before kit.done
+_ADDED = re.compile(r"^[ \t]*kit\.(?:drop_texts|cover_pops|drop_objects)\(.*\)\n", re.M)   # lines the gates add before kit.done
 
 
 def _preview_text(shot_dir: Path) -> list:
@@ -1432,21 +1432,29 @@ def _before_done(script: str, line: str) -> str | None:
 
 def cover_pops(shot_dir: Path, frames: int, pops: list) -> list:
     """Things still popping in or out of view after every fix: build.py gets kit.cover_pops (a tunnel housing
-    built around each spot, or the thing taken out if it pops in mid-air) and is tested again. Returns what still
-    pops ([] = fixed); build.py is put back unless it is fixed with its text still readable."""
+    built around each spot, or the thing taken out if it pops in mid-air) and is tested again; where that doesn't do and
+    they are all flat cards or sheets, not what the shot is about, they are taken out (two of an episode's three opening
+    shots were lost to a housing round a card). Returns what still pops ([] = fixed); build.py is put back unless it is
+    fixed with its text still readable."""
     script = (shot_dir / "build.py").read_text(encoding="utf-8")
     if not pops or not all(p.get("object") and p.get("at") for p in pops):
         return pops or []
     keep = [{k: p[k] for k in ("object", "at", "way", "size", "on") if k in p} for p in pops]
-    new = _before_done(script, f"kit.cover_pops({keep!r})")
-    if not new:
-        return pops
-    (shot_dir / "build.py").write_text(new, encoding="utf-8")
-    left = pop_gate(shot_dir, frames)
-    if left or text_gate(shot_dir, frames):
-        (shot_dir / "build.py").write_text(script, encoding="utf-8")
-        return left or [{"object": "", "why": "covering them made text unreadable"}]
-    return []
+    lines = [f"kit.cover_pops({keep!r})"]
+    if all(p.get("size") and min(p["size"]) < .15 * max(p["size"]) for p in pops):
+        lines.append(f"kit.drop_objects({sorted({p['object'] for p in pops})!r})")
+    left = pops
+    for line in lines:
+        new = _before_done(script, line)
+        if not new:
+            break
+        (shot_dir / "build.py").write_text(new, encoding="utf-8")
+        left = pop_gate(shot_dir, frames)
+        if not left and not text_gate(shot_dir, frames):
+            return []
+        left = left or [{"object": "", "why": "covering them made text unreadable"}]
+    (shot_dir / "build.py").write_text(script, encoding="utf-8")
+    return left
 
 
 FAULT_OBJECT = re.compile(r'^".*?" \(([^()]+)\)(?:, frames|:)', re.S)   # (the text itself may have quotes in it)
