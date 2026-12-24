@@ -1086,6 +1086,8 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
     outline = {k: out.get(k) for k in ("title", "title_options", "hook", "ending", "structure", "thumbnail")}
     outline["chapters"] = [{"title": c.get("title"), "summary": c.get("summary")} for c in out.get("chapters", [])]
     rivals = competition.brief(ep)
+    scenes = not imagegen.available()   # (offered only with the list of sets, poses and cast that _thumb_kinds then gives:
+                                        # without it the ideas had invented poses and people)
     try:
         cands = llm.ask_json(PACKAGING_SYSTEM, f"The episode's outline:\n{json.dumps(outline, ensure_ascii=False)}\n\n"
                              f"Fact sheet:\n{facts}\n\n{rivals}\n{channel_stats.brief()}{TITLE_RULES}\n"
@@ -1096,12 +1098,12 @@ def packaging(ep: Episode, out: dict, facts: str, n: int = 10):
                              + _thumb_kinds(out) + "\n\n"
                              "Reply with JSON: {\"titles\":[{\"title\":\"...\",\"format\":\"the proven frame it fills, like "
                              "'How ___ Accidentally ___', or 'new'\",\"from\":\"the breakout or our own video the format "
-                             "is stolen from, or ''\"}],\"thumbnails\":[{\"kind\":\"image|scene|photo\","
-                             "\"image_prompt\":\"for an image: the picture, described for an image model\","
+                             "is stolen from, or ''\"}],\"thumbnails\":[{\"kind\":\""
+                             + ("scene|photo\"," if scenes else "image|photo\",\"image_prompt\":\"for an image: the picture, described for an image model\",") +
                              "\"text\":\"up to 3 words\",\"number\":\"short, like $5B\",\"side\":\"left|right: where the "
-                             "words go\",\"shot\":{\"set\":\"...\",\"opts\":{},\"camera\":{\"preset\":\"close|medium|low|"
+                             "words go\"," + ("\"shot\":{\"set\":\"...\",\"opts\":{},\"camera\":{\"preset\":\"close|medium|low|"
                              "two_shot|wide\",\"subject\":\"cast id\",\"other\":\"cast id\"},\"cast\":[{\"id\":\"...\","
-                             "\"mark\":\"...\",\"pose\":\"...\",\"holds\":\"optional\"}],\"props\":[]},"
+                             "\"mark\":\"...\",\"pose\":\"...\",\"holds\":\"optional\"}],\"props\":[]}," if scenes else "") +
                              "\"photo_query\":\"for a photo: what it shows, findable on Wikimedia Commons\","
                              "\"idea\":\"why it makes people click\"}]}", max_tokens=24000, plan=True)
     except Exception as e:
