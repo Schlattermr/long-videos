@@ -169,3 +169,13 @@ def test_a_card_no_housing_fits_is_taken_out(tmp_path, monkeypatch, size, saved)
     left = cinema.cover_pops(tmp_path, 90, [{"object": "card", "at": [0, 0, 1], "way": [1, 0, 0], "size": size, "on": True}])
     assert (left == []) is saved
     assert (tmp_path / "build.py").read_text() == ("x = 1\nkit.drop_objects(['card'])\nkit.done()\n" if saved else src)   # (a crate is the shot's subject)
+
+
+def test_mist_a_script_made_itself_hides_nothing(tmp_path):
+    got = _kit(tmp_path, '''
+m = bpy.data.materials.new("mist"); nt = m.node_tree; nt.nodes.clear()
+nt.links.new(nt.nodes.new("ShaderNodeVolumePrincipled").outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs["Volume"])
+b = kit.box((8, 6, 4), (0, 0, 2), m, name="mist"); kit.text("OPEN", .3, (-.4, -.08, .9)); kit.camera((0, -5.5, 1.5), (0, 0, 1))
+got = [kit.text_report()["problems"], kit.check_frame()]; kit.paint(b, kit.CONCRETE); got.append(kit.text_report()["problems"])
+''')
+    assert got[0] == got[1] == [] and "hidden behind mist" in got[2][0]["problem"]

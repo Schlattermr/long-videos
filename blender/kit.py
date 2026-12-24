@@ -814,8 +814,15 @@ def text_report(step: int = 3) -> dict:
     return out
 
 
+def _is_mist(ob) -> bool:
+    """A volume and no surface: haze a script made itself, under any name (a sign seen through it was "hidden")."""
+    outs = [n for sl in ob.material_slots if sl.material and sl.material.node_tree
+            for n in sl.material.node_tree.nodes if n.type == "OUTPUT_MATERIAL"]
+    return bool(outs) and all(n.inputs["Volume"].is_linked and not n.inputs["Surface"].is_linked for n in outs)
+
+
 def _ray(s, dg, origin, d, far: float = 1000.0):
-    """The first surface a ray from the camera meets: haze boxes and objects hidden from the render
+    """The first surface a ray from the camera meets: haze, and objects hidden from the render,
     are looked through. (distance, object name) or None."""
     o, gone = origin.copy(), 0.0
     for _ in range(6):
@@ -823,7 +830,7 @@ def _ray(s, dg, origin, d, far: float = 1000.0):
         if not hit:
             return None
         gone += (loc - o).length
-        if ob is not None and (ob.name.startswith("haze") or ob.hide_render):
+        if ob is not None and (ob.name.startswith("haze") or ob.hide_render or _is_mist(ob)):
             o = loc + d * 1e-3
             continue
         return gone, ob.name if ob else ""
