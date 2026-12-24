@@ -91,7 +91,7 @@ h = kit.empty("page"); h.rotation_euler = (0, 0, .26)
 for i, t in enumerate(["INVOICE FOR THE MONTH", "TOTAL DUE IN THIRTY DAYS"]):
     kit.text(t, .09, (-.7, .3 - .2 * i, .01), (0, 0, 0), font="type").parent = h
 kit.camera((0, -.6, 2.2), (0, 0, 0)); got = [kit.text_report()["problems"]]
-kit.start(); kit.text("CRUDE OIL", .2, (0, -.1, 1)); kit.text("DELTA", .2, (.1, -.12, 1.05)); kit.camera((0, -4, 1), (0, 0, 1))
+kit.start(); kit.text("CRUDE OIL", .2, (0, -.1, 1)); kit.text("NORTH", .2, (.1, -.12, 1.05)); kit.camera((0, -4, 1), (0, 0, 1))
 got.append(kit.text_report()["problems"])
 ''')
     assert got[0] == [] and len(got[1]) == 1 and "on top of the text" in got[1][0]["problem"]
