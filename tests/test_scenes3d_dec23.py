@@ -4,7 +4,7 @@ import re
 import pytest
 
 from longform import shots
-from test_review_scenes3d import SRC, paper, renderer  # noqa: F401  (renderer is a fixture)
+from test_review_scenes3d import LONG, SRC, paper, props, renderer  # noqa: F401  (renderer is a fixture)
 
 DESK = {"start": 0, "end": 6, "set": "office", "camera": {"preset": "detail", "prop": 0},
         "actors": [{"id": "a", "mark": "desk", "poses": [[0, "sit"], [3, "type"]]}], "props": [{"type": "laptop", "at": "desk", "dx": 0, "y": .8}]}
@@ -73,3 +73,42 @@ def test_nobody_in_the_background_stands_in_their_chair():
 def test_people_stand_on_the_map_not_in_it(renderer, set_name):
     marks = [v for v in shots.catalogue()["spots"][set_name].values()]
     assert renderer("return x.map(([a, b]) => m.groundAt(m.SETS.map_room, a, b))", marks) == [.14] * len(marks)
+
+
+# ---- someone walking in front of the camera
+
+def _walk(preset, **k):
+    return {"start": 0, "end": 5, "set": "warehouse", "camera": {"preset": preset, "subject": "a", "other": "b", "move": "push"},
+            "actors": [{"id": "a", "mark": "back_right", "poses": [[0, "stand"]]},
+                       {"id": "b", "mark": "left", "poses": [[0, "stand"]], "walk": {"to": "forklift", "start": .8, "end": 3.4}}], **k}
+
+
+def test_the_camera_holds_while_one_of_two_people_walks(renderer):
+    for preset in ("two_shot", "over_shoulder"):
+        step = renderer("""const q = m.prepare(x); let last = null, step = 0;
+            for (let t = 0; t < 5; t += .1) { const g = m.stage(q, t), c = m.cameraFor(q, t, g.spots, g.rots, g.things, g.castAll);
+                if (last) step = Math.max(step, Math.hypot(...c.pos.map((v, i) => v - last[i]))); last = c.pos; }
+            return step;""", _walk(preset))
+        assert step < .15, (preset, step)   # it swung round with them and crossed the room in one frame
+
+
+def test_nobody_is_filmed_over_a_walking_shoulder():
+    cast = [{"id": "a", "mark": "left"}, {"id": "b", "mark": "right", "walk": {"to": "window", "on": "gets"}}]
+    p = props((LONG, 12.0, {"set": "office", "camera": {"preset": "over_shoulder", "subject": "a", "other": "b"}, "cast": cast}))
+    walk = p["shots"][0]["actors"][1]["walk"]["start"]
+    assert len(p["shots"]) > 3 and all(s["camera"]["preset"] != "over_shoulder" for s in p["shots"] if s["start"] < walk + 5)
+    cast[1].pop("walk")
+    p = props((LONG, 12.0, {"set": "office", "camera": {"preset": "over_shoulder", "subject": "a", "other": "b"}, "cast": cast}))
+    assert p["shots"][0]["camera"]["preset"] == "over_shoulder"
+
+
+def test_what_is_hidden_is_decided_once_for_the_shot(renderer):
+    same = renderer("const q = m.prepare(x); return m.occFor(q) === m.occFor(q) && m.occFor(q).length === 5", _walk("wide"))
+    assert same and "own={own}" in (SRC / "Segment.tsx").read_text()   # a desk's monitor popped in as someone got up behind it
+
+
+def test_a_third_pose_right_after_getting_up_is_no_jump(renderer):
+    a = {"id": "a", "mark": "desk", "poses": [[0, "sit"], [1, "stand"], [1.15, "point"]]}
+    xs = renderer("return Array.from({length: 30}, (_, i) => m.place(x, x.actors[0], .8 + i * .03, null, {}).x)",
+                  {"start": 0, "end": 3, "set": "office", "camera": {}, "actors": [a]})
+    assert max(abs(p - q) for p, q in zip(xs, xs[1:])) < .1 and xs[-1] != xs[0]
