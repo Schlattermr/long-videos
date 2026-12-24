@@ -40,7 +40,7 @@ Variety matters: a whole episode of the same look gets dull. Vary the rhythm (a 
 then a long run of board evidence, a scene where people act; never a strict alternating pattern),
 mix the board's item types (not always a note beside a number; never two beats in a row with nothing but one note) and the graphic kinds, and give each
 scene a different set and camera (many different sets across the episode). Real photos make it feel like a documentary: about half the
-board beats should carry one, around 12-20 in an episode, every one a different picture (never
+board beats should carry one, around """ + f"{round(TARGET_MINUTES * .86)}-{round(TARGET_MINUTES * 1.4)}" + """ in an episode, every one a different picture (never
 the same photo twice). Named people, buildings, products and documents first; for everyday
 things (a warehouse, a toy aisle, a factory floor, a 1950s street) a photo is good too. After a
 long stretch of evidence, a board beat can add "recap": true to pull back over the whole board
@@ -142,7 +142,8 @@ MAP (animated world map, full screen; the camera flies to what the beat names, p
    "places": [{"name": "Orlando", "in": "Florida", "label": "Walt Disney World", "value": "$1.1B a year", "on": "word"}],
    "routes": [{"from": "Orlando", "to": "Paris", "label": "the plan", "on": "word"}],
    "countries": [{"name": "France", "label": "optional", "on": "word"}]}
-  1-6 places: real cities and towns ("in": their country or state when the name is common); a site that isn't a
+  1-6 places: real cities and towns, or a US state as a whole ("in": their country or state when the name is common;
+  "Georgia" is the country unless "in" is "USA"); a site that isn't a
   town (a park, a factory, a strait, a small place) as its own "name" with "near": "the nearest city" (a place that
   can't be found is left off the map, and its routes with it). Routes (up to 4) join two of its places.
   Countries (up to 6) light up. Consecutive map beats fly from one view to the next. With no places or countries it shows the
@@ -192,6 +193,7 @@ SPLIT (your receipt: a till receipt of everyday things prints, then each dollar 
    "total": {"label": "TOTAL", "amount": "$150.00"},
    "split": {"title": "Where each dollar goes", "parts": [{"label": "The farmer", "value": 15, "text": "15¢", "on": "word"},
              {"label": "The store keeps", "value": 1.6, "text": "1.6¢"}]}}
+  Amounts at most 12 characters ("$12.5B", not "$12.5 billion"), labels at most 30.
   1-8 items (typical prices, labelled as an example in the narration: "a typical weekly shop"), 2-6 parts that add up
   to the whole (cents of a dollar or percents; every share from the fact sheet). The items must add up to the total
   exactly as printed (use a last line such as "Everything else"); so must a receipt document's. Make it the viewer's money.
@@ -204,11 +206,12 @@ SHEET (the maths on a spreadsheet: rows fill in, each formula is typed in the ba
   must be right (work it out). Every input from the fact sheet or a clearly hypothetical example the narration names.
 HEADLINES (real headlines from the sources pinned up one over another):
   {"kind": "headlines", "title": "optional caption", "items": [{"outlet": "Reuters", "text": "...", "date": "2019", "on": "word"}]}
-  2-6 items; only headlines that really ran (from the fact sheet's sources), word for word, with the real outlet.
+  2-6 items; only headlines that really ran (from the fact sheet's sources), word for word, with the real outlet, at most
+  110 characters each (a longer one is cut short).
 FINEPRINT (a page of small print; a magnifying glass finds the one clause that matters and the camera goes in on it):
   {"kind": "fineprint", "heading": "Kroger Plus Card Terms", "source": "Kroger privacy policy, 2024",
    "lines": [{"text": "the sentence before it, optional"}, {"text": "the clause, word for word", "clause": true, "on": "word"}]}
-  1-8 lines, quoted word for word from the real document in the fact sheet (the rest of the page is shown as
+  1-8 lines of at most 220 characters, quoted word for word from the real document in the fact sheet (the rest of the page is shown as
   unreadable grey). Exactly one line is the clause.
 VERSUS (two sides: the claim against the record, points landing in turn, a verdict stamped between them):
   {"kind": "versus", "title": "optional", "left": "What Kroger says", "right": "What the filings show",
@@ -235,7 +238,8 @@ CAST: the episode's recurring people, as faceless low-poly figures recognised by
   "cast": {"id": {"name": "Real Name", "role": "...", "look": {"skin": "#hex", "shirt": "#hex", "pants": "#hex",
     "hair": "#hex", "hairStyle": "short|curly|bald|side|long|bun", "glasses": bool, "beard": bool, "tie": "#hex",
     "jacket": "#hex", "skirt": bool, "height": 0.95-1.08}}}
-  Give each main person one signature colour and keep it. Unnamed people (an investor, a customer) are fine too."""
+  Give each main person one signature colour and keep it. Unnamed people (an investor, a clerk, a judge, a news anchor) are fine too,
+  listed here like the others: anyone a shot names who isn't in this cast is left out of the picture."""
 
 
 def _done() -> list:

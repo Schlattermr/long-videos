@@ -68,7 +68,8 @@ def test_a_number_in_words_keeps_its_value():
 
 def test_a_cut_text_never_leaves_half_an_amount():
     assert shots._short("Paid for the whole chain $8.5 billion", 33) == "Paid for the whole chain"
-    assert "8.5" not in shots._clip_event("The chain is sold to investors for $8.5 billion in cash")
+    assert "$8.5 billion" in shots._clip_event("The chain is sold to investors for $8.5 billion in cash")
+    assert "8.5" not in shots._clip_event("The chain of stores is sold to a group of outside investors for $8.5 billion in cash")
     assert shots._short("Sold for $8.5 billion", 60) == "Sold for $8.5 billion"
     assert shots._short("It has 40 stores across the country", 16) == "It has 40 stores"
 
