@@ -506,36 +506,55 @@ PANEL_ICONS = {
     "truck": ("delivery", "shipping", "truck", "trucks", "logistics"),
     "phone": ("phone", "mobile", "online", "digital", "email"),
     "ticket": ("ticket", "coupon", "voucher", "pass", "reward", "rewards"),
+    "oil": ("oil", "crude", "fuel", "gasoline", "barrel", "barrels", "refinery"),
+    "ship": ("ship", "ships", "cruise", "cruises", "sailing", "sailed", "fleet"),
+    "plane": ("airline", "airlines", "plane", "planes", "jet", "jets", "flight", "flights"),
+    "factory": ("factory", "factories", "warehouse", "distribution"),
 }
+# words of a fall: the chart icon's line climbs, so a card about a drop gets the falling one
+FALLS = re.compile(r"\b(?:plung|fell\b|falls?\b|falling|drop|crash|collaps|sank|sink|slump|tumbl|declin|shrink|shrank)", re.I)
 SPARSE_TYPES = {"note", "strike", "stamp", "sticky"}
 
 
 ROLES = {"ceo", "cfo", "coo", "founder", "chairman", "chairwoman", "president", "chief", "executive", "officer"}
 
 
-def _no_photo_note(it: dict) -> str:
-    """What stands in for a photo that wasn't found: its caption, with the name when that is only a job ("CFO")."""
+def _no_photo_note(it: dict, say: str = "") -> str:
+    """What stands in for a photo that wasn't found: its caption, with the name when that is only a job ("CFO"), or a job
+    without its holder ("Acme CEO, 2015") whom the line (say) names."""
     cap = str(it.get("caption") or it.get("fallback") or it.get("query") or "")
     q = str(it.get("query") or "")
-    if re.findall(r"[a-z]+", cap.lower()) and set(re.findall(r"[a-z]+", cap.lower())) <= ROLES and re.fullmatch(r"[A-Z][\w.'-]*( [A-Z][\w.'-]*){1,3}", q):
-        return f"{q}, {cap}"
+    said = set(re.findall(r"[a-z]+", cap.lower()))
+    if said & ROLES and re.fullmatch(r"[A-Z][\w.'-]*( [A-Z][\w.'-]*){1,3}", q):
+        name = re.findall(r"[a-z]+", q.lower())
+        if said <= ROLES or (not said & set(name) and name[-1] in re.findall(r"[a-z]+", say.lower())):
+            return f"{q}, {cap}"
     return cap
 
 
 def _panel_icon(text: str) -> str:
+    text = re.sub(r"\b(?:[A-Z][a-z]+ Dollar|Dollar [A-Z][a-z]+)\b", " ", text)   # (a company's name, not money)
     words = re.findall(r"[a-z]+", text.lower())
     hits = {k: sum(w in ws for w in words) for k, ws in PANEL_ICONS.items()}
     best = max(hits, key=lambda k: (hits[k], -list(PANEL_ICONS).index(k)))
-    return best if hits[best] else "chart"
+    best = best if hits[best] else "chart"
+    return "chart_down" if best == "chart" and FALLS.search(text) else best
+
+
+_COMMON = set("about after also been before does from have into more most only over that their them then there they this what when which with would your".split())
 
 
 def _sentence_with(say: str, text: str) -> str:
-    """The sentence of the narration that holds the note's words (else its first), trimmed to about 16 words."""
+    """The sentence of the narration that holds the note's words, else the one that shares most of them (else its
+    first: a lead-in like "Now for the odd part." said nothing under a card about something else), at most about 16 words."""
     sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", say.strip()) if x.strip()]
     key = " ".join(re.findall(r"[a-z0-9']+", text.lower()))
-    pick = next((x for x in sentences if key and key in " ".join(re.findall(r"[a-z0-9']+", x.lower()))), sentences[0] if sentences else "")
+    stems = lambda s: {w[:5] for w in re.findall(r"[a-z0-9]+", s.lower()) if len(w) > 3 and w not in _COMMON}
+    pick = next((x for x in sentences if key and key in " ".join(re.findall(r"[a-z0-9']+", x.lower()))),
+                max(sentences, key=lambda x: len(stems(x) & stems(text)), default=""))
     words = pick.split()
-    return pick if len(words) <= 16 else " ".join(words[:16]).rstrip(",;:") + "…"
+    # (a line a few words over is shown whole: cut, it lost only its last word)
+    return pick if len(words) <= 20 else " ".join(words[:16]).rstrip(",;:") + "…"
 
 
 def _enrich_sparse(items: list, say: str, at: float) -> list:
@@ -655,7 +674,7 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
             if q.get("type") == "photo":
                 m = media.get(f"{bid}:{i}")
                 if not m:   # no photo found: the caption (or the query) becomes a handwritten note
-                    q = {"type": "note", "text": _no_photo_note(it), "at": q["at"],
+                    q = {"type": "note", "text": _no_photo_note(it, str(beat.get("say") or "")), "at": q["at"],
                          "_no_photo": True}
                 else:
                     name = f"photos/{Path(m['file']).name}"   # (its own name: another photo here is another segment to render)
@@ -681,13 +700,19 @@ def board_data(ep: Episode, seg: dict, print_png: Path | None) -> tuple:
                     at = clk.at(row) if (row.get("on") or row.get("at") is not None) else q["at"] + .5 + j * .8
                     row.pop("on", None)
                     row["at"] = _row_at(at, j, len(rows), rows[j - 1]["at"] if j else q["at"] + .3, clk.end)
+            if it.get("on") is None and it.get("at") is None and q.get("type") != "list":   # (a list's rows are timed from it)
+                q["_free"] = True
             items.append(q)
         # beside something else to look at, a missing photo's caption is a label pointing at nothing
         # (the visual check's most common board fault): it goes, with a stamp or strike aimed at it
         if any(x.get("type") not in NOTE_LIKE for x in items):
+            up = min(x["at"] for x in items)
             items = _drop_missing_photos(items)
+            if items and items[0].pop("_free", False):   # what is first now comes when the photo would have: the board stood bare
+                items[0]["at"] = min(items[0]["at"], up)
         for x in items:
             x.pop("_no_photo", None)
+            x.pop("_free", None)
         _no_long_waits(items, "at", clk.start)
         _marks_after(items, clk.start, clk.end)
         items = _enrich_sparse(items, str(beat.get("say") or ""), clk.start)
@@ -947,7 +972,8 @@ def diagram_data(ep: Episode, seg: dict) -> dict:
             when = {n["id"]: n["at"] for n in nodes}
             if prev and prev.get("kind") == "flow":   # an arrow doesn't wait for a card that is already up
                 when.update({n["id"]: round(clk.start - 5, 3) for n in prev["nodes"] if any(x["id"] == n["id"] and x["label"] == n["label"] for x in nodes)})
-            links = [{"from": x["from"], "to": x["to"], "amount": num_or_none(x.get("amount")), "label": str(x.get("label") or ""),
+            links = [{"from": x["from"], "to": x["to"], "amount": num_or_none(x.get("amount")),
+                      "money": isinstance(x.get("amount"), str) and "$" in x["amount"], "label": str(x.get("label") or ""),
                       # a link never starts before both of its ends are on screen
                       "at": late(max(x["_at"], when.get(x["from"], 0) + .35, when.get(x["to"], 0) + .35), 1.6)}
                      for x in shot.get("links") or [] if x.get("from") in when and x.get("to") in when]
@@ -1114,6 +1140,17 @@ def _carry(b: dict, prev: dict | None, key: str, ident, start: float) -> None:
         b["cut"] = True
 
 
+def _stay(b: dict, prev: dict | None, key: str, ident, start: float, most: int = 99) -> int:
+    """After _carry: what the beat before had up and this one doesn't repeat stays up too, ahead of this beat's own (the
+    layout keeps its place, so it left a gap there when it vanished). Returns how many were put in front."""
+    if not prev or not b.get("cut"):
+        return 0
+    seen = {ident(x) for x in b.get(key) or []}
+    old = [dict(x, at=round(start - 5, 3)) for x in prev.get(key) or [] if ident(x) not in seen][:max(0, most - len(seen))]
+    b[key] = old + (b.get(key) or [])
+    return len(old)
+
+
 def _up(prev: dict | None, key: str, ident) -> set:
     """What the beat before already had on screen (by ident)."""
     return {ident(x) for x in (prev or {}).get(key) or []}
@@ -1153,8 +1190,10 @@ def _timeline_data(ep, bid, shot, b, clk, late, prev, files):
     b["events"] = [{"date": e["date"], "text": e["text"], "value": str(e.get("value") or ""), "at": late(e["_at"], 1.2)}
                    for e in shot.get("events") or []]
     _carry(b, prev, "events", lambda e: (e["date"], e["text"]), clk.start)
+    more = _stay(b, prev, "events", lambda e: (e["date"], e["text"]), clk.start)
     f = shot.get("focus")
-    if isinstance(f, int) and 0 <= f < len(b["events"]):
+    if isinstance(f, int) and 0 <= f < len(b["events"]) - more:
+        f += more
         b["focus"] = {"i": f, "at": late(max(clk.at({"at": .7}), b["events"][f]["at"] + .8), .8)}
         if b.get("cut") and prev.get("focus"):   # the ring already round this card stays round it
             was = prev["events"][prev["focus"]["i"]]
@@ -1215,6 +1254,11 @@ def _chart_data(ep, bid, shot, b, clk, late, prev, files):
     hl = shot.get("highlight")
     if isinstance(hl, int) and 0 <= hl < len(pts):
         b["highlight"] = {"i": hl, "at": late(max(clk.at({"at": .75}), pts[hl]["at"] + .6), .8)}
+    more = _stay(b, prev, "points", ident, clk.start)
+    for x in b["notes"]:
+        x["point"] += more
+    if b.get("highlight"):
+        b["highlight"]["i"] += more
 
 
 def _web_data(ep, bid, shot, b, clk, late, prev, files):
@@ -1244,6 +1288,10 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
         for x in b["strings"]:
             if (x["from"], x["to"]) in old:
                 x["at"] = round(clk.start - 5, 3)
+        _stay(b, prev, "nodes", lambda n: n["id"], clk.start, shots.MAX_PEOPLE)
+        ids = {n["id"] for n in b["nodes"]}
+        _stay(b, {"strings": [x for x in prev.get("strings") or [] if x["from"] in ids and x["to"] in ids]}, "strings",
+              lambda x: frozenset((x["from"], x["to"])), clk.start)
     if shot.get("center") in when:
         b["center"] = shot["center"]
 
@@ -1334,8 +1382,18 @@ def _split_data(ep, bid, shot, b, clk, late, prev, files):
     if prev and same_receipt(prev, b):   # the same receipt, a line further on: what's printed stays printed
         b["heading"] = prev.get("heading") or b["heading"]   # (a heading the next line words a little differently)
         ident = lambda x: (x["text"], x["amount"])
-        seen = {ident(x) for x in b["items"]}   # a line printed before and not repeated stays on the paper
-        b["items"] = [dict(x) for x in prev.get("items") or [] if ident(x) not in seen] + b["items"]
+        new = [x for x in b["items"] if ident(x) not in was]   # a line printed before stays on the paper, where it was printed
+        b["items"] = [dict(x) for x in prev.get("items") or []] + new
+        if not b.get("total") and prev.get("total") and not new:   # and so does its total, unless more lines print over it
+            b["total"] = dict(prev["total"])
+        old, now = prev.get("split"), b.get("split")
+        if old and not now:   # the dollar already divided up stays divided up
+            b["split"] = copy.deepcopy(old)
+        elif old and now["title"] == old["title"]:   # the shares this beat adds to it join the ones there
+            more = [dict(x) for x in old["parts"] if (x["label"], x["value"]) not in {(y["label"], y["value"]) for y in now["parts"]}]
+            both = more + now["parts"]
+            if len(both) <= shots.MAX_PARTS and all(re.search(r"[%¢]", x["text"]) for x in both) and sum(x["value"] for x in both) <= 100.5:
+                now["parts"] = both
         _carry(b, prev, "items", ident, clk.start)
         up = clk.start - 5
         if b.get("total") and prev.get("total") and (prev["total"]["label"], prev["total"]["amount"]) == (b["total"]["label"], b["total"]["amount"]):
@@ -1414,13 +1472,17 @@ def _scale_data(ep, bid, shot, b, clk, late, prev, files):
         return
     v = float(am["value"])
     rungs = [r for r in SCALE_RUNGS if r[2] <= v] or SCALE_RUNGS[:1]
-    t0, t1 = clk.start + .3, max(clk.start + 1.5, clk.end - 2.6)
+    t0, t1 = clk.start + .3, min(max(clk.start + 1.5, clk.end - 2.6), max(clk.start + .3, clk.end - 1.7))   # (a short beat still gets to the amount)
     step = (t1 - t0) / max(1, len(rungs) - 1) if len(rungs) > 1 else 0
     b["rungs"] = [{"label": r[0], "icon": r[1], "value": r[2], "at": round(t0 + k * min(step, 1.6), 3)} for k, r in enumerate(rungs)]
     top = rungs[-1]
     count = v / top[2]
     b["amount"] = {"value": v, "text": am.get("text") or "", "label": am.get("label") or "", "unit": top[0], "icon": top[1],
                    "count": round(count, 1 if count < 10 else 0), "at": round(max(b["rungs"][-1]["at"] + 1.0, late(am["_at"], 2.0)), 3)}
+    if prev and (prev.get("amount") or {}).get("value") == v:   # the same pile, still up: not climbed to again
+        b["cut"] = True
+        for x in b["rungs"] + [b["amount"]]:
+            x["at"] = round(clk.start - 5, 3)
 
 
 def _blueprint_data(ep, bid, shot, b, clk, late, prev, files):
@@ -1515,14 +1577,7 @@ GRAPHIC_DATA = {"thread": _thread_data, "broadcast": _broadcast_data, "desktop":
 
 def num_or_none(v):
     """A number from 27, "27", "$27", "1.5B" (for a link's thickness), or None."""
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return v
-    m = re.search(r"-?\d[\d,]*\.?\d*", str(v or ""))
-    if not m:
-        return None
-    x = float(m.group(0).replace(",", ""))
-    unit = str(v)[m.end():].strip()[:1].upper()
-    return x * {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}.get(unit, 1)
+    return shots._amount(v)   # (read by its first letter, "12 thousand" was 12 trillion and "$20 back" 20 billion)
 
 
 def _wrap(v: float) -> float:
@@ -1610,6 +1665,8 @@ KIND_GAP = {"whoosh": 12.0, "slap": 2.5, "click": 2.5, "scratch": 3.0, "pin": 2.
 PRIORITY = {"flash": 6, "impact": 5, "stamp": 5, "cash": 4, "whoosh": 3, "pin": 3, "slap": 2, "typewriter": 2,
             "click": 1, "scratch": 1}
 SFX_GAP = 0.8
+STAMP_LANDS = .18   # seconds from a stamp's time until it hits the paper (board.html, diagram.html, Paper.tsx): unseen until
+                    # just before, so its thud at the start was heard with nothing there yet
 FLASH_EVERY = 12.0   # seconds: at most one photo per segment flashes in like a camera flash this often
 
 
@@ -1654,7 +1711,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
             props = scene_props(ep, seg)
             for p in props["paper"]:
                 kind = SCENE_SFX.get(p.get("type"), "slap")
-                ev.append((t0 + p["at"], "cash" if p.get("type") in ("tag", "counter") and _money(p) else kind))
+                ev.append((t0 + p["at"] + (STAMP_LANDS if kind == "stamp" else 0), "cash" if p.get("type") in ("tag", "counter") and _money(p) else kind))
                 for it in p.get("items", []) or []:
                     if isinstance(it, dict) and it.get("at") is not None:
                         ev.append((t0 + it["at"], "scratch"))
@@ -1676,7 +1733,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + b["highlight"]["at"], "scratch"))
                 for e in b.get("events", []):
                     ev.append((t0 + e["at"], "pin"))
-                for p in b.get("points", [])[:1]:
+                for p in b.get("points", [])[:1] if b["kind"] == "chart" else []:   # (a versus card is no pen line)
                     ev.append((t0 + p["at"], "scratch"))
                 for n_ in b.get("notes", []):
                     ev.append((t0 + n_["at"], "slap"))
@@ -1684,7 +1741,9 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + s_["at"], "cash"))
                 for ln in b.get("lines", []):
                     if "at" in ln:
-                        ev.append((t0 + ln["at"], "typewriter"))
+                        ev.append((t0 + ln["at"], "click" if b["kind"] == "broadcast" else "typewriter"))   # (a news line slides in: nobody types it)
+                for x in [*b.get("messages", []), *b.get("windows", []), *b.get("panels", [])]:   # a phone, a desktop, a comic page
+                    ev.append((t0 + x["at"], "click"))
                 if b["kind"] == "split":
                     for x in b.get("items", []):
                         ev.append((t0 + x["at"], "click"))
@@ -1701,7 +1760,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     for x in b.get("points", []):
                         ev.append((t0 + x["at"], "slap"))
                 if b.get("verdict"):
-                    ev.append((t0 + b["verdict"]["at"], "stamp"))
+                    ev.append((t0 + b["verdict"]["at"] + STAMP_LANDS, "stamp"))
                 for r in b.get("rungs", [])[1:]:
                     ev.append((t0 + r["at"], "whoosh"))
                 if b.get("amount"):
@@ -1711,9 +1770,10 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                 for a in b.get("arrows", []):
                     ev.append((t0 + a["at"], "whoosh"))
                 if b.get("total"):
-                    ev.append((t0 + b["total"]["at"] + .9, "cash" if "$" in b["total"]["amount"] else "impact"))
+                    counted = .9 if b["kind"] == "document" else 0   # (there it counts up first; on a receipt it is printed whole)
+                    ev.append((t0 + b["total"]["at"] + counted, "cash" if "$" in b["total"]["amount"] else "impact"))
                 if b.get("stamp"):
-                    ev.append((t0 + b["stamp"]["at"], "stamp"))
+                    ev.append((t0 + b["stamp"]["at"] + STAMP_LANDS, "stamp"))
                 if b["kind"] == "web":
                     for x in b.get("strings", []):
                         ev.append((t0 + x["at"], "scratch"))
@@ -1734,7 +1794,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + whip - .15, "whoosh"))
                 for it in b["items"]:
                     kind = "flash" if it.get("flash") else BOARD_SFX.get(it.get("type"), "slap")
-                    ev.append((t0 + it["at"], "cash" if it.get("type") == "number" and _money(it) else kind))
+                    ev.append((t0 + it["at"] + (STAMP_LANDS if kind == "stamp" else 0), "cash" if it.get("type") == "number" and _money(it) else kind))
                     for row in it.get("items", []) if it.get("type") == "list" else []:
                         if isinstance(row, dict) and row.get("at") is not None:
                             ev.append((t0 + row["at"], "scratch"))

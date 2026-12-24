@@ -126,7 +126,11 @@ const icon = (name, size, color) => ICONS[name] ? `<svg viewBox="0 0 48 48" widt
 // same torn paper, slapped on the same way, with marker ink and pushpins, so they cut together.
 const SURF = DATA.surface || "cork", SURF_INK = DATA.surface_ink || "#1d1b19";
 const DARKSURF = parseInt(SURF_INK.slice(1, 3), 16) > 128;   // slate, blueprint, desk: light ink on a dark board
-const INK = "#1d1b19", RED = DATA.accent || "#c1272d", MARK = DARKSURF ? (DATA.accent_dark || "#ff7466") : RED;
+const INK = "#1d1b19", RED = DATA.accent || "#c1272d", PALEMARK = ["cork", "kraft", "concrete"].includes(SURF),
+  // (arrows and rings straight on a mid-brown or grey board: the look's own accent there is 2 to 3:1, so a darker shade of it)
+  MARK = DARKSURF ? (DATA.accent_dark || "#ff7466") : PALEMARK ? "#" + [1, 3, 5].map(k => Math.round(parseInt(RED.slice(k, k + 2), 16) * .55).toString(16).padStart(2, "0")).join("") : RED;
+// words written straight on the board: red on cork, kraft or concrete can't be read (under 2 to 1), so there in the board's ink
+const PEN = PALEMARK ? SURF_INK : MARK;
 const HL = DATA.highlight || "rgba(255, 221, 51, .85)";   // the boards' highlighter
 // pushpin colours (one per step of a flow)
 const PINS = ["#d62828", "#f2b705", "#2a9d8f", "#3a6fd8", "#8e5cc8", "#3f9b4f"];
@@ -268,7 +272,7 @@ function buildFlow(b, i) {
     const room = area / most - 40 - PIN / 2;
     let size = 40;
     lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.4) + "px";
-    while (size > 22 && (card.offsetHeight > room || lab.scrollWidth > cw - 40 || (val && val.scrollWidth > cw - 40))) {
+    while (size > 22 && (card.offsetHeight > room || lab.scrollWidth > cw - 40 || (val && val.offsetWidth > cw - 40))) {
       size -= 2; lab.style.fontSize = size + "px"; if (val) val.style.fontSize = Math.round(size * 1.4) + "px";
     }
     const h = card.offsetHeight;
@@ -390,6 +394,15 @@ function buildFlow(b, i) {
         const c = cover(r) + 6 * onText(r) + 600 * hits(r, lines) + 60 * hits(r, l._pts) + 10 * tried++;   // (the first spots are the nicest)
         if (!best || c < best.c) best = { ...r, c };
       }
+      // every spot by the arrow hides a card's words (five or six boxes in a row, with hardly a gap): just above or below the cards
+      if (onText(best) > 1500) {
+        const p = path.getPointAtLength(len / 2), x = clamp(p.x - lw / 2, 20, W - lw - 20), near = placeBoxes.slice(0, all.nodes.length).filter(o => o.x < x + lw + 10 && x < o.x + o.w + 10);
+        const y0 = Math.min(...near.map(o => o.y)), y1 = Math.max(...near.map(o => o.y + o.h));
+        for (const y of [y0 - lh - 14, y1 + 14, y0 - 2 * lh - 28, y1 + lh + 28]) if (y > 20 && y + lh < H - 20) {
+          const r = { x, y, w: lw, h: lh }, c = cover(r) + 6 * onText(r) + 600 * hits(r, lines) + 60 * hits(r, l._pts) + 10 * tried++;
+          if (c < best.c) best = { ...r, c };
+        }
+      }
       tag.style.left = best.x + "px"; tag.style.top = best.y + "px"; tag._rot = (rnd(k * 3 + all.head) - .5) * 9;
       drawn.push(best);
     }
@@ -438,7 +451,7 @@ function buildFlow(b, i) {
     // what landed, scribbled by the card in marker ("+$73")
     const scribbles = (arrivals[n.id] || []).map((a, k) => {
       // the label is already on the link's sticky: only an unlabelled amount is scribbled by the card
-      const txt = a.l.label ? "" : a.l.amount ? "$" + Number(a.l.amount).toLocaleString("en-US") : "";
+      const txt = a.l.label || !a.l.money ? "" : money(+a.l.amount, "$");   // (a plain number is the arrow's share: 40 percent was written "+$40")
       if (!txt) return { a, e: null };
       const e = el("div", `position:absolute;font-family:Caveat;font-size:56px;color:${MARK};white-space:nowrap;line-height:1;opacity:0`, esc(/^[\d$]/.test(txt) ? "+" + txt : txt), noteLayer);
       e.style.left = clamp(n._x + cw - 30, 20, W - e.offsetWidth - 20) + "px"; e.style.top = (n._y - PIN / 2 - 50 - k * 52) + "px";
@@ -909,7 +922,9 @@ function buildChart(b, i) {
     for (let ry = SY + 24; ry <= SY + SH - nh - 20; ry += 24) for (let rx = SX + 20; rx <= SX + SW - nw - 20; rx += 24) {
       const g = { x: rx - 14, y: ry - 14, w: nw + 28, h: nh + 28 }, [sx, sy, ex, ey] = arrowOf({ x: rx, y: ry });
       let crossed = 0;   // values, labels and other notes its arrow would run over
-      for (let j = 1; j < 12; j++) { const qx = lerp(sx, ex, j / 12), qy = lerp(sy, ey, j / 12); if (solid.some(q => inBox(qx, qy, q))) crossed++; }
+      // (what stands round the point itself is where the arrow is going: counted, a note far across the chart won)
+      const passed = solid.filter(q => !inBox(ex, ey, q));
+      for (let j = 1; j < 12; j++) { const qx = lerp(sx, ex, j / 12), qy = lerp(sy, ey, j / 12); if (passed.some(q => inBox(qx, qy, q))) crossed++; }
       const score = inked(g) * 400 + crossed * 150
         + (x > rx - 70 && x < rx + nw + 70 && y > ry - 60 && y < ry + nh + 60 ? 1e5 : 0)   // (room for its arrow)
         + solid.reduce((s, q) => s + area(g, q), 0) + Math.hypot(rx + nw / 2 - x, ry + nh / 2 - y) / 4;
@@ -1154,7 +1169,7 @@ function buildStack(b, i) {
     const at = was.length > 1 && Math.max(...was) === +z.s.value && Math.min(...was) === +a.s.value ? b.start - 5
       : Math.max(Math.min(Math.max(...real.map(p => p.s.at)) + 1.5, b.end - 1.4), b.start + .3);   // written and arrowed before the cut
     const ax = a.x + (SWD + DEP) / 2, zx = z.x + (SWD + DEP) / 2;
-    const note = el("div", `position:absolute;font-family:Caveat;font-size:96px;line-height:1;color:${MARK};white-space:nowrap;opacity:0`, `${esc(rt)}× more`, view);
+    const note = el("div", `position:absolute;font-family:Caveat;font-size:96px;line-height:1;color:${PEN};white-space:nowrap;opacity:0`, `${esc(rt)}× as much`, view);
     // in the open air above the smaller pile, never over the bigger one
     const nw = note.offsetWidth, zl = zx > ax ? z.x - 40 : z.x + SWD + DEP + 40;
     const nx = zx > ax ? Math.max(40, Math.min(ax - nw / 2, zl - nw)) : Math.min(W - 40 - nw, Math.max(ax - nw / 2, zl));
@@ -1168,13 +1183,16 @@ function buildStack(b, i) {
     const hd = zx > ax ? -1 : 1;   // an arrowhead
     drawOn(svgEl("path", { d: `M${toX + hd * 26},${toY - 18} L${toX},${toY} L${toX + hd * 28},${toY + 14}`, fill: "none", stroke: MARK, "stroke-width": 7, "stroke-linecap": "round", "stroke-linejoin": "round" }, nsvg), at + .8, .2);
     if (tooSmall) {
-      const fn = el("div", `position:absolute;left:${ax - 160}px;top:${FLOOR + 84}px;width:340px;text-align:center;font-family:Caveat;font-size:32px;color:${SURF_INK};opacity:0`, "(drawn bigger than scale, or you couldn't see it)", view);
+      const fn = el("div", `position:absolute;left:${ax - 160}px;top:${Math.max(FLOOR + 84, labBottom + 6)}px;width:340px;text-align:center;font-family:Caveat;font-size:32px;color:${SURF_INK};opacity:0`, "(drawn bigger than scale, or you couldn't see it)", view);
       UPDATES.push(t => fn.style.opacity = clamp((t - at) / .4));
     }
   }
-  const EV = real.map(p => [p.s.at + .2, p.x + SWD / 2, (p.top + FLOOR) / 2, 1.06]);
+  // every pile whole all along, from the tallest one's price tag to the labels: pushed in on a small pile, the tag of the
+  // tall one beside it slid up behind the title
+  const TOP = Math.min(...all.map(s => FLOOR - Math.max(10, MAXH * s.value / vmax) - DEP * .55 - 96)), BOT = Math.max(labBottom, tooSmall ? labBottom + 105 : 0);
+  const EV = real.map(p => [p.s.at + .2, p.x + SWD / 2, (TOP + BOT) / 2, 1.06]);
   // the framing takes in the labels under the piles whole (with room for the slow push), never cutting one off
-  camera(b, view, EV, [W / (n + 1) - SWD, top + 20, W * n / (n + 1) + SWD, Math.max(FLOOR + 110, labBottom + 70)], top);
+  camera(b, view, EV, [W / (n + 1) - SWD, top + 20, W * n / (n + 1) + SWD, Math.max(FLOOR + 110, labBottom + 70)], top, (H - top) / (BOT - TOP + 40) / 1.075);
 }
 
 // ---------------------------------------------------------------- documents: a typed page
@@ -1274,7 +1292,8 @@ function buildSplit(b, i) {
   const { layer, view } = graphicLayer(b, i);
   surfaceFor(view, 0, 0, W, H);
   const top = titleTop(b, i, layer);
-  const RW = 660, RX = b.split ? 120 : (W - RW) / 2, RY = top + 10;
+  // laid out for the whole run: a receipt whose dollar is divided up in a later beat starts on the left (it jumped there at the cut)
+  const run = runOf(i), splits = run.filter(x => x.split), RW = 660, RX = splits.length ? 120 : (W - RW) / 2, RY = top + 10;
   const FONT = `'Courier Prime','Courier New',monospace`;
   const rows = (b.items ?? []).map((x, k) => `<div class="ri" data-k="${k}" style="display:flex;gap:18px;font:400 40px ${FONT};line-height:1.35"><div style="flex:1">${esc(x.text.toUpperCase())}</div><div style="white-space:nowrap">${esc(x.amount)}</div></div>`).join("");
   const rc = el("div", `position:absolute;left:${RX}px;top:${RY}px;width:${RW}px;box-sizing:border-box;padding:40px 40px 54px;color:${INK};filter:drop-shadow(0 14px 16px rgba(0,0,0,.42))`,
@@ -1298,9 +1317,13 @@ function buildSplit(b, i) {
   const EV = ris.map((r, k) => [b.items[k].at, RX + RW / 2, RY + r.offsetTop, 1.1]);
   if (rt) EV.push([b.total.at, RX + RW / 2, RY + RH - 80, 1.25]);
   let box = [RX, RY, RX + RW, RY + RH];
+  const SX = RX + RW + 90, SW = W - SX - 90, BY = top + 140, BH = 190;
+  if (splits.length) {   // (the lines and the total still to print, about as tall as they will be)
+    const lines = Math.max(...run.map(x => (x.items ?? []).length)) - ris.length, full = RY + RH + lines * 54 + (!b.total && run.some(x => x.total) ? 86 : 0);
+    box = [RX, Math.min(RY, top + 20), SX + SW, Math.max(full, BY + BH + 50 + Math.max(...splits.map(x => x.split.parts.length)) * 104)];
+  }
   if (b.split) {
-    const SX = RX + RW + 90, SW = W - SX - 90, BY = top + 140, BH = 190;
-    const head = el("div", `position:absolute;left:${SX}px;top:${top + 20}px;width:${SW}px;font-family:Caveat;font-size:76px;line-height:1;color:${MARK};opacity:0`, esc(b.split.title), view);
+    const head = el("div", `position:absolute;left:${SX}px;top:${top + 20}px;width:${SW}px;font-family:Caveat;font-size:76px;line-height:1;color:${PEN};opacity:0`, esc(b.split.title), view);
     fit(head, 76, 40, SW, 90);
     const bill = el("div", `position:absolute;left:${SX}px;top:${BY}px;width:${SW}px;height:${BH}px;box-sizing:border-box;border-radius:10px;background:#d7e6c8;border:6px solid #6d8f5a;overflow:hidden;
       box-shadow:0 12px 24px rgba(0,0,0,.35);opacity:0`, `<div style="position:absolute;inset:14px;border:3px solid rgba(80,110,64,.5);border-radius:6px"></div>
@@ -1317,6 +1340,7 @@ function buildSplit(b, i) {
          <div style="font-family:Anton;font-size:70px;color:${SURF_INK};white-space:nowrap">${esc(p.text || (+p.value).toLocaleString("en-US"))}</div>`, view);
       return { p, s, row, y: BY + BH + 50 + k * 104 };
     });
+    segs.forEach(g => fit(g.row.querySelector(".lb"), 48, 26, g.row.querySelector(".lb").clientWidth, 200));   // (a long name was cut off at its price)
     UPDATES.push(t => {
       const u = clamp((t - b.split.at) / .4);
       head.style.opacity = u; bill.style.opacity = u;
@@ -1325,7 +1349,6 @@ function buildSplit(b, i) {
     // (zoom 0 = the whole box: pushed in on the bar, the receipt slid off the left edge)
     EV.push([b.split.at, SX + SW / 2, BY + BH / 2, 0]);
     segs.forEach(g => EV.push([g.p.at, SX + SW / 2, g.y + 20, 0]));
-    box = [RX, Math.min(RY, top + 20), SX + SW, Math.max(RY + RH, BY + BH + 50 + segs.length * 104)];
   }
   camera(b, view, EV, box, top);
 }
@@ -1401,7 +1424,8 @@ function buildSheet(b, i) {
   // the camera keeps column B (the numbers, and the ring round the answer) in frame however far it pushes in
   // (pushed in past the sheet's width, the row numbers and the start of column A went off the left edge, and the
   // answer's ring off the right: the Carnival episode). The ring and the highlight carry the answer instead.
-  const ZF = W / ((SW + 120) * 1.14);
+  // (and seven or eight rows whole from the formula bar to the last one, which came on below the frame)
+  const ZF = Math.min(W / ((SW + 120) * 1.14), (H - top) / (156 + all.length * RH + 50) / 1.075);
   const aimX = z => Math.max(SX + SW / 2, SX + SW + 70 - (W / 2 / (z * 1.14) - 16));
   const EV = rows.map(r => { const c = cells.find(c => c.r0.label + "|" + c.r0.value === r.label + "|" + r.value), z = r.mark === "answer" ? 1.25 : 1.08;
     return [r.at - (r.formula ? .55 : 0), aimX(z), FY + (r.formula ? c.y / 2 : c.y), z]; });
@@ -1419,12 +1443,13 @@ function buildHeadlines(b, i) {
   const all = union(i, "items", x => x.outlet + "|" + x.text), mine = new Map(its.map(x => [x.outlet + "|" + x.text, x])),
     had = earlier(i, "items", x => x.outlet + "|" + x.text);
   const n = all.length, cols = n <= 2 ? n : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols);
-  const CW = Math.min(820, (W - 160) / cols + 60), AH = H - top - 40, RH_ = AH / rows;
+  // (three across, they lap over each other's margin, not the ends of each other's lines)
+  const CW = Math.min(820, (W - 160) / cols + 4), JX = cols > 2 ? 20 : 60, AH = H - top - 40, RH_ = AH / rows;
   const EV = [], placed = [], S = seat(i);   // (each clipping hangs where the run's first beat put it)
   all.forEach((x0, k) => {
     const x = mine.get(x0.outlet + "|" + x0.text), at = x ? x.at : had.has(x0.outlet + "|" + x0.text) ? b.start - 5 : 1e9;
     const c = k % cols, r = Math.floor(k / cols);
-    const cx = 80 + (W - 160) * (c + .5) / cols + (rnd(S * 31 + k) - .5) * 60, cy = top + RH_ * (r + .5) + (rnd(S * 17 + k) - .5) * 40;
+    const cx = 80 + (W - 160) * (c + .5) / cols + (rnd(S * 31 + k) - .5) * JX, cy = top + RH_ * (r + .5) + (rnd(S * 17 + k) - .5) * 40;
     const e = paper(`width:${CW}px;padding:26px 34px 30px`, `<div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid ${INK};padding-bottom:8px;margin-bottom:14px">
         <div style="font:900 30px ${SERIF};letter-spacing:.04em;color:${INK};text-transform:uppercase">${esc(x0.outlet)}</div><div style="font:600 24px Inter;color:#6b6457">${esc(x0.date)}</div></div>
         <div class="hl" style="font:700 52px ${SERIF};line-height:1.08;color:${INK}">${esc(x0.text)}</div>`, view, S * 11 + k * 5);
@@ -1462,7 +1487,7 @@ function buildFineprint(b, i) {
   const PH = page.offsetHeight, cl = page.querySelector(".cl");
   const cy = PY + (cl ? cl.offsetTop + cl.offsetHeight / 2 + 60 : PH / 2), cx = PX + PW / 2;
   // the glass finds the clause: it settles on the clause's first words, magnified, then lifts off
-  const R = 300, Z = 1.8, LIFT = b.clause_at + 1.1;
+  const R = 300, Z = 1.8, LIFT = Math.min(b.clause_at + 1.1, Math.max(b.start + .6, b.end - 1.6));   // (in a short beat the clause still comes up to be read)
   const span = cl && cl.querySelector(".cs");
   const sx = PX + 90 + (span ? span.offsetLeft : 0);   // where the clause starts on the page
   const lens = el("div", `position:absolute;width:${R}px;height:${R}px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 10px #2b2b30, 0 0 0 14px #8a8f99, 0 26px 40px rgba(0,0,0,.55);opacity:0;background:#f1ece0`, "", view);
@@ -1567,7 +1592,7 @@ function buildScale(b, i) {
   const top = titleTop(b, i, layer);
   // the ladder down the left: each rung as it is reached
   const LX = 90, LW = 560, RH = Math.min(118, (H - top - 80) / rungs.length);
-  const ladder = paper(`left:${LX}px;top:${top + 10}px;width:${LW}px;height:${rungs.length * RH + 50}px;padding:24px 26px`, "", view, i * 3 + 1);
+  const ladder = paper(`left:${LX}px;top:${top + 10}px;width:${LW}px;height:${rungs.length * RH + 50}px;padding:24px 26px`, "", view, seat(i) * 3 + 1);
   slapIn(ladder, b.cut ? b.start - 5 : b.start, -1.2);
   const lin = ladder.querySelector(".in");
   const rows = rungs.map((r, k) => el("div", `display:flex;align-items:center;gap:18px;height:${RH}px;opacity:0`,
@@ -1611,9 +1636,9 @@ function buildScale(b, i) {
     });
     cap.style.opacity = clamp((t - A.at - .4) / .4);
   });
-  const EV = rungs.map(r => [r.at, CX, SY + 300, 1.0]);
-  EV.push([A.at, CX, SY + SH / 2, 1.0]);
-  camera(b, view, EV, [LX, top, W - 80, H - 60], top);
+  const EV = rungs.map(r => [r.at, W / 2, SY + 300, 1.0]);
+  EV.push([A.at, W / 2, SY + SH / 2, 1.0]);
+  camera(b, view, EV, [LX, top, W - 80, H - 60], top, .95);   // (closer, the ladder's pictures were off the left edge)
 }
 
 // ---------------------------------------------------------------- blueprint: a plan drawn in white
@@ -1647,6 +1672,9 @@ function buildBlueprint(b, i) {
     UPDATES.push(t => { lab.style.opacity = clamp((t - at - .5) / .3); fill.setAttribute("opacity", clamp((t - at - .5) / .3)); });
     if (z) EV.push([at, BX + x + w / 2, BY + y + h / 2, 1.3]);
   }
+  const names = all.filter(z => mine.has(z.id) || had.has(z.id)).map(z => { const q = box[z.id], f = Math.max(18, Math.min(48, (q.h - 16) / 1.1, (q.w - 24) / (Math.max(1, z.label.length) * .66))), w = z.label.length * .66 * f;
+    return { x: q.x + (q.w - w) / 2, y: q.y + q.h / 2 - f * .6, w, h: f * 1.2 }; });
+  const unnamed = (x, y, w, h) => names.every(q => !overlaps({ x, y, w, h }, q, 2));   // (nor over a zone's name)
   const placed = [];   // the labels and notes put down so far: none is written over another
   const inside = (x, y, w, h) => x >= 26 && y >= 26 && x + w <= BWD - 26 && y + h <= BHT - 26;
   const free = (x, y, w, h) => placed.every(q => !overlaps({ x, y, w, h }, q, 4));
@@ -1669,10 +1697,11 @@ function buildBlueprint(b, i) {
       // beside the curve if that is clear of every zone, else just outside the zone it starts from
       const lw = l.offsetWidth, lh = l.offsetHeight, fz = box[a.from];
       const tries = [[mx + 24, my - lh / 2], [mx - lw - 24, my - lh / 2], [s[0] - lw / 2, fz.y + fz.h + 12], [s[0] - lw / 2, fz.y - lh - 12],
-        [fz.x + 10, fz.y - lh - 12], [fz.x + fz.w - lw - 10, fz.y - lh - 12], [fz.x + 10, fz.y + fz.h + 12], [fz.x + fz.w - lw - 10, fz.y + fz.h + 12]];
+        [fz.x + 10, fz.y - lh - 12], [fz.x + fz.w - lw - 10, fz.y - lh - 12], [fz.x + 10, fz.y + fz.h + 12], [fz.x + fz.w - lw - 10, fz.y + fz.h + 12],
+        ...[8, -8].flatMap(d => [[mx - lw / 2, (d > 0 ? fz.y : fz.y + fz.h - lh) + d], [mx - lw / 2, (d > 0 ? fz.y : fz.y + fz.h - lh) + 6 * d]])];
       const clear = ([x, y]) => Object.values(box).every(z => !overlaps({ x, y, w: lw, h: lh }, z, 4));
       const ok = p => inside(...p, lw, lh) && free(...p, lw, lh);
-      const [lx, ly] = tries.find(p => ok(p) && clear(p)) ?? tries.find(ok) ?? tries.find(p => inside(...p, lw, lh)) ?? tries[0];
+      const [lx, ly] = tries.find(p => ok(p) && clear(p)) ?? tries.find(p => ok(p) && unnamed(...p, lw, lh)) ?? tries.find(ok) ?? tries.find(p => inside(...p, lw, lh)) ?? tries[0];
       placed.push({ x: lx, y: ly, w: lw, h: lh });
       l.style.left = lx + "px"; l.style.top = ly + "px";
       UPDATES.push(t => l.style.opacity = clamp((t - a.at - .6) / .3));
@@ -1685,7 +1714,7 @@ function buildBlueprint(b, i) {
     const l = el("div", `position:absolute;font-family:Caveat;font-size:50px;line-height:1;color:#ff8a7a;white-space:nowrap;opacity:0;padding:6px 14px;background:rgba(29,79,145,.85)`, esc(n.text), sheet);
     const nw = l.offsetWidth, nh = l.offsetHeight, keep = x => clamp(x, 30, BWD - nw - 30), over = Math.max(30, z.y - nh - 40), mid = z.x + z.w / 2 - nw / 2;
     const at = [[right ? z.x + z.w + 20 : z.x - nw - 20, over], [mid, z.y - nh - 10], [mid, z.y + z.h + 10], [mid, z.y + z.h - nh - 8], [mid, z.y + 8]].map(([x, y]) => [keep(x), y]);
-    const [lx, ly] = at.find(p => inside(...p, nw, nh) && free(...p, nw, nh)) ?? at[0];
+    const [lx, ly] = at.find(p => inside(...p, nw, nh) && free(...p, nw, nh) && unnamed(...p, nw, nh)) ?? at.find(p => inside(...p, nw, nh) && free(...p, nw, nh)) ?? at[0];
     placed.push({ x: lx, y: ly, w: nw, h: nh });
     l.style.left = lx + "px"; l.style.top = ly + "px";
     UPDATES.push(t => { const u = clamp((t - n.at) / .3); l.style.opacity = u; l.style.transform = `scale(${1 + .2 * (1 - pop(u))})`; });
@@ -1902,7 +1931,7 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       const m = mainland(hit.f), bb = path.bounds(m);
       pts.push(bb[0], bb[1]);
       const hp = svgEl("path", { d: path(hit.f) || "", fill: "#ffd633", stroke: "#8a6a00", "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", opacity: 0, "mix-blend-mode": "multiply" }, hlLayer);
-      hls.push({ c, hp, at: c.at, centre: path.centroid(m) });
+      hls.push({ c, hp, at: c.at, centre: path.centroid(m), size: Math.max(bb[1][0] - bb[0][0], bb[1][1] - bb[0][1]) });
     }
     // a route bows away from the straight line: its middle is framed too, or the title hid it
     for (const r of b.routes ?? []) {
@@ -1920,9 +1949,13 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
       const z = clamp(Math.min(W * .72 / bw, room * .8 / bh), worldZ, 14);
       view = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 - Math.max(0, (Math.max(top, 140) - 60)) / 2 / z, z };
     }
+    if (view.z <= worldZ) Object.assign(view, { x: (sphere[0][0] + sphere[1][0]) / 2, y: (sphere[0][1] + sphere[1][1]) / 2 });   // the whole sheet: in the middle, not hanging off the frame
     views.push({ b, i, view });
+    // lit up, a country a few pixels across can't be seen: it gets its name
+    for (const h of hls) if (!h.c.label && h.size * view.z < 45) h.c = { ...h.c, label: h.c.name.replace(/\bIs\.$/, "Islands") };
     // pins and their labels (laid out against the beat's own framing so they don't collide)
     const taken = top ? [{ x: 160, y: 40, w: 1600, h: top - 30 }] : [];
+    const pinAt = p => { const s = toScreen(p.w, view); return { x: s[0] - 20, y: s[1] - 50, w: 36, h: 56 }; };
     const marks = places.map(p => {
       const g = svgEl("g", { opacity: 0 }, overlay);
       // a pushpin stuck in the map at the place
@@ -1943,8 +1976,7 @@ if (hasMap && DATA.world && window.d3 && window.topojson) {
           // pins side by side: further out, clear of the first one's card
           ...[70, 120, 180].flatMap(g => [[30, g], [30, -lh - g], [-lw - 30, g], [-lw - 30, -lh - g]])]) {
           const r = { x: clamp(s[0] + dx, 20, W - lw - 20), y: clamp(s[1] + dy, 20, H - lh - 20), w: lw, h: lh };
-          const pin = { x: s[0] - 20, y: s[1] - 50, w: 36, h: 56 };
-          if (!taken.some(o => overlaps(r, o)) && !overlaps(r, pin, 2)) { best = r; break; }
+          if (!taken.some(o => overlaps(r, o)) && !places.some(q => overlaps(r, pinAt(q), 2))) { best = r; break; }   // (nor over another place's pin)
           best = best ?? r;
         }
         off = [best.x - s[0], best.y - s[1]];
