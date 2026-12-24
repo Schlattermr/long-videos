@@ -114,7 +114,7 @@ jobs:
       - name: Keep the finished 3D shots privately
         # The clips cost Modal time, and this run's own copy is deleted when it ends, failed or not. They go to a release of
         # the private repository (not into its git history, which would only ever grow); the last 4 episodes' are kept.
-        # Make episode with reuse = this slug puts them back (longform/cinema.py, _restore).
+        # Make episode puts them back with part = make (the planned episode) or reuse = this slug (longform/cinema.py, _restore).
         if: always() && steps.back.outcome != 'failure'   # (without the earlier call's shots it would replace them with fewer)
         continue-on-error: true
         env:
@@ -129,7 +129,7 @@ jobs:
           SAVED=""
           for i in 1 2 3; do
             gh release view "shots-$SLUG" -R "$PRIVATE" > /dev/null 2>&1 \
-              || gh release create "shots-$SLUG" -R "$PRIVATE" --title "3D shots: $SLUG" --notes "To use them again: Make episode with reuse = $SLUG" || true
+              || gh release create "shots-$SLUG" -R "$PRIVATE" --title "3D shots: $SLUG" --notes "To use them again: Make episode with part = make if this is still the planned episode, else reuse = $SLUG" || true
             if gh release upload "shots-$SLUG" "$RUNNER_TEMP/shots.tar" -R "$PRIVATE" --clobber; then SAVED=1; break; fi
             sleep $((i * 5))
           done
