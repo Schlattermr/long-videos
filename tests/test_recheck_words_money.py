@@ -161,7 +161,7 @@ def test_a_repair_that_breaks_a_receipts_sum_is_not_used(tmp_path, monkeypatch):
 def test_the_voices_numbers_are_figures_on_a_card():
     from longform.device import figures
     for said, shown in {
-        "Bernstein said the cash would last through twenty twenty one.": "Bernstein said the cash would last through 2021.",
+        "Hartwell said the cash would last through twenty twenty one.": "Hartwell said the cash would last through 2021.",
         "closes at seven hundred and seventy million dollars a month.": "closes at $770 million a month.",
         "fall sixty point six percent in March": "fall 60.6% in March", "at eleven and a half percent.": "at 11.5%.",
         "In twenty twenty, one company": "In 2020, one company", "about a hundred and ten dollars a barrel": "about $110 a barrel",
@@ -173,9 +173,9 @@ def test_the_voices_numbers_are_figures_on_a_card():
 
 def test_a_missing_portrait_leaves_a_name_not_just_a_job():
     from longform import segments
-    assert segments._no_photo_note({"query": "David Bernstein", "caption": "CFO"}) == "David Bernstein, CFO"
-    assert segments._no_photo_note({"query": "Carnival Panorama ship", "caption": "One that stayed"}) == "One that stayed"
-    card = segments._enrich_sparse([{"type": "note", "text": "David Bernstein, CFO", "at": 1}], "He said the cash would last through twenty twenty one.", 0)[0]
+    assert segments._no_photo_note({"query": "David Hartwell", "caption": "CFO"}) == "David Hartwell, CFO"
+    assert segments._no_photo_note({"query": "Acme Horizon ship", "caption": "One that stayed"}) == "One that stayed"
+    card = segments._enrich_sparse([{"type": "note", "text": "David Hartwell, CFO", "at": 1}], "He said the cash would last through twenty twenty one.", 0)[0]
     assert card["icon"] == "person" and card["sub"].endswith("2021.")
 
 

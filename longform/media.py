@@ -8,7 +8,7 @@ from .episode import Episode, beat_id
 
 STOP = {"the", "a", "an", "of", "in", "and", "store", "photo", "image", "portrait", "picture", "at", "or"}
 
-# A word after a person's name that makes the picture something named after them (the Icahn Center
+# A word after a person's name that makes the picture something named after them (the Carnegie Center
 # for Science, the Perelman Performing Arts Center), not them.
 NAMED_AFTER = {"center", "centre", "hall", "building", "school", "foundation", "institute", "library", "museum",
                "stadium", "arena", "university", "college", "hospital", "street", "avenue", "plaza", "award", "prize",
@@ -73,11 +73,11 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
     cands = [c for c in cands if not any(j in c["title"].lower() for j in junk) and photos.same_file(c) not in used]
     q = beat["visual"].get("query", "")
     q = (split_query(q) or [q])[0]
-    # A named subject (Michael Eisner, the Palais Brongniart): when some candidates name it, the
-    # ones that don't are dropped (a SXSW panel is not a photo of Eisner just because he was there).
+    # A named subject (a chief executive, a named building): when some candidates name it, the
+    # ones that don't are dropped (a SXSW panel is not a photo of him just because he was there).
     names = named(q)
     if names:
-        cands = [c for c in cands if not named_after(names[0], c["title"], q)]   # the Icahn Center is not Icahn
+        cands = [c for c in cands if not named_after(names[0], c["title"], q)]   # the Carnegie Center is not Carnegie
         hits = [c for c in cands if names[0] in words(c["title"])]
         if hits:
             cands = hits
@@ -96,8 +96,8 @@ def _choose(beat: dict, cands: list, used: set, prints: list):
             files.append((c, f))
     if not files or not llm.available():
         return files[0] if files else (None, None)
-    # one candidate is looked at too: taken unseen, the Delta episode aired "Philadelphia Skyline: broken image"
-    # and a massage therapist named Richard Anderson as Delta's CEO
+    # one candidate is looked at too: taken unseen, one episode aired a skyline titled "broken image"
+    # and a massage therapist with a chief executive's name as that executive
     try:
         blocks = [{"type": "text", "text": (
             f"Narration: {beat.get('say', '')}\nWhat the picture should show: {beat['visual'].get('query')}\n"
@@ -152,9 +152,9 @@ GENERIC_NOUNS = {"castle", "hotel", "headquarters", "building", "park", "company
 
 def named(query: str) -> list:
     """The word a photo of the query's main subject must carry in its title, as a one-item list
-    ([] for a generic query): the main subject is the first run of capitalised words ('Michael
-    Eisner', 'Sleeping Beauty Castle', 'BNP Paribas'), and its word is the last of its first three
-    that isn't a common noun or a year ('eisner', 'beauty', 'paribas')."""
+    ([] for a generic query): the main subject is the first run of capitalised words ('Andrew
+    Carnegie', 'Golden Gate Bridge', 'BNP Paribas'), and its word is the last of its first three
+    that isn't a common noun or a year ('carnegie', 'gate', 'paribas')."""
     import re
     toks = re.findall(r"[A-Za-z0-9][\w'.-]*", str(query))
     run = []

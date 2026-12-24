@@ -114,7 +114,7 @@ def test_a_reuse_keeps_the_saved_thumbnails_and_a_new_title_makes_new_ones(tmp_p
 
 def test_a_receipt_with_a_reworded_heading_keeps_printing_where_it_was():
     from longform import segments
-    prev = {"heading": "$100 of Carnival sales, 2025", "items": [{"text": "Fares", "amount": "$65", "at": 1.0}]}
-    b = {"heading": "$100 of Carnival sales", "items": [{"text": "Spent on board", "amount": "$35", "at": 12.0}]}
+    prev = {"heading": "$100 of Acme sales, 2025", "items": [{"text": "Fares", "amount": "$65", "at": 1.0}]}
+    b = {"heading": "$100 of Acme sales", "items": [{"text": "Spent on board", "amount": "$35", "at": 12.0}]}
     assert segments.same_receipt(prev, b)
     assert not segments.same_receipt(prev, {"heading": "What a $10 drink costs", "items": []})

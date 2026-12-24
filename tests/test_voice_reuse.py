@@ -15,23 +15,23 @@ def _save(folder, words, settings=True, key="old"):
     (folder / "take-00.raw.json").write_text(json.dumps(meta))
 
 
-WORDS = [["[warmly]", 0.0], ["Delta", 0.1], ["bought", 0.4], ["a", 0.6], ["refinery.", 0.7], ["[pause]", 1.0], ["Why?", 1.2]]
+WORDS = [["[warmly]", 0.0], ["Acme", 0.1], ["bought", 0.4], ["a", 0.6], ["refinery.", 0.7], ["[pause]", 1.0], ["Why?", 1.2]]
 
 
 def test_same_words_new_tags_keeps_the_take(tmp_path):
     _save(tmp_path, WORDS)
-    assert voice.kept_take(tmp_path, "take-00", ["Delta bought a refinery.", "Why?"], "new-key", "v")
+    assert voice.kept_take(tmp_path, "take-00", ["Acme bought a refinery.", "Why?"], "new-key", "v")
 
 
 def test_takes_saved_before_settings_were_recorded_are_kept(tmp_path):
     _save(tmp_path, WORDS, settings=False)
-    assert voice.kept_take(tmp_path, "take-00", ["Delta bought a refinery.", "Why?"], "new-key", "v")
+    assert voice.kept_take(tmp_path, "take-00", ["Acme bought a refinery.", "Why?"], "new-key", "v")
 
 
 def test_changed_words_or_voice_are_voiced_again(tmp_path):
     _save(tmp_path, WORDS)
-    assert not voice.kept_take(tmp_path, "take-00", ["Delta bought two refineries.", "Why?"], "new-key", "v")
-    assert not voice.kept_take(tmp_path, "take-00", ["Delta bought a refinery.", "Why?"], "new-key", "another voice")
+    assert not voice.kept_take(tmp_path, "take-00", ["Acme bought two refineries.", "Why?"], "new-key", "v")
+    assert not voice.kept_take(tmp_path, "take-00", ["Acme bought a refinery.", "Why?"], "new-key", "another voice")
     assert voice.kept_take(tmp_path, "take-00", ["anything"], "old", "v")   # the same key is the same take
 
 
@@ -49,7 +49,7 @@ def test_saved_takes_are_whole_part_or_no_longer_fit(tmp_path, monkeypatch):
     monkeypatch.setattr(voice, "TTS_PROVIDER", "elevenlabs")
     monkeypatch.setattr(voice, "ELEVENLABS_VOICE_ID", "v")
     ep = episode.Episode("e")
-    first, silent = {"beats": [{"say": "Delta bought a refinery."}, {"say": "Why?"}]}, {"beats": [{"say": ""}]}
+    first, silent = {"beats": [{"say": "Acme bought a refinery."}, {"say": "Why?"}]}, {"beats": [{"say": ""}]}
     ep.save("script.json", {"chapters": [first, silent]})
     ep.path("audio", "x")
     assert main.takes(ep) == "part"

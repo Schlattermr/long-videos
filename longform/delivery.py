@@ -1,7 +1,7 @@
 """Audio tags for the narration (ElevenLabs eleven_v4 / eleven_v3 only).
 
 A tag is a word in square brackets placed right before the words it colours: "[short pause] And then
-Blockbuster said no." The model performs it instead of speaking it. The script's "say" lines stay
+The bank said no." The model performs it instead of speaking it. The script's "say" lines stay
 plain (captions, the video description and picture timing all read them); the tagged copy is made here
 at voicing time, sent to ElevenLabs, and kept in audio/delivery.json so a re-voice reuses it.
 

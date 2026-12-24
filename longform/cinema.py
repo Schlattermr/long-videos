@@ -233,10 +233,10 @@ def _eligible(ep: Episode, intro: bool = False) -> list:
               and not any(isinstance(i, dict) and i.get("type") == "title" for i in items)
               and (b.get("edit") or {}).get("transition") != "rewind"
               # in the cold open only the hook gets a 3D shot: two more there made the intro jump between four places
-              # before the title (the Dollar Tree episode)
+              # before the title (one episode)
               and (ci > 0 or (not intro and not any(bb.get("say") for _, _, bb in beats[:k]))))
         # A diagram the next beat builds on (the flow gains a card, the chart a point) carries on under the shot:
-        # ending the shot there came back to a board already half built (the Delta episode's profit flow).
+        # ending the shot there came back to a board already half built (one episode's profit flow).
         nxt = (beats[k + 1][2].get("shot") or {}) if k + 1 < len(beats) else {}
         mine = b.get("shot") or {}
         builds_on = seg_kind(mine) == "diagram" and nxt.get("kind") == mine.get("kind")
@@ -386,7 +386,7 @@ INTRO_SHOTS = int(os.getenv("CINEMA_INTRO_SHOTS") or 3)
 def _intro_groups(run: list, n: int) -> list:
     """The cold open's beats [(beat, timeline entry)] in up to n consecutive groups, each ending on a spoken line
     (the silent opening goes with the hook): one shot per line when there are n lines or fewer, else the cuts go
-    after the spoken lines nearest each nth of the length. (The Delta episode's three lines, of 7.7, 9.6 and 6.4 s,
+    after the spoken lines nearest each nth of the length. (One episode's three lines, of 7.7, 9.6 and 6.4 s,
     came out as one 24 s shot: the first line ended short of a third, and the old rule then had no line to spare.)"""
     spoken = [k for k, (b, _) in enumerate(run) if str(b.get("say") or "").strip()]
     if not spoken:
@@ -456,7 +456,7 @@ Design the episode's {len(groups)} OPENING shot(s), at 30 fps, one after another
   a clearly different view (wide establishing, then closer on what its line names, then the detail the question is
   about), each showing what its own line says.
 - The first fades up from black over its first second (lights coming on, or the camera rising out of darkness),
-  and is fully lit by 1 s: a picture still dark after that is checked and thrown away (the Delta episode's
+  and is fully lit by 1 s: a picture still dark after that is checked and thrown away (one episode's
   opening stayed dark for 3.4 s and was lost). The others start fully lit.
   Each has one slow, continuous camera move.
 - On-screen text: only the key figures and names its line says (at most two pieces a shot, each short), each coming
@@ -596,7 +596,7 @@ next beat keeps building: a stretch must not end on it.
 The picture is modelled by script in Blender, with real detail, so pick hard-edged things that read at a glance: buildings, tanks,
 pipes, barrels, ships, planes, trucks, signs, documents, screens, coins, stacks of cash, a lit window at night. Not
 things that need fine or organic detail to be recognised (hard hats, food, clothes, faces, animals, plants close up):
-in the Delta episode "402 hard hats" came out as rows of white eggs on shelves.
+in one episode a crowd of hard hats came out as rows of white eggs on shelves.
 
 The shot shows what the line says, literally: a viewer hearing the line must see the connection within a second,
 without being told. Show the thing, the place, the document or the number the line names, not a metaphor or a
@@ -798,7 +798,7 @@ Font roles for kit.text(font=...): title, serif, ui, display, heavy, tall, hand,
 
 
 def _word_frames(ep: Episode, s: dict) -> str:
-    """When each word of the shot's narration is said, as a frame of the shot ("Dollar 1, Tree 8, ...")."""
+    """When each word of the shot's narration is said, as a frame of the shot ("The 1, bank 8, ...")."""
     try:
         timing = ep.load("audio/timing.json")
         starts = {t["id"]: t["start"] for t in ep.load("timeline.json")}
@@ -1462,7 +1462,7 @@ FAULT_OBJECT = re.compile(r'^".*?" \(([^()]+)\)(?:, frames|:)', re.S)   # (the t
 
 def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
     """Texts still too close in tone to what is behind them after every fix get a dark card of their own (kit.back_texts)
-    and are measured again, in the stills and in every frame of a new preview: ten of the Carnival episode's shots
+    and are measured again, in the stills and in every frame of a new preview: ten of one episode's shots
     aired with their labels taken out. Returns what is still unreadable; build.py is put back unless that is less."""
     names = list(dict.fromkeys(m.group(1) for b in bad if "too close in tone" in b and (m := FAULT_OBJECT.match(b))))
     script = (shot_dir / "build.py").read_text(encoding="utf-8")
@@ -1492,7 +1492,7 @@ def back_texts(shot_dir: Path, frames: int, bad: list) -> list:
 
 def leave_out_texts(shot_dir: Path, frames: int, bad: list, tries: int = 2) -> tuple:
     """The texts still unreadable after every fix, taken out of build.py (kit.drop_texts, with each one's card)
-    and checked again: (faults left, objects left out). Eight of the Delta episode's 21 shots were dropped over
+    and checked again: (faults left, objects left out). Eight of one episode's 21 shots were dropped over
     one unreadable label each. Nothing is changed unless every fault names its text and the result reads clean."""
     script = (shot_dir / "build.py").read_text(encoding="utf-8")
     names = []
@@ -1576,14 +1576,14 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
     if not sheet.exists():
         return {"ok": False, "error": "the test frames could not be read (empty or broken images)"}
     seen = {"sheet": sheet, "mid": mid, "rest": rest}
-    # A shot that shows nothing is never passed on to the review (the Las Vegas episode's opening shot rendered
+    # A shot that shows nothing is never passed on to the review (one episode's opening shot rendered
     # 9 s of flat, out-of-focus tan: the camera was staring at the desk): its build gets fixed first.
     empty = [f for f in fs[1:-1] if _flat(png[f])]   # (frame 1 and the last may fade from or to black)
     if "\nCAMERA: " in check or empty:
         why = check.split("\nCAMERA: ", 1)[1] if "\nCAMERA: " in check else ""
         why += ("; " if why else "") + (f"test frame(s) {', '.join(map(str, empty))} show nothing: a flat colour" if empty else "")
         return {"ok": False, "blank": True, "error": BLANK.format(why=why), **seen}
-    # A shot too dark (or washed out, or all one tone) to make out is never passed on either: the Carnival episode's
+    # A shot too dark (or washed out, or all one tone) to make out is never passed on either: one episode's
     # padlock-and-desk shot aired as a black screen with a lamp in it
     # (not in a fade at either end: a short first shot's second test frame can fall in its fade up from black)
     steady = [f for f in fs[1:-1] if f >= TEXT_FADE_S * FPS and frames - f >= TEXT_FADE_S * FPS]
@@ -1627,7 +1627,7 @@ def _runs(frames: list) -> str:
 
 def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
     """Every frame of the shot at low resolution, checked the way the final clip is: stretches with nothing in
-    the picture, and flicker. Test frames are stills, so neither shows in them (the Las Vegas episode's tan shot
+    the picture, and flicker. Test frames are stills, so neither shows in them (one episode's tan shot
     and its flashing outro both passed their tests). {"why": what is wrong, or "", "blank": bool}, or None when
     the preview could not be made (the shot then goes on as it was)."""
     shot_dir = shot_dir.resolve()
@@ -1805,7 +1805,7 @@ def _edges(a):
 
 
 def exposure(png: Path) -> str:
-    """'' for a frame a viewer can make out, else what is wrong: nine tenths of it near black (the Carnival episode's
+    """'' for a frame a viewer can make out, else what is wrong: nine tenths of it near black (one episode's
     dark shot: 90% of its pixels under 26 of 255, where a night trading floor with its screens lit had 66), near
     white, or all one tone."""
     return _murky(_gray(png, 160, 90)[0])
@@ -1846,7 +1846,7 @@ def _gray(mp4: Path, w: int = 160, h: int = 90):
 
 def clip_faults(mp4: Path) -> dict:
     """What is wrong with a rendered clip that three test frames can't show:
-    blank: [(start, seconds)] stretches with nothing in the picture (the Las Vegas episode's opening shot went to a flat tan
+    blank: [(start, seconds)] stretches with nothing in the picture (one episode's opening shot went to a flat tan
            for 8.5 s: the camera was staring at an out-of-focus desk; the tests now catch that before the render);
     flicker: the share of frames where some patch of the picture jumps bright and straight back (a band of the
            outro's horizon flickered between two brightnesses frame to frame: surfaces fighting for the same depth,
@@ -1871,7 +1871,7 @@ def clip_faults(mp4: Path) -> dict:
         k = j
     # a flick: a patch jumps (by `jump` of 255) and comes straight back to about where it was; flicker is a patch
     # that does it again and again (a page turning or a word being written moves once, and on). Looked for in
-    # big patches and in small ones (the Delta episode's tank base flickered in a strip a 9x16 grid averaged away)
+    # big patches and in small ones (one episode's tank base flickered in a strip a 9x16 grid averaged away)
     def flicks(a, gy, gx, jump):
         n, h, w = a.shape
         cells = a[:, :h - h % gy, :w - w % gx].reshape(n, gy, (h - h % gy) // gy, gx, (w - w % gx) // gx).mean(axis=(2, 4))
@@ -2001,7 +2001,7 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
         return None
     if faults["flicker"] > FLICKER:   # a temporal median takes out a flick that lasts a frame or two; slow moves keep
         # (tmedian drops `radius` frames at each end: the ends are held first, or the clip comes out short and
-        # is thrown away at the splice, as three shots of the Dollar Tree episode were)
+        # is thrown away at the splice, as three shots of one episode were)
         after = faults
         for radius in (1, 2):
             encode(f"tpad=start={radius}:start_mode=clone:stop={radius}:stop_mode=clone,tmedian=radius={radius},")

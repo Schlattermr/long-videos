@@ -270,11 +270,11 @@ class AudioTagTests(unittest.TestCase):
         self.assertEqual([w for w, _ in unlisted], ["Hello", "there", "friend."])
 
     def test_only_a_faithful_sparse_allowed_tagging_is_kept(self):
-        plain = "Blockbuster said no. Then the board changed its mind about everything that mattered that year."
-        self.assertTrue(delivery._ok(plain, "Blockbuster said no. [short pause] Then the board changed its mind about everything that mattered that year."))
-        self.assertFalse(delivery._ok(plain, "Blockbuster said no. [short pause] Then the board changed its mind."), "words must not change")
-        self.assertFalse(delivery._ok(plain, "[laughs] Blockbuster said no. Then the board changed its mind about everything that mattered that year."), "only the allowed tags")
-        self.assertFalse(delivery._ok(plain, "[pause] Blockbuster [pause] said [pause] no. [pause] Then the board changed its mind about everything that mattered that year."), "too many")
+        plain = "Northmarket said no. Then the board changed its mind about everything that mattered that year."
+        self.assertTrue(delivery._ok(plain, "Northmarket said no. [short pause] Then the board changed its mind about everything that mattered that year."))
+        self.assertFalse(delivery._ok(plain, "Northmarket said no. [short pause] Then the board changed its mind."), "words must not change")
+        self.assertFalse(delivery._ok(plain, "[laughs] Northmarket said no. Then the board changed its mind about everything that mattered that year."), "only the allowed tags")
+        self.assertFalse(delivery._ok(plain, "[pause] Northmarket [pause] said [pause] no. [pause] Then the board changed its mind about everything that mattered that year."), "too many")
 
     def test_sound_effect_tags_are_allowed_but_capped_and_switchable(self):
         plain = "The phone rang at dawn."

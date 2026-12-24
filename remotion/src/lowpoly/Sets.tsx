@@ -108,7 +108,7 @@ export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200
 };
 // A scrolling strip (a ticker): its own copy of the cached text texture, so the scroll position belongs to this
 // set alone. Set on the shared texture, it was moved by any other copy of the set on screen at the same moment
-// (the next camera angle, mounted a little early): the Dollar Tree ticker jumped back every third frame.
+// (the next camera angle, mounted a little early): one story's ticker jumped back every third frame.
 export const scrollTex = (base: THREE.Texture, at: number) => {
 	const t = useMemo(() => { const c = base.clone(); c.wrapS = THREE.RepeatWrapping; c.needsUpdate = true; return c; }, [base]);
 	t.offset.x = ((at % 1) + 1) % 1;
@@ -120,7 +120,7 @@ export const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: stri
 );
 export const SKY: Record<string, string> = {day: '#a9d3f0', dusk: '#f2a65a', night: '#141a33', evening: '#3a2a4a'};
 // warm: a room indoors. At night a room is lit by its own lamps, not the moon: it keeps nearly its day
-// light, warmer (night is what the windows show). Lit like outdoors, the Las Vegas episode's office at
+// light, warmer (night is what the windows show). Lit like outdoors, one episode's office at
 // night was a dark purple room with a black figure against the window.
 // Outdoors at night the cast stand under a lamp on the camera's side of the street (people: false where there are
 // none): by the moon alone every face was near black.
@@ -270,7 +270,7 @@ const Office: SetDef['C'] = ({o, t}) => (
 );
 
 // (a screen or sign the script gives no words stays blank or generic, never a claim: a repair that took a screen's
-// words out left 'Q3 RESULTS' behind the Carnival episode's spring 2020 meeting)
+// words out left 'Q3 RESULTS' behind one episode's spring 2020 meeting)
 const Boardroom: SetDef['C'] = ({o}) => (
 	<group>
 		<Bg c={'#161a28'} />

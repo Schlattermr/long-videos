@@ -792,7 +792,7 @@ def text_report(step: int = 3) -> dict:
                 boxes.setdefault(f, []).append([o.name, round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))])
             for cat, w in why:
                 bad.setdefault((o.name, cat), []).append((f, w))
-        # two texts on top of each other on screen ("Crude" written over "Delta" on the Delta episode's tank): both unreadable
+        # two texts on top of each other on screen (one written over the other on one episode's tank): both unreadable
         here = boxes.get(f, [])
         for x in range(len(here)):
             for y in range(x + 1, len(here)):
@@ -1235,7 +1235,7 @@ def drop_texts(names) -> None:
                 gone |= {part, *(ch.name for ch in bpy.data.objects[part].children_recursive)} if part in bpy.data.objects else set()
             continue
         # where the text is fully there: the frame where it is largest (one that pops in late has no size at the
-        # shot's middle, and its card was left behind empty: the Carnival rerun's '$65 FARE' and 'OCT' panels)
+        # shot's middle, and its card was left behind empty: one episode's price and month panels)
         def _pts(f):
             sc.frame_set(f)
             ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -1263,7 +1263,7 @@ def drop_texts(names) -> None:
                 cards.append(m)
                 continue
             # a bigger panel the text sat on (a screen, a board): flat, the text's middle over it, and no
-            # other text on it (the Carnival episode's padlock shot kept an empty grey panel)
+            # other text on it (one episode's padlock shot kept an empty grey panel)
             lo = Vector((min(v.x for v in q), min(v.y for v in q), min(v.z for v in q)))
             hi = Vector((max(v.x for v in q), max(v.y for v in q), max(v.z for v in q)))
             dims = sorted(hi - lo)

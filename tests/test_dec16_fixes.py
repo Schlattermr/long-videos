@@ -1,4 +1,4 @@
-"""Fixes after the Delta episode's reuse run of 2026-12-16."""
+"""Fixes after one episode's reuse run of 2026-12-16."""
 import wave
 
 import numpy as np
@@ -9,7 +9,7 @@ def _b(say, sec):
 
 
 def test_three_opening_lines_make_three_intro_shots():
-    """Delta's cold open (a 2 s fade, then lines of 5.7, 9.6 and 6.4 s) came out as one 24 s shot."""
+    """Acme's cold open (a 2 s fade, then lines of 5.7, 9.6 and 6.4 s) came out as one 24 s shot."""
     from longform.cinema import _intro_groups
     run = [_b("", 2), _b("a", 5.7), _b("b", 9.6), _b("c", 6.4)]
     assert [len(g) for g in _intro_groups(run, 3)] == [2, 1, 1]   # the silent fade goes with the hook
@@ -39,11 +39,11 @@ def test_an_arrows_sticky_keeps_its_words(tmp_path, monkeypatch):
     """"gasoline and diesel" became "gasoline, diesel" on the next line, and the sticky swapped and moved."""
     from longform import segments
     prev = {"kind": "flow", "title": "Swaps", "nodes": [
-        {"id": "plant", "label": "Trainer plant", "value": "", "at": 0},
-        {"id": "partners", "label": "BP and Phillips 66", "value": "", "at": 0}],
+        {"id": "plant", "label": "Harlow plant", "value": "", "at": 0},
+        {"id": "partners", "label": "BX and Halden 88", "value": "", "at": 0}],
         "links": [{"from": "plant", "to": "partners", "label": "gasoline and diesel", "amount": None, "at": 0}]}
     said = {(x["from"], x["to"]): x["label"] for x in prev["links"] if x.get("label")}
-    links = [{"from": "plant", "to": "partners", "label": "gasoline, diesel"}, {"from": "partners", "to": "delta", "label": "jet fuel"}]
+    links = [{"from": "plant", "to": "partners", "label": "gasoline, diesel"}, {"from": "partners", "to": "acme", "label": "jet fuel"}]
     for x in links:   # what diagram_data does on a flow building on the one before
         if (x["from"], x["to"]) in said:
             x["label"] = said[(x["from"], x["to"])]

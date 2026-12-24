@@ -343,8 +343,8 @@ const cutAt = (p: V2[], k: number): V2[] => {
 };
 // the props that sit on a table, a desk or a counter, not on the floor
 // A small table (a cafe or restaurant table, about a metre across, often round) is measured as its square: a prop
-// put by its corner hung off the round edge, and one put anywhere else could stand in its glasses or candle (the
-// Carnival episode's cash sat half off a table and in a wine glass). On one, a tabletop prop goes to the middle of
+// put by its corner hung off the round edge, and one put anywhere else could stand in its glasses or candle (one
+// episode's cash sat half off a table and in a wine glass). On one, a tabletop prop goes to the middle of
 // its front half, the side the camera sees and where a table's own things leave room.
 const onTable = (plan: Plan | undefined, pos: [number, number], type: string, used: Map<string, number>): [number, number] => {
 	if (!TABLETOP.has(type)) return pos;
@@ -664,8 +664,8 @@ const occlusion = (shot: ShotSpec, spots: Record<string, [number, number]>, thin
 	const c = shot.camera ?? {}, preset = c.preset ?? 'wide';
 	const set = SETS[shot.set] ?? SETS.office, g = (id: string) => groundAt(set, spots[id][0], spots[id][1]);
 	// the head and chest, and their sides (whichever way the person faces): a post crossing one shoulder or the
-	// side of the face missed the two centre points and stood across the subject for the whole shot (the Delta
-	// episode's airport window bar in front of Bastian)
+	// side of the face missed the two centre points and stood across the subject for the whole shot (one
+	// episode's window bar in front of the speaker)
 	const body = (id: string): V3[] => {
 		const [x, z] = spots[id], y = g(id);
 		return [[x, 1.45 + y, z], [x, 1.1 + y, z],
@@ -755,7 +755,7 @@ const paperRect = (where: string, p: PaperSpec): [number, number, number, number
 	return [x, y0, x + w, y0 + h];
 };
 // Where each set shows the story's own words (its sign, wall screen, ticker: centre, width, height), which a
-// paper mustn't cover either (the Delta episode's note sat over the trading floor's 'JET FUEL' screen)
+// paper mustn't cover either (one episode's note sat over the trading floor's screen)
 type Words = [V3, number, number][];
 const WORDS: Record<string, (o: SetOpts) => Words> = {
 	office: (o) => o.screen ? [[[4.45, 2.25, -3.3], 1.5, .95]] : [],
@@ -773,8 +773,8 @@ const WORDS: Record<string, (o: SetOpts) => Words> = {
 };
 const _pcam = new THREE.PerspectiveCamera(40, 16 / 9, .05, 200), _pv3 = new THREE.Vector3();
 // What a paper must not cover over its whole time on screen: the people and the story's props, as the camera
-// sees them (a sticky note put in a fixed corner sat on Bastian's head, and over the 'JET FUEL' sign, in the
-// Delta episode; on a figure's torso in earlier ones). Screen boxes, sampled across the paper's time.
+// sees them (a sticky note put in a fixed corner sat on the speaker's head, and over a sign the story needed, in one
+// episode; on a figure's torso in earlier ones). Screen boxes, sampled across the paper's time.
 // taken: where the papers already up at that time are; two never share a spot.
 type Taken = [number, number, number, number];
 const placePaper = (p: PaperSpec, shots: ShotSpec[], asked: string, taken: Taken[]): string => {
@@ -842,8 +842,8 @@ const layPapers = (all: PaperSpec[], shots: ShotSpec[]): Laid => {
 		const up = all.map((q, k) => ({q, l: out[k]})).filter(({q, l}) => l && end(q) + .3 > p.at);
 		const taken = up.filter(({q}) => end(q) > p.at + .5).map(({q, l}) => paperRect(l.where, q));
 		const where = p.type === 'title' ? first : placePaper(p, shots, first, taken);
-		// a paper in the same place as one still going out waits for it (the Carnival episode's '$0' tag came up
-		// under the fading 'Miami, Florida 2020' label), unless it would never be seen: both up till the same
+		// a paper in the same place as one still going out waits for it (one episode's '$0' tag came up
+		// under the fading place label), unless it would never be seen: both up till the same
 		// moment, the second one never came up at all
 		const at = Math.max(p.at, ...up.filter(({q, l}) => l.where === where && end(q) + .3 < end(p) - 1).map(({q}) => end(q) + .3));
 		out[i] = {where, at};
@@ -989,8 +989,8 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	// (and whatever this very frame's camera would be right up against)
 	const own: OccCfg[] = [...occFor(shot), {cams: [cam], targets: [], keep: occFor(shot)[0].keep, lens: shot.camera?.preset === 'detail' ? .15 : .55, keepProp: occFor(shot)[0].keepProp}];
 	// what is hidden because it blocks the camera is decided for every shot in this place together: hidden
-	// in one angle and back in the next, a cup on a desk seemed to pop in from nowhere at each cut (the Las
-	// Vegas episode's Desert Inn office). (People and the story's props are still judged shot by shot, and an
+	// in one angle and back in the next, a cup on a desk seemed to pop in from nowhere at each cut (one
+	// episode's office). (People and the story's props are still judged shot by shot, and an
 	// insert's close look, which clears everything in front of its prop, stays its own.)
 	const others = othersFor(shots, found);
 	// shallow focus on the shots that look at someone (or something): sharp on them, the room behind soft

@@ -1,4 +1,4 @@
-"""A picture built over several lines never changes what is already up: the Delta episode's flow lost and swapped cards
+"""A picture built over several lines never changes what is already up: one episode's flow lost and swapped cards
 (the visual repair rewrote one beat in the middle of the build), its circled card snapped back at a cut, and a figure
 added to a card already up appeared at the cut instead of counting up when said."""
 import json
@@ -24,8 +24,8 @@ def _ep(tmp_path, shots):
     return ep, {"beats": beats, "start": 0.0, "frames": round(t0 * 30)}
 
 
-FLOW1 = {"kind": "flow", "title": "Where the fuel goes", "nodes": [{"id": "plant", "label": "Monroe refinery"},
-                                                                     {"id": "bill", "label": "Delta's fuel bill"}],
+FLOW1 = {"kind": "flow", "title": "Where the fuel goes", "nodes": [{"id": "plant", "label": "Harlow refinery"},
+                                                                     {"id": "bill", "label": "Acme's fuel bill"}],
          "links": [{"from": "plant", "to": "bill"}], "highlight": "bill"}
 
 
@@ -61,6 +61,6 @@ def test_a_repair_in_the_middle_of_a_build_keeps_every_card_and_the_title(tmp_pa
 
 
 def test_a_web_card_keeps_the_name_it_was_placed_with():
-    shot = {"nodes": [{"id": "ed", "label": "Ed Bastian, CEO"}], "links": [], "center": "ed"}
-    segments.same_ids(shot, [{"id": "ed", "label": "Ed Bastian"}])
-    assert shot["nodes"][0]["label"] == "Ed Bastian"
+    shot = {"nodes": [{"id": "al", "label": "Al Rivers, CEO"}], "links": [], "center": "al"}
+    segments.same_ids(shot, [{"id": "al", "label": "Al Rivers"}])
+    assert shot["nodes"][0]["label"] == "Al Rivers"

@@ -475,12 +475,12 @@ def tighten(take: Path, words: list, max_pause: float = MAX_PAUSE) -> tuple:
 
 def _onsets(wav: Path, starts: list, back: float = 0.5, floor_db: float = -48.0, pause: float = 0.12, words: list = ()) -> list:
     """Each beat's cut moved back to where its first word really starts. ElevenLabs' character times
-    can run late (in the Las Vegas episode "So" was timed 0.3 s after its "S" began), and a cut at that
+    can run late (in one episode "So" was timed 0.3 s after its "S" began), and a cut at that
     time left the start of the word on the end of the beat before: "so-o", with a gap in the middle.
     From the aligned time, look back (at most `back` seconds) for the pause before the word: the latest quiet
     stretch of at least `pause` seconds, else the longest quiet stretch there is; the cut goes where it ends.
     (Stopping at the first quiet moment cut "Still" between its "s" and its "t": the "s" stayed on the end
-    of the line before, and the Delta episode said "s... still".) A start already in a pause stays where it is. words: the take's words and their times: the look back stops at the
+    of the line before, and one episode said "s... still".) A start already in a pause stays where it is. words: the take's words and their times: the look back stops at the
     word before, whose own pause is not this beat's (a short last word run into the next beat was cut off with it)."""
     import wave
 

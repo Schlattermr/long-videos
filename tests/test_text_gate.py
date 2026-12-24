@@ -1,5 +1,5 @@
 """The hard text gate of the 3D shots: a text too close in tone to what is behind it is measured in the rendered
-frames, not left to a look at a contact sheet (the Delta episode aired "$11 billion" half behind a projector lens and
+frames, not left to a look at a contact sheet (one episode aired "$11 billion" half behind a projector lens and
 a pale serif line lost in its own light beam)."""
 import json
 import shutil

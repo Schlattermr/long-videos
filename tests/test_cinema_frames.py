@@ -1,6 +1,6 @@
 """The cinema splice counts a video's frames with ffprobe. A video with side data (Remotion's scenes carry an ICC
 profile, which newer ffmpeg keeps through the splice) prints the count as "307,": that has to read as 307, not as a
-failed splice that throws the shot away (the AMC episode lost 2 of its 8 shots this way).
+failed splice that throws the shot away (one episode lost 2 of its 8 shots this way).
 
     python -m unittest discover -s tests
 """

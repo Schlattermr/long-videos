@@ -76,7 +76,7 @@ def test_vary_scene_is_seeded():
 
 
 def test_overused_title_words():
-    titles = ["Why Starbucks Actually Won", "Actually, Nobody Knew", "How Ikea Makes It Cheap", "Zara Makes Fast Fashion"]
+    titles = ["Why Acme Actually Won", "Actually, Nobody Knew", "How Ikea Makes It Cheap", "Zara Makes Fast Fashion"]
     assert "actually" in variety.overused_title_words(titles)
 
 
@@ -317,12 +317,12 @@ def test_a_redo_replaces_its_episode_in_the_history(tmp_path, monkeypatch):
     monkeypatch.setattr(m.looks, "look_for", lambda slug, sc: {"name": "paper"})
     monkeypatch.setattr(m.fingerprint, "of", lambda sc: {"choices": {}})
     monkeypatch.setattr(m.cinema, "remember", lambda ep: None)
-    old = [{"slug": "a", "title": "Delta"}, {"slug": "b", "title": "Delta"}, {"slug": "c", "title": "Carnival"}]
+    old = [{"slug": "a", "title": "Acme"}, {"slug": "b", "title": "Acme"}, {"slug": "c", "title": "Northmarket"}]
     (tmp_path / "episodes.json").write_text(js.dumps(old))
     ep = episode.Episode("d")
     ep.save("script.json", {"chapters": []})
     ep.save("timeline.json", [])
-    m.record(ep, {"title": "Carnival", "seconds": 1})
+    m.record(ep, {"title": "Northmarket", "seconds": 1})
     assert [e["slug"] for e in js.loads((tmp_path / "episodes.json").read_text())] == ["b", "d"]
 
 

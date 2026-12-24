@@ -765,7 +765,7 @@ function buildChart(b, i) {
   const svg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
   const X0 = SX + 170, X1 = SX + SW - 90, Y0 = SY + 84, Y1 = SY + SH - 90;
   // the scale: round steps, with zero on it (a chart with losses ran -125, 75, 275 and drew each bar up from
-  // the lowest value, so the Delta episode's worst year, a $125M loss, had no bar at all)
+  // the lowest value, so one episode's worst year, a $125M loss, had no bar at all)
   const vals = pts.map(p => +p.value), lo0 = Math.min(0, ...vals), step = nice((Math.max(0, ...vals) - lo0) / 4 || 1);
   let lo = Math.floor(lo0 / step + 1e-9) * step;
   const hiV = Math.max(step, Math.ceil(Math.max(0, ...vals) / step) * step);
@@ -889,13 +889,13 @@ function buildChart(b, i) {
   // notes pinned to points, with a hand-drawn arrow; the point that matters circled
   const nsvg = svgEl("svg", { width: W, height: H, style: "position:absolute;left:0;top:0;overflow:visible" }, view);
   // going on to the next line of the same chart, this line's notes and ring are wiped off before the cut,
-  // not at it (the Delta episode's 'the best year yet' note and its ring blinked out in one frame)
+  // not at it (one episode's 'the best year yet' note and its ring blinked out in one frame)
   const nb = DATA.beats[i + 1], leave = nb && nb.cut && nb.kind === b.kind ? b.end - .45 : Infinity;
   const fadeOff = (e, svgAttr) => UPDATES.push(t => { if (t <= leave) return; const k = 1 - ease(clamp((t - leave) / .35));
     if (svgAttr) e.setAttribute("opacity", k); else e.style.opacity = (+e.style.opacity || 0) * k; });
   // what a note mustn't cover: the line, the points, the values, the labels, the scale, the ring, other notes
   const bwB = Math.min(150, (X1 - X0) / pts.length * .62);
-  // (and the axis line itself: the Delta episode's 'one cent' note sat on it, between two years)
+  // (and the axis line itself: one episode's 'one cent' note sat on it, between two years)
   const solid = [...vr.filter(Boolean), ...xr.filter(Boolean), { x: SX, y: Y0 - 40, w: X0 - SX, h: Y1 - Y0 + 80 }, { x: X0 - 20, y: Y1 - 24, w: X1 - X0 + 40, h: 48 },
     ...[SX + 40, SX + SW - 40].map(qx => ({ x: qx - 30, y: SY - 34, w: 60, h: 64 }))];   // (and the sheet's two pushpins)
   // (a bar and its value: up from the zero line for a gain, down from it for a loss; the paper past its end is free)
@@ -1425,7 +1425,7 @@ function buildSheet(b, i) {
   });
   // the camera keeps column B (the numbers, and the ring round the answer) in frame however far it pushes in
   // (pushed in past the sheet's width, the row numbers and the start of column A went off the left edge, and the
-  // answer's ring off the right: the Carnival episode). The ring and the highlight carry the answer instead.
+  // answer's ring off the right: one episode). The ring and the highlight carry the answer instead.
   // (and seven or eight rows whole from the formula bar to the last one, which came on below the frame)
   const ZF = Math.min(W / ((SW + 120) * 1.14), (H - top) / (156 + all.length * RH + 50) / 1.075);
   const aimX = z => Math.max(SX + SW / 2, SX + SW + 70 - (W / 2 / (z * 1.14) - 16));

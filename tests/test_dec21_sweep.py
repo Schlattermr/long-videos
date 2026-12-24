@@ -90,8 +90,8 @@ def test_chart_points_are_in_the_unit_the_chart_shows():
 
 @pytest.mark.parametrize("unit, want", [("USD billions", 20.8e9), ("$B", 20.8e9), ("US$ mn", 20.8e6), ("% of sales", 20.8), ("ships", 20.8)])
 def test_a_research_series_keeps_its_units(unit, want):
-    se = {"name": "Carnival annual revenue", "unit": unit, "points": [["2019", 20.8], ["2020", 5.6], ["2021", 1.9]]}
-    g = shots.as_graphic({"say": "Carnival annual revenue fell to 5.6"}, {"series": [se]}, set())
+    se = {"name": "Acme annual revenue", "unit": unit, "points": [["2019", 20.8], ["2020", 5.6], ["2021", 1.9]]}
+    g = shots.as_graphic({"say": "Acme annual revenue fell to 5.6"}, {"series": [se]}, set())
     assert g["points"][0]["value"] == pytest.approx(want)
 
 

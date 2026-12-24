@@ -2,7 +2,7 @@ from longform.segments import _drop_missing_photos
 
 
 def test_a_missing_photos_caption_and_its_stamp_go_and_strike_targets_shift():
-    items = [{"type": "note", "text": "Adam Aron", "_no_photo": True},
+    items = [{"type": "note", "text": "Pat Lane", "_no_photo": True},
              {"type": "stamp", "text": "CEO"},
              {"type": "number", "value": 5},
              {"type": "note", "text": "a lot"},

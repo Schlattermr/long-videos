@@ -100,7 +100,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
   camera preset: wide, medium (subject), close (subject), two_shot (subject + other), over_shoulder (subject seen over
     other's shoulder), low (subject), high; move: push (default), pull, pan_left, pan_right, orbit, crane_up, crane_down, still
   OVERLAY (paper over the 3D): {"type": "label", "text": "Dallas, Texas — 2000", "place": "bottom_left"}
-    | {"type": "tag", "value": 50000000, "prefix": "$", "text": "Netflix's asking price", "place": "top"}
+    | {"type": "tag", "value": 50000000, "prefix": "$", "text": "The asking price", "place": "top"}
     | {"type": "counter", "from": 9094, "value": 1, "text": "stores left"} | {"type": "stamp", "text": "REJECTED"}
     | {"type": "sticky", "text": "a real quote, word for word", "by": "who said it"}
     | {"type": "checklist", "text": "optional title", "items": [{"text": "...", "on": "word", "mark": "tick" | "cross"}]}
@@ -136,11 +136,11 @@ FLOW (money-flow diagram, full screen; boxes appear and arrows draw between them
   ship, truck, card, cash, box, ticket, globe, chart, tv, cart, investor, oil, ad, app. Amounts from the fact sheet.
   Several flow beats in a row can build the picture up (the same boxes, one more arrow each beat). In a build a
   box keeps exactly the same id and label in every beat (a new figure goes in its "value"): a box renamed or
-  reworded ("BP and Phillips 66" then "BP, Phillips 66") vanishes and comes back. Keep the same title too.
+  reworded ("Smith and Jones" then "Smith, Jones") vanishes and comes back. Keep the same title too.
 MAP (animated world map, full screen; the camera flies to what the beat names, pins drop, routes draw as arcs):
   {"kind": "map", "title": "optional caption",
-   "places": [{"name": "Orlando", "in": "Florida", "label": "Walt Disney World", "value": "$1.1B a year", "on": "word"}],
-   "routes": [{"from": "Orlando", "to": "Paris", "label": "the plan", "on": "word"}],
+   "places": [{"name": "Portland", "in": "Oregon", "label": "the first factory", "value": "$1.1B a year", "on": "word"}],
+   "routes": [{"from": "Portland", "to": "Paris", "label": "the plan", "on": "word"}],
    "countries": [{"name": "France", "label": "optional", "on": "word"}]}
   1-6 places: real cities and towns, or a US state as a whole ("in": their country or state when the name is common;
   "Georgia" is the country unless "in" is "USA"); a site that isn't a
@@ -156,7 +156,7 @@ TIMELINE (index cards pinned along a strip of tape; the camera tracks along it a
   2-8 events in date order, text of 2-8 words. Dates and events from the fact sheet. Consecutive timeline beats can
   add the next cards to the same strip.
 CHART (a line or bar chart drawn in marker on graph paper):
-  {"kind": "chart", "title": "Blockbuster stores", "style": "line" | "bars", "prefix": "$", "suffix": "B",
+  {"kind": "chart", "title": "Stores open", "style": "line" | "bars", "prefix": "$", "suffix": "B",
    "points": [{"label": "1985", "value": 1, "on": "word"}, {"label": "2004", "value": 9094}],
    "notes": [{"point": "2004", "text": "the peak", "on": "word"}], "highlight": "2004"}
   2-16 points for a line (2-8 bars), plain numbers in one unit (prefix/suffix say what it is). Every number from the
@@ -209,12 +209,12 @@ HEADLINES (real headlines from the sources pinned up one over another):
   2-6 items; only headlines that really ran (from the fact sheet's sources), word for word, with the real outlet, at most
   110 characters each (a longer one is cut short).
 FINEPRINT (a page of small print; a magnifying glass finds the one clause that matters and the camera goes in on it):
-  {"kind": "fineprint", "heading": "Kroger Plus Card Terms", "source": "Kroger privacy policy, 2024",
+  {"kind": "fineprint", "heading": "FreshMart Plus Card Terms", "source": "FreshMart privacy policy, 2024",
    "lines": [{"text": "the sentence before it, optional"}, {"text": "the clause, word for word", "clause": true, "on": "word"}]}
   1-8 lines of at most 220 characters, quoted word for word from the real document in the fact sheet (the rest of the page is shown as
   unreadable grey). Exactly one line is the clause.
 VERSUS (two sides: the claim against the record, points landing in turn, a verdict stamped between them):
-  {"kind": "versus", "title": "optional", "left": "What Kroger says", "right": "What the filings show",
+  {"kind": "versus", "title": "optional", "left": "What FreshMart says", "right": "What the filings show",
    "points": [{"side": "left", "text": "3-10 words", "on": "word"}, {"side": "right", "text": "..."}],
    "verdict": {"text": "BOTH TRUE", "on": "word"}}
   2-4 points a side; both sides from the fact sheet; the verdict 1-3 words and fair.
@@ -421,7 +421,7 @@ def pick_topic(ep: Episode, hint: str = "") -> dict:
              "a fresh angle on a famous story (a comeback, the part nobody tells), enough documented facts and "
              "free-licensed photos to fill the episode. Avoid: obscure companies or scandals few people have heard of, "
              "narrow industries with no everyday link, and straight retellings of collapses that have been covered many "
-             "times (Blockbuster, Enron, WeWork). Avoid: giving financial, legal or medical advice; living private "
+             "times (Kodak, Enron, WeWork). Avoid: giving financial, legal or medical advice; living private "
              "individuals; anything that is mainly about violence or death.\n"
              "Favour stories with one big, easy-to-picture number (money, stores, people, a short time span); the "
              "title will be built around it.\n"
@@ -608,7 +608,7 @@ EDIT = ('- Editing instructions: give a beat an "edit" when the cut matters: {"t
         'cuts out under this beat: a shock or a sober fact) | "swell" (the music lifts: a triumph or a reveal), '
         '"pause": 0.6 (seconds of silence after this beat, to let a line land; use rarely)}.\n')
 EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence length, land key facts in short "
-       "sentences ('Blockbuster said no.'), use contrast and the occasional real question, and put commas and "
+       "sentences ('The bank said no.'), use contrast and the occasional real question, and put commas and "
        "full stops where a narrator would breathe or pause for effect. No dashes, no parentheses, no abbreviations.\n"
        "- Spell numbers the way a narrator says them ('five point nine billion dollars').\n"
        + PLAIN +
@@ -796,7 +796,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
             raise RuntimeError(f"chapter {ci} came back with no narration")   # never an episode with a chapter missing
         if ci == 0:
             # The intro's shape is what keeps a viewer past the first seconds, and the writer doesn't always keep
-            # to it (the Dollar Tree intro grew a fourth, framing line): checked here, rewritten once if broken.
+            # to it (one intro grew a fourth, framing line): checked here, rewritten once if broken.
             faults = intro_faults(ch["beats"])
             if faults:
                 print(f"  intro: {'; '.join(faults)}; writing it again", flush=True)

@@ -180,7 +180,7 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
                 break
     # the cuts: the starts of words after a clause break, spaced 2-3.5 s apart. With one person on screen
     # every angle shows the same figure from the front, so the cuts come less often (3.2-5 s): cut every
-    # 2-3.5 s, the Las Vegas episode's Desert Inn office looked like the same shot repeating.
+    # 2-3.5 s, one episode's office looked like the same shot repeating.
     solo = len({a["id"] for a in actors}) <= 1
     lo, hi, aim, tail = (3.2, 5.0, 4.0, 2.4) if solo else (2.0, 3.6, 2.8, 1.8)
     cuts = []
@@ -615,7 +615,7 @@ MAX_WAIT = 2.5     # and the next never waits longer than this after the one bef
 
 def _no_long_waits(pieces: list, key: str, start: float) -> None:
     """A piece timed to a word late in the line left the screen empty, or one small note on a bare board,
-    for seconds (the Las Vegas episode: a graphic's title alone over the felt for 3 s; "2024 race: ticket
+    for seconds (one episode: a graphic's title alone over the felt for 3 s; "2024 race: ticket
     sales lag" alone for 7 s before its number came). Pieces come earlier where they would wait longer than
     that, in the order they were going to come; one that is already early enough keeps its word."""
     prev = None
@@ -884,16 +884,16 @@ def label_key(label) -> str:
 
 
 def same_label(a, b) -> bool:
-    """The same card written two ways ("BP and Phillips 66" then "BP, Phillips 66"): not a new card."""
+    """The same card written two ways ("Smith and Jones" then "Smith, Jones"): not a new card."""
     ka, kb = label_key(a), label_key(b)
     return bool(ka) and (ka == kb or (min(len(ka), len(kb)) >= 6 and difflib.SequenceMatcher(None, ka, kb).ratio() >= 0.88))
 
 
 def same_ids(shot: dict, before: list):
     """A card, once on the board, never changes: a card under an id already there keeps the label it was placed
-    with, whatever this beat calls it ("Lower fuel bill" became "Delta's fuel bill" under the same id, and the card
-    swapped in place); and a card written another way under a new id ("fd" then "family_dollar"; "BP and Phillips 66"
-    then "BP, Phillips 66") is the card already there. A new figure still goes on it (its value). Otherwise the card
+    with, whatever this beat calls it ("Lower fuel bill" became "Acme's fuel bill" under the same id, and the card
+    swapped in place); and a card written another way under a new id ("vb" then "value_barn"; "Smith and Jones"
+    then "Smith, Jones") is the card already there. A new figure still goes on it (its value). Otherwise the card
     fades out and back in, or the flow is drawn again from scratch over itself. Links follow. Changes shot in place."""
     olds = [n for n in before if str(n.get("label", "")).strip()]
     taken = {n.get("id") for n in shot.get("nodes") or []}
@@ -1357,8 +1357,8 @@ def _heading_key(text: str) -> str:
 
 
 def same_receipt(prev: dict, b: dict) -> bool:
-    """Whether a receipt beat goes on with the one before: the same heading, near enough ('$100 of Carnival sales,
-    2025' then '$100 of Carnival sales' printed the receipt again from the top), or a line already printed on it."""
+    """Whether a receipt beat goes on with the one before: the same heading, near enough ('$100 of Acme sales,
+    2025' then '$100 of Acme sales' printed the receipt again from the top), or a line already printed on it."""
     a, z = _heading_key(prev.get("heading")), _heading_key(b.get("heading"))
     if a == z or (a and z and (a.startswith(z) or z.startswith(a))):
         return True
@@ -1602,7 +1602,7 @@ def _span(lons: list) -> float:
 
 def map_centre(beats: list) -> float:
     """The map's centre longitude: one where no map beat's places (and so its routes) are split
-    across the map's edge (Orlando to Paris and Tokyo to Los Angeles both fit with the middle in
+    across the map's edge (Boston to Paris and Tokyo to Los Angeles both fit with the middle in
     the Pacific), and, among those, the one that keeps them nearest the middle. 0 with no maps."""
     beats = [b for b in beats if b]
     if not beats:

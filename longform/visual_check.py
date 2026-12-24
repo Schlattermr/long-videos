@@ -353,7 +353,7 @@ def _find(sc: dict, bid: str):
     return None, None
 
 
-# What a picture that builds over several beats is made of: a repair may not touch it (the Delta episode's repairs
+# What a picture that builds over several beats is made of: a repair may not touch it (one episode's repairs
 # rewrote cards in the middle of a build, so a card swapped or vanished at the next line)
 BUILT = {"flow": "nodes", "web": "nodes", "chart": "points", "stack": "stacks", "timeline": "events", "document": "lines",
          "map": "places", "sheet": "rows", "split": "items", "versus": "points", "headlines": "items", "blueprint": "zones"}
@@ -437,7 +437,7 @@ def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
         media.pop(k)
     items = []
     raw = [x for x in new.get("items") or [] if isinstance(x, dict)]
-    # beside something else to look at, a photo with no picture goes (as on a first render: the Las Vegas
+    # beside something else to look at, a photo with no picture goes (as on a first render: one
     # episode's repaired board wrote "the guest" alone, where a hotel guest's photo should have been)
     others = any(x.get("type") not in ("photo", *segments.NOTE_LIKE) for x in raw)
     for it in raw:
@@ -546,7 +546,7 @@ def _within_budget(ep: Episode, todo: list, seconds: float, rank: dict | None = 
     a segment already being rendered for another beat costs nothing more. (Undoing a repair costs
     nothing: segments.render_all keeps every version it renders.)
     A 3D scene takes about a minute to render per second of video, so one with only a minor problem
-    (rank 1) is never rendered again: in the Las Vegas episode that made one machine 20 minutes late, and two
+    (rank 1) is never rendered again: in one episode that made one machine 20 minutes late, and two
     re-renders of another scene took 26 minutes, each for a note like "the framing is tight"."""
     segs = segments.plan_segments(ep)
     seg_of = {bid: k for k, sg in enumerate(segs) for bid, _, _ in sg["beats"]}

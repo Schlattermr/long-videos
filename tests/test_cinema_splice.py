@@ -1,5 +1,5 @@
 """A 3D shot laid over its beats covers every frame from its first to its last and then holds, with no frame of the
-graphic underneath showing between (the Delta refinery episode: a shot placed between two frames left one frame of the
+graphic underneath showing between (one episode: a shot placed between two frames left one frame of the
 chart it replaced flashing before the shot's held last frame came back, after nearly every shot)."""
 import shutil
 import subprocess
@@ -65,26 +65,26 @@ def test_a_shot_that_ends_with_its_segment_is_not_held(tmp_path, monkeypatch):
 
 
 def test_a_card_written_another_way_stays_the_same_card():
-    """The Delta episode's swap flow: "BP and Phillips 66" became "BP, Phillips 66" and "gasoline and diesel" became
+    """One episode's swap flow: "BX and Halden 88" became "BX, Halden 88" and "gasoline and diesel" became
     "gasoline, diesel" in the next beat, and the cards faded out and back in."""
-    before = [{"id": "bp", "label": "BP and Phillips 66"}, {"id": "plant", "label": "Trainer plant"},
-              {"id": "delta", "label": "Delta"}]
-    shot = {"nodes": [{"id": "plant", "label": "Trainer plant"}, {"id": "bp66", "label": "BP, Phillips 66"},
-                      {"id": "delta", "label": "Delta", "value": "about 80%"}, {"id": "x", "label": "Delta's fuel bill"}],
-            "links": [{"from": "plant", "to": "bp66"}, {"from": "bp66", "to": "delta"}]}
+    before = [{"id": "bx", "label": "BX and Halden 88"}, {"id": "plant", "label": "Harlow plant"},
+              {"id": "acme", "label": "Acme"}]
+    shot = {"nodes": [{"id": "plant", "label": "Harlow plant"}, {"id": "bx88", "label": "BX, Halden 88"},
+                      {"id": "acme", "label": "Acme", "value": "about 80%"}, {"id": "x", "label": "Acme's fuel bill"}],
+            "links": [{"from": "plant", "to": "bx88"}, {"from": "bx88", "to": "acme"}]}
     segments.same_ids(shot, before)
     assert [(n["id"], n["label"]) for n in shot["nodes"]] == [
-        ("plant", "Trainer plant"), ("bp", "BP and Phillips 66"), ("delta", "Delta"), ("x", "Delta's fuel bill")]
+        ("plant", "Harlow plant"), ("bx", "BX and Halden 88"), ("acme", "Acme"), ("x", "Acme's fuel bill")]
     # a card already placed keeps its label, whatever a later beat calls it (its figure may still come)
-    again = {"nodes": [{"id": "delta", "label": "Delta's fuel bill", "value": "23c off a gallon"}], "links": []}
+    again = {"nodes": [{"id": "acme", "label": "Acme's fuel bill", "value": "23c off a gallon"}], "links": []}
     segments.same_ids(again, before)
-    assert again["nodes"] == [{"id": "delta", "label": "Delta", "value": "23c off a gallon"}]
-    assert shot["links"] == [{"from": "plant", "to": "bp"}, {"from": "bp", "to": "delta"}]
+    assert again["nodes"] == [{"id": "acme", "label": "Acme", "value": "23c off a gallon"}]
+    assert shot["links"] == [{"from": "plant", "to": "bx"}, {"from": "bx", "to": "acme"}]
 
 
 def test_different_cards_are_not_merged():
-    assert not segments.same_label("Lower fuel bill", "Delta's fuel bill")
-    assert not segments.same_label("Trainer plant", "Trainer refinery")
+    assert not segments.same_label("Lower fuel bill", "Acme's fuel bill")
+    assert not segments.same_label("Harlow plant", "Harlow refinery")
     assert segments.same_label("Gasoline & diesel", "gasoline, diesel")
 
 
@@ -125,7 +125,7 @@ def test_the_intro_is_three_shots_one_per_line_from_the_first_frame(tmp_path, mo
     monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"shots": [
         {"title": f"View {k}", "brief": "the refinery", "move": "crane up"} for k in range(3)]})
     title = {"kind": "board", "items": [{"type": "title", "title": "T"}]}
-    ep = _ep_with(tmp_path, [(0, "", {"kind": "scene"}, 1.2), (0, "Delta owns a refinery.", {"kind": "board"}, 5),
+    ep = _ep_with(tmp_path, [(0, "", {"kind": "scene"}, 1.2), (0, "Acme owns a refinery.", {"kind": "board"}, 5),
                              (0, "It made $1.4 billion.", {"kind": "board"}, 6), (0, "So how?", {"kind": "board"}, 4),
                              (0, "", title, 3), (1, "Chapter one starts.", {"kind": "board"}, 5)])
     (tmp_path / "script.json").write_text('{"title": "T"}')
@@ -134,7 +134,7 @@ def test_the_intro_is_three_shots_one_per_line_from_the_first_frame(tmp_path, mo
     assert [s["id"] for s in shots] == ["intro1", "intro2", "intro3"]
     assert [s["beats"] for s in shots] == [["b0", "b1"], ["b2"], ["b3"]]
     assert shots[0]["start"] == 0 and shots[0]["frames"] == round(1.2 * FPS) + 5 * FPS
-    assert [s["say"] for s in shots] == ["Delta owns a refinery.", "It made $1.4 billion.", "So how?"]
+    assert [s["say"] for s in shots] == ["Acme owns a refinery.", "It made $1.4 billion.", "So how?"]
     assert not any(b["ok"] for b in cinema._eligible(ep, intro=True) if b["chapter"] == 0)
 
 

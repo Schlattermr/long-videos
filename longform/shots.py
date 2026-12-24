@@ -723,7 +723,7 @@ def _fix_map(shot: dict, notes: list) -> dict:
                 place[key] = p[key]
         names.add(name.lower())
         same = next((q for q in places if (q["lat"], q["lon"]) == (place["lat"], place["lon"])), None)
-        if same:   # "Disneyland Paris" near Paris lands on Paris's pin: one pin, named for the more specific place
+        if same:   # "Paris Orly" near Paris lands on Paris's pin: one pin, named for the more specific place
             notes.append(f"map: {name!r} and {same['name']!r} are the same spot, one pin")
             alias[name.lower()] = same["name"]
             if p.get("near") and not geo.place(name, _short(p.get("in") or p.get("country"), 60)):

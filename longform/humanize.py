@@ -33,7 +33,7 @@ synthetic narrator. Apply the humanizer skill below in embedded mode, with these
 - It is spoken narration for the ear, in the voice of a calm, sharp storyteller. Keep it a story.
 - Keep every fact, name, number, date and quote exactly. Numbers are spelled the way a narrator says them
   ("five point nine billion dollars"): keep them spelled out, and don't change any number.
-- A short sentence that states a new fact ("Blockbuster said no.") is fine; cut only closers and fragments
+- A short sentence that states a new fact ("The bank said no.") is fine; cut only closers and fragments
   that repeat or announce.
 - Plain words for a general audience: swap business jargon for everyday words ("sales" for "revenue",
   "what it kept" for "net earnings", "the year" for "fiscal year"), keeping any term the line explains, and

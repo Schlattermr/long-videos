@@ -1,9 +1,9 @@
 import json
 import pytest
-"""Fixes from the Las Vegas episode's review: no long empty waits on boards and graphics, no stand-in caption for a
+"""Fixes from one episode's review: no long empty waits on boards and graphics, no stand-in caption for a
 missing photo after a repair, and a picture with nothing in it caught by its edges.
 
-    python -m pytest tests/test_vegas_fixes.py
+    python -m pytest tests/test_boards_and_text_fixes.py
 """
 import os
 import tempfile
@@ -213,20 +213,20 @@ def test_splice_cuts_straight_from_the_shot_to_the_next_beat(tmp_path, monkeypat
 
 def test_flow_cards_keep_their_figure_and_id():
     from longform import segments
-    before = [{"id": "fd", "label": "Family Dollar"}, {"id": "buyer", "label": "1959 Holdings"}]
-    shot = {"nodes": [{"id": "family_dollar", "label": "Family Dollar"}, {"id": "dt", "label": "Dollar Tree"}],
-            "links": [{"from": "family_dollar", "to": "dt"}], "highlight": "family_dollar"}
+    before = [{"id": "vb", "label": "Value Barn"}, {"id": "buyer", "label": "1948 Holdings"}]
+    shot = {"nodes": [{"id": "value_barn", "label": "Value Barn"}, {"id": "pm", "label": "Penny Market"}],
+            "links": [{"from": "value_barn", "to": "pm"}], "highlight": "value_barn"}
     segments.same_ids(shot, before)
-    assert [n["id"] for n in shot["nodes"]] == ["fd", "dt"]
-    assert shot["links"] == [{"from": "fd", "to": "dt"}] and shot["highlight"] == "fd"
+    assert [n["id"] for n in shot["nodes"]] == ["vb", "pm"]
+    assert shot["links"] == [{"from": "vb", "to": "pm"}] and shot["highlight"] == "vb"
 
 
 def test_text_faults_spelling_figures_and_glyphs():
     from longform import cinema
-    allowed = cinema.allowed_words(["Dollar Tree sold Family Dollar to Brigade and Macellum for $1,007.5M in 2025.",
+    allowed = cinema.allowed_words(["Penny Market sold Value Barn to Harbor and Meridian for $2,015.5M in 2025.",
                                     "Goodwill was written down thirty times over."])
-    ok = [{"body": "Goodwill x30", "font": "Anton-Regular.ttf"}, {"body": "$1,007.5M", "font": "Anton-Regular.ttf"},
-          {"body": "Macellum, 2025", "font": "Inter-Variable.ttf"}, {"body": "Private owners since July", "font": "Inter-Variable.ttf"}]
+    ok = [{"body": "Goodwill x30", "font": "Anton-Regular.ttf"}, {"body": "$2,015.5M", "font": "Anton-Regular.ttf"},
+          {"body": "Meridian, 2025", "font": "Inter-Variable.ttf"}, {"body": "Private owners since July", "font": "Inter-Variable.ttf"}]
     assert cinema.text_faults(ok, allowed) == []
     bad = cinema.text_faults([{"body": "Goodwil", "font": "Anton-Regular.ttf"},
                               {"body": "$2.4B lost", "font": "Anton-Regular.ttf"},
@@ -309,7 +309,7 @@ def test_floorplan_is_current():
 def test_intro_shape_is_checked():
     from longform.write import intro_faults, trim_intro
     board = lambda *t: {"kind": "board", "items": [{"type": x} for x in t]}
-    good = [{"say": "Dollar Tree makes a fortune selling nothing over a dollar.", "shot": board("number")},
+    good = [{"say": "Penny Market makes a fortune selling nothing over a dollar.", "shot": board("number")},
             {"say": "But the strangest part is who pays for it.", "shot": board("note")},
             {"say": "So how does a dollar store get rich?", "shot": board("note")},
             {"say": "", "hold": 3.5, "shot": board("title")}]

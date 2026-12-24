@@ -1,4 +1,4 @@
-"""Fixes from the Starbucks episode's review: the spokesperson at the podium, clean seams in the narration, a
+"""Fixes from one episode's review: the spokesperson at the podium, clean seams in the narration, a
 closing line that sounds like the end, cards on text-only boards, and flow cards that stay.
 
     python -m unittest discover -s tests
@@ -88,7 +88,7 @@ class Closing(unittest.TestCase):
 
 
 class SparseBoards(unittest.TestCase):
-    say = "Starbucks has a word for that money, breakage. It is the part of a balance that never gets spent."
+    say = "Acme has a word for that money, breakage. It is the part of a balance that never gets spent."
 
     def test_lone_note_becomes_a_card(self):
         out = segments._enrich_sparse([{"type": "note", "text": "breakage", "at": 3.0}], self.say, 2.0)
@@ -202,7 +202,7 @@ class NarrationCut(unittest.TestCase):
 
 
 class CinemaReview(unittest.TestCase):
-    """The reviewer never approved a shot in the AMC run (5 rounds of edits each), and the outro rule would have dropped it."""
+    """The reviewer never approved a shot in one run (5 rounds of edits each), and the outro rule would have dropped it."""
 
     def run_shot(self, replies, sid="s01", tests_ok=True):
         from unittest import mock
