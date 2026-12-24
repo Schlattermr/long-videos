@@ -111,14 +111,18 @@ def test_words_written_on_the_board_can_be_read_on_every_look():
     from longform import looks
     lum = lambda c: sum(w * (v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4) for w, v in zip((.2126, .7152, .0722), (x / 255 for x in c)))   # noqa: E731
     html = (SCENES / "diagram.html").read_text()
-    inked = json.loads(html.split("const PEN = ")[1].split(".includes")[0])
+    inked = json.loads(html.split("PALEMARK = ")[1].split(".includes")[0])
     for name, look in looks.LOOKS.items():
         ink, st = looks.SURFACE_INK[look["board"]], looks.style(look)
         pen = ink if look["board"] in inked else st.get("accent_dark") if int(ink[1:3], 16) > 128 else st.get("accent")
         with Image.open(SCENES / "assets" / f"{look['board']}.jpg") as im:
             a, b = lum(im.convert("RGB").resize((1, 1)).getpixel((0, 0))), lum([int(pen[i:i + 2], 16) for i in (1, 3, 5)])
         assert (max(a, b) + .05) / (min(a, b) + .05) > 3, name
+        if look["board"] in inked:   # arrows and rings there: the same darker shade as on the boards
+            b = lum([int(st["accent"][i:i + 2], 16) * .55 for i in (1, 3, 5)])
+            assert (max(a, b) + .05) / (min(a, b) + .05) > 3, name
     assert html.count("color:${PEN}") == 2
+    assert "* .55).toString" in html and "* .55).toString" in (SCENES / "board.html").read_text()   # one shade on both
 
 
 # ---- runs of beats

@@ -91,7 +91,7 @@ h = kit.empty("page"); h.rotation_euler = (0, 0, .26)
 for i, t in enumerate(["INVOICE FOR THE MONTH", "TOTAL DUE IN THIRTY DAYS"]):
     kit.text(t, .09, (-.7, .3 - .2 * i, .01), (0, 0, 0), font="type").parent = h
 kit.camera((0, -.6, 2.2), (0, 0, 0)); got = [kit.text_report()["problems"]]
-kit.start(); kit.text("CRUDE OIL", .2, (0, -.1, 1)); kit.text("DELTA", .2, (.1, -.12, 1.05)); kit.camera((0, -4, 1), (0, 0, 1))
+kit.start(); kit.text("CRUDE OIL", .2, (0, -.1, 1)); kit.text("NORTH", .2, (.1, -.12, 1.05)); kit.camera((0, -4, 1), (0, 0, 1))
 got.append(kit.text_report()["problems"])
 ''')
     assert got[0] == [] and len(got[1]) == 1 and "on top of the text" in got[1][0]["problem"]
@@ -130,3 +130,52 @@ kit.start(); kit.camera(); kit._cues.clear(); kit.callout((0, 0, 1), (1, 0, 2), 
     assert got["second camera"] == [5, 0, 1]             # (it swung round the first camera's subject)
     assert got["first seen"] and max(got["first seen"]) < -3 and got["apart"] > 1.5   # inside the tunnel; not run together
     assert got["callout"] == [40]                        # with the card, not with the marker before it
+
+
+def test_a_text_that_comes_on_with_its_group_is_timed(tmp_path):
+    """Its own size never changes: it counted as shown from frame 1, so one far too early or too late went unnoticed."""
+    got = _kit(tmp_path, '''
+kit.camera((0, -6, 1), (0, 0, 1))
+for n, f, z in (("early", 100, 1), ("late", 235, 1.5)):
+    g = kit.empty(n, (0, 0, z)); t = kit.text(n, .2, name="t_" + n); t.parent = g; kit.pop(g, f)
+got = [kit.check_frame()]
+kit.done(); got.append({t["object"]: t["shows"] for t in kit._texts})
+kit.start(); kit.camera((0, -4, 1.5), (0, 0, 1.5), lens=18); t = kit.text("EDGE", .3, (2.9, 0, 2.8), align="CENTER"); kit.face_camera(t)
+got.append(kit.text_report()["problems"])
+''')
+    assert [p["object"] for p in got[0]] == ["t_late"] and "still appearing" in got[0][0]["problem"]
+    assert got[1]["t_late"] >= 235 and 100 <= got[1]["t_early"] <= 106
+    assert got[2] == []   # square to an 18 mm lens, out at the side: not "turned 39 degrees away"
+
+
+def test_a_label_that_glides_along_may_pop_on(tmp_path):
+    """The housing built round it hid its words, and the shot was dropped. A sheet with no words on it still counts."""
+    got = _kit(tmp_path, '''
+def card(words):
+    kit.start(); kit.camera((0, -8, 2), (0, 0, 1)); g = kit.empty("g")
+    for o in [kit.box((1.2, .04, .4))] + ([kit.text("OCT", .2, (-.2, -.04, -.05))] if words else []): o.parent = g
+    kit.move(g, "location", {1: (-1.5, 0, .9), 240: (1.5, 0, .9)}); kit.pop(g, 60); return kit.check_pops()
+got = [card(True), card(False)]
+''')
+    assert got[0] == [] and len(got[1]) == 1
+
+
+@pytest.mark.parametrize("size, saved", [([1.2, .04, .4], True), ([.5, .5, .5], False)])
+def test_a_card_no_housing_fits_is_taken_out(tmp_path, monkeypatch, size, saved):
+    src = "x = 1\nkit.done()\n"
+    (tmp_path / "build.py").write_text(src)
+    monkeypatch.setattr(cinema, "pop_gate", lambda d, n: [])
+    monkeypatch.setattr(cinema, "text_gate", lambda d, n: ["hidden"] if "cover_pops" in (d / "build.py").read_text() else [])
+    left = cinema.cover_pops(tmp_path, 90, [{"object": "card", "at": [0, 0, 1], "way": [1, 0, 0], "size": size, "on": True}])
+    assert (left == []) is saved
+    assert (tmp_path / "build.py").read_text() == ("x = 1\nkit.drop_objects(['card'])\nkit.done()\n" if saved else src)   # (a crate is the shot's subject)
+
+
+def test_mist_a_script_made_itself_hides_nothing(tmp_path):
+    got = _kit(tmp_path, '''
+m = bpy.data.materials.new("mist"); nt = m.node_tree; nt.nodes.clear()
+nt.links.new(nt.nodes.new("ShaderNodeVolumePrincipled").outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs["Volume"])
+b = kit.box((8, 6, 4), (0, 0, 2), m, name="mist"); kit.text("OPEN", .3, (-.4, -.08, .9)); kit.camera((0, -5.5, 1.5), (0, 0, 1))
+got = [kit.text_report()["problems"], kit.check_frame()]; kit.paint(b, kit.CONCRETE); got.append(kit.text_report()["problems"])
+''')
+    assert got[0] == got[1] == [] and "hidden behind mist" in got[2][0]["problem"]

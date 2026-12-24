@@ -57,6 +57,7 @@ def _recorded() -> dict:
     return out
 
 
+OPENING, QUIET_OPENING_DB = 100, 10   # a track starts at its first 5 s (100 steps of 50 ms) within 10 dB of its own level
 MUSIC_LUFS = -20.0   # every track is brought to this loudness before MUSIC_VOLUME (it is the library's median)
 
 
@@ -65,7 +66,8 @@ def track_span(track: Path) -> tuple:
     """(start, end, gain in dB) of a music track: where the music itself starts and ends in the file (seconds), and what
     brings it to MUSIC_LUFS. Tracks open with up to 2.6 s of silence and end with up to 20 s of it, heard as a hole
     at the episode's opening, at a change of track and at every loop; and they were mastered 22 LU apart, so at one
-    MUSIC_VOLUME some were loud and some could not be heard at all. (0, 0, 0) when it can't be read."""
+    MUSIC_VOLUME some were loud and some could not be heard at all. One opens with 107 s of soft piano before the part it
+    was chosen for: a 66 s "epic" act played only that, unheard. (0, 0, 0) when it can't be read."""
     import subprocess
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(track), "-vn", "-af", "ebur128", "-ac", "1", "-ar", "8000",
                         "-f", "f32le", "-"], capture_output=True)
@@ -75,10 +77,15 @@ def track_span(track: Path) -> tuple:
     if r.returncode or not n or not np.any(x):
         return 0.0, 0.0, 0.0
     rms = np.sqrt((x[:n * hop].reshape(n, hop) ** 2).mean(axis=1))
-    heard = np.flatnonzero(rms > np.sqrt((x ** 2).mean()) * 10 ** (-30 / 20))   # within 30 dB of the track's own level
+    level = np.sqrt((x ** 2).mean())
+    heard = np.flatnonzero(rms > level * 10 ** (-30 / 20))   # within 30 dB of the track's own level
+    first = int(heard[0])
+    if n > OPENING:   # a long quiet opening is skipped: under a narrator it is silence
+        over = np.convolve(rms ** 2, np.ones(OPENING) / OPENING, "valid")
+        first = max(first, int(np.flatnonzero(over >= level ** 2 * 10 ** (-QUIET_OPENING_DB / 10))[0]))
     loud = re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr.decode(errors="replace"))
     gain = MUSIC_LUFS - float(loud[-1]) if loud and float(loud[-1]) > -60 else 0.0
-    return max(0.0, (int(heard[0]) - 1) * .05), min(len(x) / 8000, (int(heard[-1]) + 2) * .05), round(gain, 2)
+    return max(0.0, (first - 1) * .05), min(len(x) / 8000, (int(heard[-1]) + 2) * .05), round(gain, 2)
 
 
 _BEATS: dict = {}
