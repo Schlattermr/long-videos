@@ -818,6 +818,9 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
         if k == "web":
             ids = {n.get("id") for n in part if isinstance(n, dict)}
             rest["links"] = [x for x in _dicts(shot.get("links")) if x.get("from") in ids and x.get("to") in ids][:1]
+        if k == "versus":   # the first point of each side: three of one side's left the other with nothing to say
+            both = [next((x for x in _dicts(shot.get("points")) if x.get("side") == side), None) for side in ("left", "right")]
+            part = [x for x in both if x] or part
         part = part if len(part) >= (2 if k in ("chart", "stack") else 1) else []
         title = _short(shot.get("title"), 90) or ("" if part else line)   # the line only when nothing else is left
         return {"kind": k, **({"title": title} if title else {}), **rest, CONTENT[k]: part}

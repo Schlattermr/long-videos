@@ -147,3 +147,9 @@ def test_a_staged_scene_put_on_the_board_no_longer_calls_its_evidence_a_reconstr
              {"type": "tag", "value": 80, "prefix": "$", "text": "the final offer"}]
     items = shots.as_board({"kind": "scene", "paper": paper}, "say")["items"]
     assert [i.get("text") or i["label"] for i in items] == ["Springfield, Ohio", "the final offer"]
+
+
+def test_the_plain_version_of_two_sides_keeps_both():
+    pts = [{"side": "left", "text": t} for t in "abc"] + [{"side": "right", "text": "d"}]
+    got = shots.fallback({"kind": "versus", "left": "Claim", "right": "Record", "points": pts}, "say", {})
+    assert [p["text"] for p in got["points"]] == ["a", "d"]
