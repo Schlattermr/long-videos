@@ -109,23 +109,41 @@ const depthOf = (b: THREE.Box3, c: THREE.Vector3, f: THREE.Vector3) => {
 const _box = new THREE.Box3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _to = new THREE.Vector3();
 const _view = new THREE.PerspectiveCamera(), _pv = new THREE.Matrix4(), _bsize = new THREE.Vector3();
 type OccCfg = {cams: Cam[]; targets: V3[]; keep: string[]; margin?: number; lens?: number; keepProp?: number; front?: number; base?: number};
+// What one shot needs clear, worked out once for the whole of it: the camera and the people at five moments. Judged
+// where everyone is right now, a monitor popped in on the desk as someone got up from behind it. (Someone walking
+// across a wide shot may pass behind things, as in life: only where they start and stop is kept clear.)
+const OCC = new WeakMap<ShotSpec, OccCfg[]>();
+const occFor = (shot: ShotSpec): OccCfg[] => {
+	let o = OCC.get(shot);
+	if (!o) {
+		const wide = !CLOSE.includes(shot.camera?.preset ?? 'wide');
+		const all = [0, .25, .5, .75, .999].map((f) => {
+			const t = shot.start + f * (shot.end - shot.start), g = stage(shot, t);
+			const spots = {...g.spots};
+			if (wide && f > 0 && f < .9) for (const a of g.actors) if (a.walk && place(shot, a, t, null, {}).walking) delete spots[a.id];
+			return {cams: [cameraFor(shot, t, g.spots, g.rots, g.things, g.castAll)], ...occlusion(shot, spots, g.things)};
+		});
+		const same = all.every((c) => JSON.stringify(c.targets) === JSON.stringify(all[0].targets));   // (nobody moves: one check with every camera)
+		o = same ? [{...all[0], cams: all.map((c) => c.cams[0])}] : all;
+		OCC.set(shot, o);
+	}
+	return o;
+};
 // others: the other shots in the same place: set dressing any of them hides goes in this one too
-// The other shots in the same place, as Occlude needs them: they don't change during a shot (shots don't
-// overlap, so each is seen at its own start or end), so they are worked out once per shot, not every frame.
+// The other shots in the same place, as Occlude needs them.
 const OTHERS = new WeakMap<ShotSpec, OccCfg[]>();
 const othersFor = (shots: ShotSpec[], found: ShotSpec): OccCfg[] => {
 	let o = OTHERS.get(found);
 	if (!o) {
 		o = shots.filter((s) => s !== found && s.set === found.set && s.camera?.preset !== 'detail').map((s) => {
-			const p = prepare(s), g = stage(p, Math.min(Math.max(found.start, p.start), p.end - .001));
-			return {cams: g.camSamples, ...occlusion(p, g.spots, g.things)};
-		});
+			return occFor(prepare(s));
+		}).flat();
 		OTHERS.set(found, o);
 	}
 	return o;
 };
 
-const Occlude: React.FC<OccCfg & {others?: OccCfg[]}> = ({others = [], ...main}) => {
+const Occlude: React.FC<{own: OccCfg[]; others?: OccCfg[]}> = ({own, others = []}) => {
 	const {scene} = useThree();
 	React.useLayoutEffect(() => {
 		const meshes: THREE.Mesh[] = [];
@@ -219,7 +237,7 @@ const Occlude: React.FC<OccCfg & {others?: OccCfg[]}> = ({others = [], ...main})
 				if (owner) people.add(owner); else units.add(unitOf(m, scene));
 			}
 		};
-		run(main, false);
+		for (const o of own) run(o, false);
 		for (const o of others) run(o, true);
 		const off = (o: THREE.Object3D) => o.traverse((x) => { if ((x as THREE.Mesh).isMesh) { x.visible = false; x.userData.occluded = true; } });
 		units.forEach(off);
@@ -287,11 +305,14 @@ const markAt = (set: SetDef, a: ActorSpec, name: string | undefined, t: number) 
 	const now = spotOf(set, name, a, t);
 	const ps = a.poses ?? [];
 	let k = 0; while (k + 1 < ps.length && t >= ps[k + 1][0]) k++;
-	if (!k || t - ps[k][0] >= .6) return now;
-	const was = spotOf(set, name, a, ps[k][0] - .01);
-	if (was.m[0] === now.m[0] && was.m[1] === now.m[1]) return now;
-	const u = smooth01((t - ps[k][0]) / .6);
-	return {...now, m: [lerp(was.m[0], now.m[0], u), lerp(was.m[1], now.m[1], u), now.m[2]] as [number, number, number]};
+	// (the last few poses, not just the last one: a third pose right after getting up put them beside the seat in one frame)
+	for (; k > 0 && t - ps[k][0] < .6; k--) {
+		const was = spotOf(set, name, a, ps[k][0] - .01);
+		if (was.m[0] === now.m[0] && was.m[1] === now.m[1]) continue;
+		const u = smooth01((t - ps[k][0]) / .6);
+		return {...now, m: [lerp(was.m[0], now.m[0], u), lerp(was.m[1], now.m[1], u), now.m[2]] as [number, number, number]};
+	}
+	return now;
 };
 // the people standing still in a shot, where they are when someone sets off and when they arrive
 // (walkers go round them)
@@ -496,12 +517,32 @@ const fitAll = (base: Cam, pts: V2[], mv?: string): Cam => {
 	return {...base, look: [base.pos[0] + Math.sin(ny) * n, base.look[1], base.pos[2] + Math.cos(ny) * n], fov};
 };
 
+// Two people framed together while one of them walks: the camera is set for where the two of them spend most of the
+// shot and holds, wide enough for the way there. Placed by the line between them moment by moment, it swung round
+// as they walked, and crossed the room in a single frame as one passed the other.
+type Pair = {spots: Record<string, [number, number]>; way: V2[]} | null;
+const PAIRS = new WeakMap<ShotSpec, Pair>();
+const pairOf = (shot: ShotSpec): Pair => {
+	const hit = PAIRS.get(shot);
+	if (hit !== undefined) return hit;
+	const c = shot.camera ?? {}, two = (shot.actors ?? []).filter((a) => a.id === c.subject || a.id === c.other);
+	const at = Array.from({length: 13}, (_, i) => two.map((a) => { const q = place(shot, a, shot.start + (shot.end - shot.start) * (i / 12) * .999, null, {}); return [q.x, q.z] as V2; }));
+	const by = (k: number) => at.filter((ps) => ps.every((p, j) => Math.hypot(p[0] - at[k][j][0], p[1] - at[k][j][1]) < .4)).length;
+	const k = by(0) > by(12) ? 0 : 12;
+	const res: Pair = at.some((ps) => ps.some((p, j) => Math.hypot(p[0] - at[0][j][0], p[1] - at[0][j][1]) > .05))
+		? {spots: Object.fromEntries(two.map((a, j) => [a.id, at[k][j]])), way: at.flat()} : null;
+	PAIRS.set(shot, res);
+	return res;
+};
+
 // Cameras are placed in front of the subject (the way they face), so a close-up never
 // shows the back of someone's head; a two-shot looks across the line between two people
 // from the side the set's wide camera is on.
 const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number; front?: number}[] = [], everyone: V2[] = []): Cam => {
 	const set = SETS[shot.set] ?? SETS.office;
 	const c = shot.camera ?? {};
+	const pair = c.preset === 'two_shot' || c.preset === 'over_shoulder' ? pairOf(shot) : null;
+	if (pair) spots = {...spots, ...pair.spots};
 	const subj = c.subject && spots[c.subject] ? spots[c.subject] : null;
 	const other = c.other && spots[c.other] ? spots[c.other] : null;
 	let base: Cam = set.wide;
@@ -569,19 +610,23 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 	if (S && (c.preset === 'medium' || c.preset === 'close' || c.preset === 'low')) {
 		// someone facing a wall close by (a workbench, a mirror): held inside the room the camera was in their face,
 		// or past them. It comes round to where it has its distance: their profile.
-		const d = (q: V3) => Math.hypot(q[0] - S[0], q[2] - S[2]), want = d(base.pos) * .8;
-		const a = swings(base.pos, S).find((k) => d(held(round(base.pos, S, k))) >= want);
+		// (for someone walking, judged where they spend most of the shot: judged at every step the camera went round
+		// them in jerks)
+		const at = pairOf(shot)?.spots[c.subject!] ?? [S[0], S[2]], R: V3 = [at[0], S[1], at[1]], from = add(base.pos, [R[0] - S[0], 0, R[2] - S[2]]);
+		const d = (q: V3) => Math.hypot(q[0] - R[0], q[2] - R[2]), want = d(from) * .8;
+		const a = swings(from, R).find((k) => d(held(round(from, R, k))) >= want);
 		if (a) base = {...base, pos: round(base.pos, S, a)};
 	} else if (c.preset === 'two_shot' && S && other) {
 		// a place too narrow to stand back from the two of them (an aisle, between server racks, a cabin): held
 		// inside it the camera was right beside them with both out of the frame. Round to where both are in it.
-		const mid: V3 = [base.look[0], 0, base.look[2]], pair: V2[] = [[S[0], S[2]], other], half = halfWide(base.fov) - .1;
-		const both = (q: V3) => pair.every((p) => Math.abs(aside({pos: q, look: base.look}, p)) < half && Math.hypot(p[0] - q[0], p[1] - q[2]) > 2.1)
-			&& Math.abs(aside({pos: q, look: base.look}, pair[0]) - aside({pos: q, look: base.look}, pair[1])) > .12;   // (nor one behind the other)
+		const mid: V3 = [base.look[0], 0, base.look[2]], both2: V2[] = [[S[0], S[2]], other], half = halfWide(base.fov) - .1;
+		const both = (q: V3) => both2.every((p) => Math.abs(aside({pos: q, look: base.look}, p)) < half && Math.hypot(p[0] - q[0], p[1] - q[2]) > 2.1)
+			&& Math.abs(aside({pos: q, look: base.look}, both2[0]) - aside({pos: q, look: base.look}, both2[1])) > .12;   // (nor one behind the other)
 		const a = swings(base.pos, mid).find((k) => { const f = inside((v) => move(c.move, round(base.pos, mid, k), base.look, v, base).pos); return [0, .5, 1].every((v) => both(f(v))); });
 		if (a !== undefined) base = {...base, pos: round(base.pos, mid, a)};
-		else base = fitAll({...set.wide, look: base.look}, pair, c.move);
+		else base = fitAll({...set.wide, look: base.look}, both2, c.move);
 	}
+	if (pair) base = fitAll({...base, pos: held(base.pos)}, pair.way, c.move);
 	const u = ease((t - shot.start) / Math.max(.1, shot.end - shot.start));
 	const P = base.pos, L = base.look;
 	const moved = move(c.move, P, L, u, base);
@@ -941,7 +986,8 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 	const Scene = set.C;
 	const {actors, spots, rots, castAll, castBeat, props, floorProps, things, camSamples: path} = stage(shot, t);
 	const cam = cameraFor(shot, t, spots, rots, things, castAll);
-	const camSamples = [cam, ...path];
+	// (and whatever this very frame's camera would be right up against)
+	const own: OccCfg[] = [...occFor(shot), {cams: [cam], targets: [], keep: occFor(shot)[0].keep, lens: shot.camera?.preset === 'detail' ? .15 : .55, keepProp: occFor(shot)[0].keepProp}];
 	// what is hidden because it blocks the camera is decided for every shot in this place together: hidden
 	// in one angle and back in the next, a cup on a desk seemed to pop in from nowhere at each cut (the Las
 	// Vegas episode's Desert Inn office). (People and the story's props are still judged shot by shot, and an
@@ -989,7 +1035,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 						t={t + i * 1.3} pos={[p.x, groundAt(set, p.x, p.z), p.z]} rotY={p.rot} laughing={laughing} gesture={subject ? .9 : .5} phase={i * 2.3 + 0.7} holds={a.holds} left={left} />{chair ? <Chair p={[p.x, groundAt(set, p.x, p.z), p.z]} r={p.rot} /> : null}</group>;
 				})}
 				<group userData={{person: '_extras'}}><Extras set={shot.set} t={t} cast={[...castBeat, ...floorProps]} plan={PLANS[shot.set]} lens={{at: path.map((c) => c.pos), from: shot.start, to: shot.end, near: CLOSE.includes(shot.camera?.preset ?? 'wide') ? 1.9 : .85}} /></group>
-				<Occlude cams={camSamples} {...occlusion(shot, spots, things)} others={others} />
+				<Occlude own={own} others={others} />
 				{blur ? <Dof focus={focus} blur={blur} /> : null}
 			</ThreeCanvas>
 			<div style={{position: 'absolute', inset: 0, background: `radial-gradient(ellipse at center, transparent 55%, ${look.vignette ?? 'rgba(0,0,0,.42)'} 100%)`}} />

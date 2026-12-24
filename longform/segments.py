@@ -217,6 +217,12 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
         plan = ["medium", "wide", "close", "low"]   # (a wide second: medium, close and low all look alike)
     else:
         plan = ["wide", "high"] if shot["set"] not in ("city", "map_room") else ["wide"]
+    # nobody is filmed over the shoulder of someone walking (or as they walk themselves): the shoulder leaves the shot
+    # (a walk takes up to about 5 s, and starts sooner than told if it would run past the beat)
+    walks = max((a["walk"]["start"] for a in actors if a.get("walk") and a["id"] in (subject, other)), default=None)
+    off = lambda at: walks is not None and t0 + at < walks + 5
+    if cam.get("preset") == "over_shoulder" and off(0):
+        cam["preset"] = "two_shot"
     moves = ["push", "orbit", "pan_left", "still", "pull", "pan_right"]
     out, prev, k, flip = [], None, 0, False
     for i in range(len(bounds) - 1):
@@ -235,10 +241,10 @@ def cut_beat(shot: dict, sh: dict, words: list, seconds: float, t0: float, actor
             piece["camera"] = cam   # the same angle either side of the insert
         else:
             prev = prev or before
-            for _ in range(len(plan)):
+            for _ in range(2 * len(plan)):
                 p = plan[k % len(plan)]
                 k += 1
-                if p != prev:
+                if p != prev and not (p == "over_shoulder" and off(a)):
                     break
             prev = p
             # the shots on one person go back and forth between the two
@@ -440,7 +446,10 @@ def thumbnail_props(ep: Episode, shot: dict) -> dict:
     script = ep.load("script.json")
     # checked like any beat's scene (a real set, poses and props, cast entries that are objects)
     titles = {"episode": script.get("title", ""), "chapters": [c.get("title", "") for c in script.get("chapters", [])]}
+    asked = bool(isinstance(shot, dict) and shot.get("cast"))
     shot, _ = shots.fix_shot(dict(shot if isinstance(shot, dict) else {}, kind="scene"), script.get("cast") or {}, titles, 0)
+    if asked and not shot.get("cast") and shot.get("set") != "city":   # (an empty room is not the idea: a photo is used instead)
+        raise ValueError("nobody in this thumbnail scene is in the episode's cast")
     cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items() if isinstance(v, dict)}
     look = looks.look_for(ep.slug, script)
     actors = []
@@ -1268,7 +1277,7 @@ def _web_data(ep, bid, shot, b, clk, late, prev, files):
             if m.get("focus"):
                 node["focus"] = m["focus"]
             if m.get("needs_credit"):
-                node["credit"] = m["credit"][:90]
+                node["credit"] = _credit_line(m["credit"])
         nodes.append(node)
     was = _up(prev, "nodes", lambda n: (n["id"], n["label"]))   # a string doesn't wait for a card that is already up
     when = {n["id"]: clk.start - 5 if (n["id"], n["label"]) in was else n["at"] for n in nodes}
@@ -1659,6 +1668,8 @@ KIND_GAP = {"whoosh": 12.0, "slap": 2.5, "click": 2.5, "scratch": 3.0, "pin": 2.
 PRIORITY = {"flash": 6, "impact": 5, "stamp": 5, "cash": 4, "whoosh": 3, "pin": 3, "slap": 2, "typewriter": 2,
             "click": 1, "scratch": 1}
 SFX_GAP = 0.8
+STAMP_LANDS = .18   # seconds from a stamp's time until it hits the paper (board.html, diagram.html, Paper.tsx): unseen until
+                    # just before, so its thud at the start was heard with nothing there yet
 FLASH_EVERY = 12.0   # seconds: at most one photo per segment flashes in like a camera flash this often
 
 
@@ -1703,7 +1714,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
             props = scene_props(ep, seg)
             for p in props["paper"]:
                 kind = SCENE_SFX.get(p.get("type"), "slap")
-                ev.append((t0 + p["at"], "cash" if p.get("type") in ("tag", "counter") and _money(p) else kind))
+                ev.append((t0 + p["at"] + (STAMP_LANDS if kind == "stamp" else 0), "cash" if p.get("type") in ("tag", "counter") and _money(p) else kind))
                 for it in p.get("items", []) or []:
                     if isinstance(it, dict) and it.get("at") is not None:
                         ev.append((t0 + it["at"], "scratch"))
@@ -1725,7 +1736,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + b["highlight"]["at"], "scratch"))
                 for e in b.get("events", []):
                     ev.append((t0 + e["at"], "pin"))
-                for p in b.get("points", [])[:1]:
+                for p in b.get("points", [])[:1] if b["kind"] == "chart" else []:   # (a versus card is no pen line)
                     ev.append((t0 + p["at"], "scratch"))
                 for n_ in b.get("notes", []):
                     ev.append((t0 + n_["at"], "slap"))
@@ -1733,7 +1744,9 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + s_["at"], "cash"))
                 for ln in b.get("lines", []):
                     if "at" in ln:
-                        ev.append((t0 + ln["at"], "typewriter"))
+                        ev.append((t0 + ln["at"], "click" if b["kind"] == "broadcast" else "typewriter"))   # (a news line slides in: nobody types it)
+                for x in [*b.get("messages", []), *b.get("windows", []), *b.get("panels", [])]:   # a phone, a desktop, a comic page
+                    ev.append((t0 + x["at"], "click"))
                 if b["kind"] == "split":
                     for x in b.get("items", []):
                         ev.append((t0 + x["at"], "click"))
@@ -1750,7 +1763,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     for x in b.get("points", []):
                         ev.append((t0 + x["at"], "slap"))
                 if b.get("verdict"):
-                    ev.append((t0 + b["verdict"]["at"], "stamp"))
+                    ev.append((t0 + b["verdict"]["at"] + STAMP_LANDS, "stamp"))
                 for r in b.get("rungs", [])[1:]:
                     ev.append((t0 + r["at"], "whoosh"))
                 if b.get("amount"):
@@ -1760,9 +1773,10 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                 for a in b.get("arrows", []):
                     ev.append((t0 + a["at"], "whoosh"))
                 if b.get("total"):
-                    ev.append((t0 + b["total"]["at"] + .9, "cash" if "$" in b["total"]["amount"] else "impact"))
+                    counted = .9 if b["kind"] == "document" else 0   # (there it counts up first; on a receipt it is printed whole)
+                    ev.append((t0 + b["total"]["at"] + counted, "cash" if "$" in b["total"]["amount"] else "impact"))
                 if b.get("stamp"):
-                    ev.append((t0 + b["stamp"]["at"], "stamp"))
+                    ev.append((t0 + b["stamp"]["at"] + STAMP_LANDS, "stamp"))
                 if b["kind"] == "web":
                     for x in b.get("strings", []):
                         ev.append((t0 + x["at"], "scratch"))
@@ -1783,7 +1797,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + whip - .15, "whoosh"))
                 for it in b["items"]:
                     kind = "flash" if it.get("flash") else BOARD_SFX.get(it.get("type"), "slap")
-                    ev.append((t0 + it["at"], "cash" if it.get("type") == "number" and _money(it) else kind))
+                    ev.append((t0 + it["at"] + (STAMP_LANDS if kind == "stamp" else 0), "cash" if it.get("type") == "number" and _money(it) else kind))
                     for row in it.get("items", []) if it.get("type") == "list" else []:
                         if isinstance(row, dict) and row.get("at") is not None:
                             ev.append((t0 + row["at"], "scratch"))
@@ -1983,17 +1997,16 @@ def render_all(ep: Episode, force: bool = False, only: set | None = None) -> lis
             continue
         prev_print = prev_out if (seg["kind"] == "board" and n and segs[n - 1]["kind"] == "scene"
                                   and print_style(seg) != "none") else None
-        under = sorted(_hidden(ep) & {bid for bid, _, _ in seg["beats"]})
-        covered = len(under) == len(seg["beats"])   # all of it under 3D shots: nothing to draw
+        covered = {bid for bid, _, _ in seg["beats"]} <= _hidden(ep)   # all of it under 3D shots: nothing to draw
         spec = {"covered": seg["frames"]} if covered else scene_props(ep, seg) if seg["kind"] == "scene" else \
             footage_spec(ep, seg) if seg["kind"] == "footage" else \
-            diagram_data(ep, seg) if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
+            {k: v for k, v in diagram_data(ep, seg).items() if k != "files"} if seg["kind"] == "diagram" else board_data(ep, seg, None)[0]
         fades = (f",fade=t=in:d={FADE_IN}" if n == 0 else "") + \
             (f",fade=t=out:st={max(0.0, seg['frames'] / FPS - FADE_OUT):.3f}:d={FADE_OUT}" if n == len(segs) - 1 else "")
         eras = variety.era_filter(era_spans(ep, seg))
         fade = fades + rewind_filter(seg) + eras
         sig = _sig(spec, tmpl[seg["kind"]], seg["frames"], _file_hash(prev_print) if prev_print and prev_print.exists() else None,
-                   fades + rewind_filter(seg, 9999) + eras + COLOUR, under)   # (today's year left out: a finish after New Year's Eve re-rendered it)
+                   fades + rewind_filter(seg, 9999) + eras + COLOUR)   # (today's year left out: a finish after New Year's Eve re-rendered it)
         sig_file = out.with_suffix(".sig")
         kept = ep.path("build", "segcache", f"{sig}.mp4")   # every version rendered here: undoing a change is free
         if out.exists() and not force and sig_file.exists() and sig_file.read_text() == sig:

@@ -958,9 +958,8 @@ const CarLot: SetDef['C'] = ({o, t}) => (
 const DataCenter: SetDef['C'] = ({t}) => (
 	<group>
 		<Bg c={'#070a10'} />
-		<hemisphereLight args={['#8aa6dc', '#1a2030', 1.0]} />
-		{/* (from the camera's side: under the ceiling lights alone every face was black) */}
-		<directionalLight position={[0, 2.5, 7]} intensity={.7} color="#c4d4ff" />
+		{/* (light from below too, as off a pale floor: under the ceiling lights alone every face was black) */}
+		<hemisphereLight args={['#8aa6dc', '#8a93b0', 1.3]} />
 		<Floor c="#2a3142" kind="tile" />
 		{[0, -2.5, -5].map((z) => <mesh key={`l${z}`} position={[0, 3, z]} material={glow('#cfe0ff')}><primitive object={rounded([.6, .04, 1.6])} attach="geometry" /></mesh>)}
 		{[-2.4, 2.4].map((x) => Array.from({length: 7}, (_, i) => <Prop key={`${x}${i}`} p={{type: 'servers', pos: [x, 1.5 - i * 1], rot: x < 0 ? Math.PI / 2 : -Math.PI / 2}} t={t + i + x} />))}

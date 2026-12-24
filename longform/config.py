@@ -27,7 +27,7 @@ NICHE = os.getenv("NICHE") or "business and money documentaries"
 # YouTube searches for this niche's recent breakouts (small channels, big views), shown to the
 # scriptwriter as what is working right now. Comma-separated in the env var.
 BREAKOUT_SEARCHES = [q.strip() for q in (os.getenv("BREAKOUT_SEARCHES") or "business documentary").split(",") if q.strip()]
-TARGET_MINUTES = float(os.getenv("TARGET_MINUTES") or "14")   # spoken length of an episode (12-16 is the plan)
+TARGET_MINUTES = float(os.getenv("TARGET_MINUTES") or "14")   # spoken length of an episode (8 or more, for mid-roll ads)
 # The narrator's pace, which sets how many words a script gets. Edge: Christopher at +15% is 163 a minute with Edge's own
 # pauses, 196 capped at MAX_PAUSE. ElevenLabs reads at a natural pace, slower: 167,
 # timed on finished episodes (episode minutes = words / this).
