@@ -99,6 +99,19 @@ def test_a_track_must_cover_its_fade_into_the_next_too(tmp_path, monkeypatch):
         assert render.music_plan(ep)[0][2].stem == "enough"
 
 
+def test_a_track_starts_where_its_music_does_not_in_a_long_quiet_opening(tmp_path):
+    f = tmp_path / "slow.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:r=44100:d=90", "-af",
+                    "volume='if(lt(t,50),0.1,1)':eval=frame", str(f)], check=True)
+    a, b, _ = sound.track_span(f)
+    assert 44 < a <= 50 and b == pytest.approx(90, abs=.2)
+    for t in sorted(MUSIC.rglob("*.mp3")):   # and in the library: never 5 s or more of near silence first
+        a, _, gain = sound.track_span(t)
+        x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-ss", str(a), "-t", "20", "-i", str(t), "-ac", "1", "-ar", "8000", "-f", "f32le", "-"],
+                                         capture_output=True, check=True).stdout, "<f4")
+        assert level(x) + gain > -33, t.name
+
+
 def test_an_odd_mood_still_plays_a_track():
     for mood, want in (("Tense", "tense"), (" epic ", "epic"), ("", "documentary"), (None, "documentary"), (["x"], "documentary")):
         chs, tl = chapters_of([None, mood], 20.0)
@@ -151,7 +164,7 @@ def test_an_effect_under_a_3d_shot_does_not_silence_the_one_after_it(monkeypatch
     data = {"beats": [{"start": 0.0, "end": 9.0, "items": [{"type": "stamp", "at": 4.8}, {"type": "photo", "at": 5.3}]}]}
     monkeypatch.setattr(segments, "plan_segments", lambda ep: [{"kind": "board", "start": 0.0, "beats": []}])
     monkeypatch.setattr(segments, "board_data", lambda *a: (data, {}))
-    assert segments.sound_events(None) == [(4.8, "stamp")]
+    assert segments.sound_events(None) == [(4.98, "stamp")]   # (as it hits the paper)
     assert segments.sound_events(None, [(0.0, 5.0)]) == [(5.3, "pin")]
 
 
@@ -174,6 +187,30 @@ def test_a_till_only_for_money(monkeypatch):
     monkeypatch.setattr(segments, "plan_segments", lambda ep: [{"kind": "scene", "start": 0.0, "beats": []}])
     monkeypatch.setattr(segments, "scene_props", lambda *a: props)
     assert segments.sound_events(None) == [(1.0, "slap"), (6.0, "cash")]
+
+
+def _graphic(monkeypatch, **beat):
+    b = {"start": 0.0, "end": 20.0, "punches": [], **beat}
+    monkeypatch.setattr(segments, "plan_segments", lambda ep: [{"kind": "diagram", "start": 0.0, "beats": []}])
+    monkeypatch.setattr(segments, "diagram_data", lambda *a: {"beats": [b]})
+    return segments.sound_events(None)
+
+
+def test_effects_land_when_the_thing_does(monkeypatch):
+    total = {"at": 5.0, "amount": "$100", "label": "TOTAL"}
+    assert _graphic(monkeypatch, kind="split", total=total) == [(5.0, "cash")]   # printed whole
+    assert _graphic(monkeypatch, kind="document", total=total) == [(5.9, "cash")]   # counted up
+    assert _graphic(monkeypatch, kind="document", stamp={"at": 7.0, "text": "VOID"}) == [(7.18, "stamp")]
+    # the second card's slap is too soon after the first: no pen scratch in its place
+    points = [{"side": "left", "text": "a", "at": 1.0}]
+    assert _graphic(monkeypatch, kind="versus", points=points, notes=[{"at": .1}]) == [(.1, "slap")]
+
+
+def test_media_graphics_are_heard_and_a_news_line_is_not_typed(monkeypatch):
+    for kind, key in (("thread", "messages"), ("desktop", "windows"), ("comic", "panels"), ("broadcast", "lines")):
+        # (the first was up in the beat before)
+        assert _graphic(monkeypatch, kind=kind, **{key: [{"at": -5.0}, {"at": 1.0}, {"at": 5.0}]}) == [(1.0, "click"), (5.0, "click")]
+    assert _graphic(monkeypatch, kind="document", lines=[{"at": 1.0}]) == [(1.0, "typewriter")]
 
 
 def test_every_effect_the_code_plays_has_recordings_and_a_level():
@@ -205,7 +242,9 @@ def test_captions_never_split_a_figure_or_end_a_sentence_at_a_title():
     for text, whole in (("The company that nobody had heard of was now worth about $4.5 billion and it kept on growing", "$4.5 billion"),
                         ("By the end of that year the city had already run up forty one point three billion dollars of debt", "forty one point three billion dollars"),
                         ("The whole deal was signed in one night for a price of one hundred and ten million dollars in cash", "one hundred and ten million dollars"),
-                        ("Mr. Smith left. He owed J. P. Morgan a lot.", "Mr. Smith left."), ("It was sold to Smith Co. in 1995. Nobody asked.", "Smith Co. in 1995.")):
+                        ("Mr. Smith left. He owed J. P. Morgan a lot.", "Mr. Smith left."), ("It was sold to Smith Co. in 1995. Nobody asked.", "Smith Co. in 1995."),
+                        ("The lawyer walked into a small and crowded federal courtroom in Little Rock, and he entered a plea", "Little Rock"),
+                        ("It turned out later that the old plant had made about a hundred and eight million dollars", "a hundred and eight million")):
         lines = render._chunks(text)
         assert " ".join(lines) == text and any(whole in x for x in lines), lines
         assert max(len(x.split()) for x in lines) <= 14

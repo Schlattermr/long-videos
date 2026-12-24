@@ -1659,6 +1659,8 @@ KIND_GAP = {"whoosh": 12.0, "slap": 2.5, "click": 2.5, "scratch": 3.0, "pin": 2.
 PRIORITY = {"flash": 6, "impact": 5, "stamp": 5, "cash": 4, "whoosh": 3, "pin": 3, "slap": 2, "typewriter": 2,
             "click": 1, "scratch": 1}
 SFX_GAP = 0.8
+STAMP_LANDS = .18   # seconds from a stamp's time until it hits the paper (board.html, diagram.html, Paper.tsx): unseen until
+                    # just before, so its thud at the start was heard with nothing there yet
 FLASH_EVERY = 12.0   # seconds: at most one photo per segment flashes in like a camera flash this often
 
 
@@ -1703,7 +1705,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
             props = scene_props(ep, seg)
             for p in props["paper"]:
                 kind = SCENE_SFX.get(p.get("type"), "slap")
-                ev.append((t0 + p["at"], "cash" if p.get("type") in ("tag", "counter") and _money(p) else kind))
+                ev.append((t0 + p["at"] + (STAMP_LANDS if kind == "stamp" else 0), "cash" if p.get("type") in ("tag", "counter") and _money(p) else kind))
                 for it in p.get("items", []) or []:
                     if isinstance(it, dict) and it.get("at") is not None:
                         ev.append((t0 + it["at"], "scratch"))
@@ -1725,7 +1727,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + b["highlight"]["at"], "scratch"))
                 for e in b.get("events", []):
                     ev.append((t0 + e["at"], "pin"))
-                for p in b.get("points", [])[:1]:
+                for p in b.get("points", [])[:1] if b["kind"] == "chart" else []:   # (a versus card is no pen line)
                     ev.append((t0 + p["at"], "scratch"))
                 for n_ in b.get("notes", []):
                     ev.append((t0 + n_["at"], "slap"))
@@ -1733,7 +1735,9 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + s_["at"], "cash"))
                 for ln in b.get("lines", []):
                     if "at" in ln:
-                        ev.append((t0 + ln["at"], "typewriter"))
+                        ev.append((t0 + ln["at"], "click" if b["kind"] == "broadcast" else "typewriter"))   # (a news line slides in: nobody types it)
+                for x in [*b.get("messages", []), *b.get("windows", []), *b.get("panels", [])]:   # a phone, a desktop, a comic page
+                    ev.append((t0 + x["at"], "click"))
                 if b["kind"] == "split":
                     for x in b.get("items", []):
                         ev.append((t0 + x["at"], "click"))
@@ -1750,7 +1754,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     for x in b.get("points", []):
                         ev.append((t0 + x["at"], "slap"))
                 if b.get("verdict"):
-                    ev.append((t0 + b["verdict"]["at"], "stamp"))
+                    ev.append((t0 + b["verdict"]["at"] + STAMP_LANDS, "stamp"))
                 for r in b.get("rungs", [])[1:]:
                     ev.append((t0 + r["at"], "whoosh"))
                 if b.get("amount"):
@@ -1760,9 +1764,10 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                 for a in b.get("arrows", []):
                     ev.append((t0 + a["at"], "whoosh"))
                 if b.get("total"):
-                    ev.append((t0 + b["total"]["at"] + .9, "cash" if "$" in b["total"]["amount"] else "impact"))
+                    counted = .9 if b["kind"] == "document" else 0   # (there it counts up first; on a receipt it is printed whole)
+                    ev.append((t0 + b["total"]["at"] + counted, "cash" if "$" in b["total"]["amount"] else "impact"))
                 if b.get("stamp"):
-                    ev.append((t0 + b["stamp"]["at"], "stamp"))
+                    ev.append((t0 + b["stamp"]["at"] + STAMP_LANDS, "stamp"))
                 if b["kind"] == "web":
                     for x in b.get("strings", []):
                         ev.append((t0 + x["at"], "scratch"))
@@ -1783,7 +1788,7 @@ def sound_events(ep: Episode, covered: list = ()) -> list:
                     ev.append((t0 + whip - .15, "whoosh"))
                 for it in b["items"]:
                     kind = "flash" if it.get("flash") else BOARD_SFX.get(it.get("type"), "slap")
-                    ev.append((t0 + it["at"], "cash" if it.get("type") == "number" and _money(it) else kind))
+                    ev.append((t0 + it["at"] + (STAMP_LANDS if kind == "stamp" else 0), "cash" if it.get("type") == "number" and _money(it) else kind))
                     for row in it.get("items", []) if it.get("type") == "list" else []:
                         if isinstance(row, dict) and row.get("at") is not None:
                             ev.append((t0 + row["at"], "scratch"))
