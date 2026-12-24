@@ -469,7 +469,8 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
     if built:   # part of a build: its parts and title stay as the build has them
         key = BUILT[kind]
         new = dict(new, **{key: copy.deepcopy(old.get(key) or [])}, title=old.get("title", new.get("title")))
-        new.update({f: old[f] for f in ("heading", "left", "right") if f in old})   # (a page or receipt goes on under the same heading)
+        if kind != "split":   # (a page goes on only under the very same heading; a receipt also by its lines)
+            new.update({f: old[f] for f in ("heading", "left", "right") if f in old})
         if kind in ("flow", "web"):
             ids = {n.get("id") for n in new[key] if isinstance(n, dict)}
             new["links"] = [x for x in new.get("links") or [] if isinstance(x, dict) and x.get("from") in ids and x.get("to") in ids]

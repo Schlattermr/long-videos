@@ -63,20 +63,20 @@ def test_the_check_reads_a_frame_and_a_severity_written_another_way(monkeypatch)
     assert (p["id"], p["severity"]) == ("b0", "serious")
 
 
-def test_a_repair_in_a_built_sheet_or_receipt_keeps_its_rows():
+def test_a_repair_in_a_built_sheet_receipt_or_page_keeps_what_is_already_up():
     sheet = {"kind": "sheet", "title": "One store", "rows": [{"label": "Sales", "value": "$100"}, {"label": "Rent", "value": "$30"}]}
     more = dict(sheet, rows=sheet["rows"] + [{"label": "Left over", "value": "$70"}])
     split = {"kind": "split", "heading": "$100 OF SALES", "items": [{"text": "Fares", "amount": "$65"}, {"text": "On board", "amount": "$35"}],
              "total": {"label": "TOTAL", "amount": "$100"}}
-    for name, a, b, key in (("sheet", sheet, more, "rows"), ("split", split, copy.deepcopy(split), "items")):
+    page = {"kind": "document", "style": "memo", "heading": "The lease", "lines": [{"text": "Rent is due monthly"}, {"text": "No refunds"}]}
+    for name, a, b, key, word in (("sheet", sheet, more, "rows", "label"), ("split", split, split, "items", "text"), ("page", page, page, "lines", "text")):
         ep = make_ep("built-" + name, [a, b])
         rewrite = copy.deepcopy(a)
-        rewrite[key][0][{"rows": "label", "items": "text"}[key]] = "Short"
-        rewrite["heading"] = "ANOTHER RECEIPT"
+        rewrite[key][0][word] = "Short"
+        rewrite["heading"] = "Another"
         vc._apply(ep, "b0", rewrite, {})
-        assert shot_of(ep, 0)[key] == a[key] and shot_of(ep, 0).get("heading", "") in (a.get("heading", ""), "ANOTHER RECEIPT")
-        if name == "split":
-            assert shot_of(ep, 0)["heading"] == a["heading"]
+        now = shot_of(ep, 0)
+        assert now[key] == a[key] and (name != "page" or now["heading"] == a["heading"])
 
 
 def test_a_repair_in_a_built_web_keeps_its_portraits():
