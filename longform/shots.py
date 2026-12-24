@@ -222,7 +222,7 @@ def _ticks(rows: list) -> list:
     """A list where some rows are ticked: every row without a mark of its own is ticked too (one
     tick and four bare rows looked like a mistake)."""
     if any(isinstance(r, dict) and r.get("mark") == "tick" for r in rows):
-        return [dict(r, mark="tick") if isinstance(r, dict) and r.get("mark") in (None, "", "none") else r for r in rows]
+        return [dict(r, mark="tick") if isinstance(r, dict) and r.get("mark") in (None, "") else r for r in rows]   # (one said to be "none" is not done)
     return rows
 
 
@@ -419,6 +419,10 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
                 m = seat(m)
             if near(m):   # two people on (or right by) one spot would stand inside each other
                 free = [x for x in (seats_free if m in seats else []) + [x for x in marks if x not in ROLE_SEATS] if not near(x)]   # a seat's sitter to another seat first
+                if not free and any(x.get("walk") for x in actors):   # their walks fill every spot: nobody walks, and there is room
+                    still = [{k: v for k, v in x.items() if k != "walk"} for x in _dicts(shot["cast"])]
+                    done, more = fix_shot({**shot, "cast": still}, cast, titles, chapter)
+                    return done, notes + [f"nobody walks (no spot left for {a['id']})"] + more
                 m = free[0] if free else m
                 notes.append(f"{a['id']} moved to {m!r} (spot taken)")
             taken.add(m)

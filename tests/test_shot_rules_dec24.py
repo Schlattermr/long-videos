@@ -153,3 +153,32 @@ def test_the_plain_version_of_two_sides_keeps_both():
     pts = [{"side": "left", "text": t} for t in "abc"] + [{"side": "right", "text": "d"}]
     got = shots.fallback({"kind": "versus", "left": "Claim", "right": "Record", "points": pts}, "say", {})
     assert [p["text"] for p in got["points"]] == ["a", "d"]
+
+
+@pytest.mark.parametrize("text,want", [
+    ("$10-billion loss", (10, " billion", "loss")), ("The refit: minus $63M", (-63, "M", "The refit")), ("$1M+ a year", (1, "M+", "a year")),
+    ("$7M. From where?", (7, "M", "From where?")), ("Loses about $5M a day", (5, "M", "Loses about $5M a day"))])
+def test_a_big_figure_keeps_its_size_sign_and_plus_and_is_not_said_twice(text, want):
+    n = variety._figure_item(text, text)
+    assert (n["value"], n["suffix"], n["label"]) == want
+
+
+def test_a_row_said_to_have_no_mark_is_not_ticked():
+    rows = [{"text": "a", "mark": "tick"}, {"text": "b", "mark": "none"}, {"text": "c"}]
+    got = _fix({"kind": "board", "items": [{"type": "list", "items": rows}]})["items"][0]["items"]
+    assert [r["mark"] for r in got] == ["tick", "none", "tick"]
+
+
+def test_two_people_never_end_on_one_spot_when_walks_fill_the_place():
+    import math
+    import random
+    r, cast, cat = random.Random(5), {k: {"name": k} for k in "abcd"}, shots.catalogue()
+    places = ("jet", "home", "restaurant", "interrogation", "aisle")
+    for _ in range(1500):
+        place = r.choice(places)
+        marks, xy = cat["sets"][place], cat["spots"][place]
+        people = [{"id": k, "mark": r.choice(marks), "pose": r.choice(["stand", "sit"]), "walk": {"to": r.choice(marks)}} for k in cast]
+        shot = shots.fix_shot({"kind": "scene", "set": place, "cast": people}, cast, TITLES, 1)[0]
+        for spots in ([a["mark"] for a in shot["cast"]], [(a.get("walk") or {}).get("to", a["mark"]) for a in shot["cast"]]):
+            assert all(math.dist(xy[p], xy[q]) >= .5 for i, p in enumerate(spots) for q in spots[i + 1:]), shot["cast"]
+        assert shots.fix_shot(copy.deepcopy(shot), cast, TITLES, 1)[0] == shot
