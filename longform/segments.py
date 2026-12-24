@@ -1895,12 +1895,17 @@ def rewind_filter(seg: dict, now: int | None = None) -> str:
         spin = round(a0 + REWIND - .3, 3)   # the counter rolls back, then PLAY
         b = round(a0 + REWIND, 3)
         on, rolling, playing = (f"enable='between(t,{a},{b})'", f"enable='between(t,{a},{spin})'", f"enable='between(t,{spin},{b})'")
+        # a bar across the picture, h pixels tall, rolling down it: the box behind see-through letters (Bebas capitals are .7 of
+        # their size), because drawbox can't move (its "t" is the box's thickness, so the bars stood still)
+        roll = lambda speed, start, up, h, colour: (   # noqa: E731
+            f",drawtext=fontfile='{bebas}':text='{'H' * (5400 * 7 // (10 * h) + 1)}':x=-20:y='mod((t-{a})*{speed}+{start}\\,1080)+{up}'"
+            f":fontsize={round(h / .7)}:fontcolor=white@0:box=1:boxcolor={colour}:{rolling}")
         blink = f"enable='between(t,{a},{spin})*lt(mod((t-{a})*3\\,1)\\,.62)'"
         out += (f",drawbox=x=0:y=0:w=iw:h=ih:color=0x0d1016@1:t=fill:{on}"            # the picture gone
                 f",noise=alls=55:allf=t:{on}"                                           # tape static
-                f",drawbox=x=0:y='mod((t-{a})*2900\\,1080)-60':w=iw:h=120:color=white@0.16:t=fill:{rolling}"
-                f",drawbox=x=0:y='mod((t-{a})*1900+520\\,1080)':w=iw:h=34:color=black@0.55:t=fill:{rolling}"
-                f",drawbox=x=0:y='mod((t-{a})*3700+260\\,1080)':w=iw:h=8:color=white@0.35:t=fill:{rolling}"
+                f"{roll(2900, 0, -60, 120, 'white@0.16')}"
+                f"{roll(1900, 520, 0, 34, 'black@0.55')}"
+                f"{roll(3700, 260, 0, 8, 'white@0.35')}"
                 f",drawtext=fontfile='{sym}':text='{rew}':x=(w/2)-345:y=118:fontsize=92:fontcolor=white:{blink}"
                 f",drawtext=fontfile='{bebas}':text='REWIND':x=(w/2)-170:y=110:fontsize=120:fontcolor=white:{blink}")
         if to and int(to) < now:

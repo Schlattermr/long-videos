@@ -4,7 +4,7 @@ import copy
 from longform import cinema, segments
 from longform import visual_check as vc
 from longform.episode import Episode
-from test_review_segments_check import PIC, bench, make_ep, note, problem, shot_of   # noqa: F401
+from test_review_segments_check import PIC, make_ep, needs_ffmpeg, note, shot_of
 
 
 def web(**extra):
@@ -112,3 +112,20 @@ def test_the_check_never_looks_while_a_ring_is_half_drawn():
     ring = segments.diagram_data(ep, seg)["beats"][0]["highlight"]["at"]
     at = vc._check_time(0.0, 5.0, vc._deliberate(ep))
     assert 1.5 <= at < ring or at > ring + .6
+
+
+@needs_ffmpeg
+def test_the_rewinds_tracking_bars_roll_across_the_whole_picture():
+    import subprocess
+
+    import numpy as np
+    ep = make_ep("bars", [note("a")], frames=90)
+    seg = segments.plan_segments(ep)[0]
+    seg["beats"][0][1]["edit"] = {"transition": "rewind"}
+    still = segments.rewind_filter(seg).replace("noise=alls=55", "noise=alls=0")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=1920x1080:r=30", "-frames:v", "8", "-vf", still[1:] + ",format=gray",
+                        "-f", "rawvideo", "-"], capture_output=True, check=True)
+    x = np.frombuffer(r.stdout, np.uint8).reshape(-1, 1080, 1920).astype(int)
+    tops = [int(np.argmax(np.diff(f[:, 30]) > 60)) for f in x]   # the thin bright bar
+    assert len(set(tops)) == len(tops)
+    assert abs(x[:, :, 30] - x[:, :, 1880]).max() < 12
