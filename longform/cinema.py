@@ -1913,10 +1913,12 @@ def is_hero(s: dict) -> bool:
     return s["id"] == "outro" or s["id"].startswith("intro")
 
 
-def render_shot(ep: Episode, s: dict) -> Path | None:
+def render_shot(ep: Episode, s: dict, mend=None) -> Path | None:
     """The shot's final render. The hero shots go through Cycles first (better light, true haze and depth of field);
     if that doesn't deliver (no GPU kind Cycles can use at Modal, a timeout, a bad frame), the same shot is rendered
-    again in EEVEE, so the episode never loses a shot to the nicer renderer."""
+    again in EEVEE, so the episode never loses a shot to the nicer renderer. mend: called with the faults when the
+    Cycles render has text that can't be read, to put it right before the EEVEE render (two full renders at most:
+    the same text used to be rendered in both, mended, then rendered in both again)."""
     if is_hero(s) and HERO_ENGINE == "cycles":
         print(f"  {s['id']}: final render in Cycles ({HERO_SAMPLES} samples)", flush=True)
         try:
@@ -1925,6 +1927,8 @@ def render_shot(ep: Episode, s: dict) -> Path | None:
             clip = None
         if clip:
             return clip
+        if mend and (faults := ep.dir / "cinema" / s["id"] / "text_faults.json").exists():
+            mend(json.loads(faults.read_text()))
         print(f"  {s['id']}: the Cycles render did not deliver; rendering it again in EEVEE", flush=True)
     return _render_shot(ep, s, None, RENDER_CHUNK)
 
@@ -1935,6 +1939,7 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
     from .segments import ENC
     shot_dir = ep.dir / "cinema" / s["id"]
     frames_dir = shot_dir / "frames"
+    (shot_dir / "text_faults.json").unlink(missing_ok=True)   # (an earlier render's must not pass for this one's)
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir()
     t0 = time.time()
@@ -1974,7 +1979,6 @@ def _render_shot(ep: Episode, s: dict, extra: dict | None, chunk: int) -> Path |
          "-frames:v", str(s["frames"]), *ENC, *BT709, str(clip)], check=True)
     (shot_dir / "clip.blank.mp4").unlink(missing_ok=True)
     (shot_dir / "render_faults.json").unlink(missing_ok=True)
-    (shot_dir / "text_faults.json").unlink(missing_ok=True)
     encode("")
     faults = clip_faults(clip)
     if faults["blank"]:
@@ -2382,13 +2386,17 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
             return
         t0 = time.time()
         try:
-            entry["ok"] = bool(render_shot(ep, s))
             # text that read in every test but not in the finished render (its light and haze differ a little): its own
-            # card, or left out, and one more render (ten shots were thrown away whole over one label each)
+            # card, or left out, and one more render, never two (ten shots were thrown away whole over one label each)
+            mended = []
+
+            def mend(bad):
+                mended.append(1)
+                return bad if stop.is_set() or _past(45) else _rescue_text(shot_dir.resolve(), s, bad, entry)
+            entry["ok"] = bool(render_shot(ep, s, mend))
             faults = shot_dir / "text_faults.json"
-            if not entry["ok"] and faults.exists() and not stop.is_set() and not _past(45):
-                if not _rescue_text(shot_dir.resolve(), s, json.loads(faults.read_text()), entry):
-                    entry["ok"] = bool(render_shot(ep, s))
+            if not entry["ok"] and not mended and faults.exists() and not mend(json.loads(faults.read_text())):
+                entry["ok"] = bool(_render_shot(ep, s, None, RENDER_CHUNK))   # (EEVEE, in which the mended text was tested)
             # a render that went blank anyway, or still flashes after smoothing: one fix and one more render, if there's time
             if (shot_dir / "render_faults.json").exists() and not faults.exists() and not stop.is_set() and not _past(45):
                 entry["remade"] = True

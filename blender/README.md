@@ -105,7 +105,8 @@ CUDA, 48 samples, adaptive, denoised, in 30-frame chunks (a chunk per GPU, so on
 
 If Cycles does not deliver (no usable GPU kind at Modal, a timeout, a damaged frame, a blank, unreadable or far too dark result)
 the same shot is rendered again in EEVEE, and the log says so ("the Cycles render did not deliver"), so the worst
-case is the old result plus the minutes the failed attempt took. `CINEMA_HERO_ENGINE=eevee` turns it off. Check the
+case is the old result plus the minutes the failed attempt took. Text that can't be read in the Cycles render is put
+right first (a dark card behind it, or left out), so a shot with bad text is rendered in full twice at most. `CINEMA_HERO_ENGINE=eevee` turns it off. Check the
 first run's log for `CYCLES on OPTIX` and the seconds per frame.
 
 ## The channel's look

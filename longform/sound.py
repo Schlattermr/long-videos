@@ -58,6 +58,9 @@ def _recorded() -> dict:
 
 
 OPENING, QUIET_OPENING_DB = 100, 10   # a track starts at its first 5 s (100 steps of 50 ms) within 10 dB of its own level
+# The music evened out before it goes under the voice: within a track the loud passages are 14 dB over the quiet ones, so no
+# one volume did for both (at the one that kept the loudest off the words, the rest could not be heard: 36 dB under the voice).
+MUSIC_LEVEL = "dynaudnorm=f=500:g=15:p=0.5:m=6:r=0.1,acompressor=threshold=-24dB:ratio=3:attack=50:release=1000"
 MUSIC_LUFS = -20.0   # every track is brought to this loudness before MUSIC_VOLUME (it is the library's median)
 
 

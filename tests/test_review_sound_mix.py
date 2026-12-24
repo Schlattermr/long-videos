@@ -158,6 +158,32 @@ def test_the_music_stays_out_across_two_drops_in_a_row(tmp_path, monkeypatch):
     assert seam < playing - 15
 
 
+def test_the_music_is_heard_under_the_voice_and_never_near_it(tmp_path, monkeypatch):
+    """A quiet passage (14 dB down) and a loud one, under a narrator with pauses: both well below the voice, not lost, and
+    about as loud as each other (they were 50 and 64 dB below this voice)."""
+    total = 60
+    t = np.arange(total * SR) / SR
+    music = np.sin(2 * np.pi * 1000 * t) * np.where(t < 30, .028, .141)
+    voice = np.sin(2 * np.pi * 300 * t) * .2 * (t % 5 < 4)
+    for name, x in (("bed", music), ("voice", voice)):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-ar", "48000", "-ac", "2" if name == "bed" else "1",
+                        str(tmp_path / f"{name}.wav")], input=x.astype("<f4").tobytes(), check=True)
+    ep = FakeEpisode(tmp_path, [{"beats": [{"id": "b0"}]}], [{"id": "b0", "chapter": 0, "start": 0.0, "seconds": float(total), "spoken": 0}])
+    monkeypatch.setattr(render, "music_bed", lambda e, t: (tmp_path / "bed.wav", []))
+    monkeypatch.setattr(render, "music_plan", lambda e: [])
+    monkeypatch.setattr(render.cinema, "covered", lambda e: [])
+    monkeypatch.setattr(render.cinema, "sound_events", lambda e: [])
+    monkeypatch.setattr(render.segments, "sound_events", lambda e, gone=(): [])
+    out, _ = render.mix(ep, tmp_path / "voice.wav", total)
+    x = read(out)
+
+    def under(a):   # one second of speech: how far the music's note is below the voice's
+        f = np.abs(np.fft.rfft(x[int(a * SR):int(a * SR) + SR] * np.hanning(SR)))
+        return 20 * np.log10(f[298:303].max() / f[998:1003].max())
+    quiet, loud = [under(a) for a in (11.5, 16.5, 21.5)], [under(a) for a in (41.5, 46.5, 51.5)]
+    assert 20 < min(quiet + loud) and max(quiet + loud) < 36 and abs(quiet[0] - loud[0]) < 5, (quiet, loud)
+
+
 # ---------------------------------------------------------------- effects
 
 def test_an_effect_under_a_3d_shot_does_not_silence_the_one_after_it(monkeypatch):

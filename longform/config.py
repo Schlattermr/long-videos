@@ -58,7 +58,7 @@ CRF = os.getenv("CRF") or "20"
 X264_PRESET = os.getenv("X264_PRESET") or "veryfast"
 
 # Audio mix.
-MUSIC_VOLUME = float(os.getenv("MUSIC_VOLUME") or "0.10")
+MUSIC_VOLUME = float(os.getenv("MUSIC_VOLUME") or "0.45")   # about 22 dB under the narrator while they speak, 15 in the pauses (at least 20 keeps speech easy to follow)
 MUSIC_CARVE_DB = float(os.getenv("MUSIC_CARVE_DB") or "-4")   # dip in the music at 2.2 kHz, where the voice carries
 MUSIC_ACT_SECONDS = float(os.getenv("MUSIC_ACT_SECONDS") or "300")   # same-mood chapters share one track up to this long
 # A chapter's "music_mood" is a folder under assets/music; this is what the script writer is told about each.

@@ -167,7 +167,7 @@ def music_bed(ep: Episode, total: float) -> tuple:
 
 def mix(ep: Episode, voice: Path, total: float) -> tuple:
     """The narration through the voice chain (sound.VOICE_CHAIN), the sound effects, and music
-    under it all (a track per act, music_bed), ducked whenever the narrator speaks and faded at both ends;
+    under it all (a track per act, music_bed), evened out (sound.MUSIC_LEVEL), ducked a little whenever the narrator speaks and faded at both ends;
     the whole mix normalised to YouTube's loudness (-14 LUFS)."""
     bed, credits = music_bed(ep, total)
     gone = cinema.covered(ep)   # a 3D shot replaced the picture there: its stamps and slaps go too
@@ -194,9 +194,9 @@ def mix(ep: Episode, voice: Path, total: float) -> tuple:
     out = ep.path("build", "mix.wav")
     _, colour, lo, hi, db = variety.room_tone(ep.slug)
     ff("-i", voice, "-i", bed, "-i", sfx, "-f", "lavfi", "-i", f"anoisesrc=c={colour}:r=48000:a=0.5:d={total + 1}", "-filter_complex",
-       f"[1:a]aresample=48000,highpass=f=45,equalizer=f=2200:t=q:w=0.7:g={MUSIC_CARVE_DB},volume={MUSIC_VOLUME}{music_cues},afade=t=in:d=2,afade=t=out:st={max(total - 4, 0)}:d=4,atrim=0:{total}[m];"
+       f"[1:a]aresample=48000,highpass=f=45,equalizer=f=2200:t=q:w=0.7:g={MUSIC_CARVE_DB},{sound.MUSIC_LEVEL},volume={MUSIC_VOLUME}{music_cues},afade=t=in:d=2,afade=t=out:st={max(total - 4, 0)}:d=4,atrim=0:{total}[m];"
        f"[0:a]aresample=48000,{sound.VOICE_CHAIN},asplit=2[v][key];"
-       f"[m][key]sidechaincompress=threshold=0.02:ratio=6:attack=80:release=600[duck];"
+       f"[m][key]sidechaincompress=threshold=0.02:ratio=2:attack=80:release=600[duck];"
        f"[2:a]atrim=0:{total}[fx];"
        f"[3:a]highpass=f={lo},lowpass=f={hi},volume={db}dB[room];"
        f"[v][duck][fx][room]amix=inputs=4:duration=first:normalize=0,loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11",
