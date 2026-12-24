@@ -119,12 +119,12 @@ export const Marker: React.FC<{u: number; d: string; w: number; h: number; color
 	));
 
 // A notebook page whose lines are written one by one: ticked, or written in red and scribbled out.
-export const Checklist: React.FC<{u: number; t: number; items: {text: string; at: number; mark?: 'tick' | 'cross'}[]; rot: number; title?: string}> = ({u, t, items, rot, title}) => (
+export const Checklist: React.FC<{u: number; t: number; items: {text: string; at: number; mark?: 'tick' | 'cross' | 'none'}[]; rot: number; title?: string}> = ({u, t, items, rot, title}) => (
 	<PaperCard u={u} w={700} rot={rot} seed={12} lines>
 		{title ? <Hand u={u - .2} size={50} color="#5a4a2a" width={600}>{title}</Hand> : null}
 		{items.map((it, i) => (
 			<div key={i} style={{position: 'relative', minHeight: 86, display: 'flex', alignItems: 'center'}}>
-				{it.mark !== 'cross' ? <Marker u={t - it.at - .6} d="M5,30 L25,52 L60,5" w={70} h={60} color="#2b8a3e" width={7} dur={.25} style={{left: -6, top: 14}} /> : null}
+				{it.mark !== 'cross' && it.mark !== 'none' ? <Marker u={t - it.at - .6} d="M5,30 L25,52 L60,5" w={70} h={60} color="#2b8a3e" width={7} dur={.25} style={{left: -6, top: 14}} /> : null}
 				<div style={{marginLeft: 70}}><Hand u={t - it.at} size={52} color={it.mark === 'cross' ? RED : INK} width={530} strike={it.mark === 'cross' ? t - it.at - .9 : undefined}>{it.text}</Hand></div>
 			</div>
 		))}

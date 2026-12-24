@@ -14,7 +14,7 @@ Effects are accents: the pipeline keeps them apart (each kind has a minimum gap,
 | `scratch/` | Handwriting appears (pen or marker on paper) |
 | `typewriter/` | A timeline appears, or a document's lines are typed (a few typewriter keys) |
 | `cash/` | A dollar figure lands (a till or coin) |
-| `click/` | A sticky note, quote, label or checklist pops up |
+| `click/` | A sticky note, quote, label or checklist pops up; a news line, message, window or comic panel comes in |
 | `flash/` | A photo flashes onto the board (with a white camera flash on screen) |
 
 `click/` and `flash/` are cut from two Pixabay sounds (a mouse click, a camera flash): the click split into its press and release plus a slightly higher press, the flash trimmed to the shutter and its tail, filtered and a slightly lower copy added.

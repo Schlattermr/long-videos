@@ -126,9 +126,11 @@ const icon = (name, size, color) => ICONS[name] ? `<svg viewBox="0 0 48 48" widt
 // same torn paper, slapped on the same way, with marker ink and pushpins, so they cut together.
 const SURF = DATA.surface || "cork", SURF_INK = DATA.surface_ink || "#1d1b19";
 const DARKSURF = parseInt(SURF_INK.slice(1, 3), 16) > 128;   // slate, blueprint, desk: light ink on a dark board
-const INK = "#1d1b19", RED = DATA.accent || "#c1272d", MARK = DARKSURF ? (DATA.accent_dark || "#ff7466") : RED;
+const INK = "#1d1b19", RED = DATA.accent || "#c1272d", PALEMARK = ["cork", "kraft", "concrete"].includes(SURF),
+  // (arrows and rings straight on a mid-brown or grey board: the look's own accent there is 2 to 3:1, so a darker shade of it)
+  MARK = DARKSURF ? (DATA.accent_dark || "#ff7466") : PALEMARK ? "#" + [1, 3, 5].map(k => Math.round(parseInt(RED.slice(k, k + 2), 16) * .55).toString(16).padStart(2, "0")).join("") : RED;
 // words written straight on the board: red on cork, kraft or concrete can't be read (under 2 to 1), so there in the board's ink
-const PEN = ["cork", "kraft", "concrete"].includes(SURF) ? SURF_INK : MARK;
+const PEN = PALEMARK ? SURF_INK : MARK;
 const HL = DATA.highlight || "rgba(255, 221, 51, .85)";   // the boards' highlighter
 // pushpin colours (one per step of a flow)
 const PINS = ["#d62828", "#f2b705", "#2a9d8f", "#3a6fd8", "#8e5cc8", "#3f9b4f"];
@@ -1167,7 +1169,7 @@ function buildStack(b, i) {
     const at = was.length > 1 && Math.max(...was) === +z.s.value && Math.min(...was) === +a.s.value ? b.start - 5
       : Math.max(Math.min(Math.max(...real.map(p => p.s.at)) + 1.5, b.end - 1.4), b.start + .3);   // written and arrowed before the cut
     const ax = a.x + (SWD + DEP) / 2, zx = z.x + (SWD + DEP) / 2;
-    const note = el("div", `position:absolute;font-family:Caveat;font-size:96px;line-height:1;color:${PEN};white-space:nowrap;opacity:0`, `${esc(rt)}× more`, view);
+    const note = el("div", `position:absolute;font-family:Caveat;font-size:96px;line-height:1;color:${PEN};white-space:nowrap;opacity:0`, `${esc(rt)}× as much`, view);
     // in the open air above the smaller pile, never over the bigger one
     const nw = note.offsetWidth, zl = zx > ax ? z.x - 40 : z.x + SWD + DEP + 40;
     const nx = zx > ax ? Math.max(40, Math.min(ax - nw / 2, zl - nw)) : Math.min(W - 40 - nw, Math.max(ax - nw / 2, zl));

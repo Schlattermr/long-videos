@@ -2,7 +2,7 @@
 clock face or a jar of coins), drawn here with Pillow and laid over the finished picture with ffmpeg.
 
 The script's "device" is {"kind", "label", "stops": [{"chapter", "level" 0-1, "text"}]}. A stop is in force from its chapter's
-start until the next stop's chapter. It is hidden in the cold open, over chapter cards, and over the closing card.
+start until the next stop's chapter. It is hidden in the cold open, over chapter cards, over 3D shots, and over the closing card.
 """
 import json
 import math
@@ -196,6 +196,8 @@ def _values(text: str) -> list:
 _ONES = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
                                      "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
 _TENS = {w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if i > 1}
+_TWO = {t + o: _TENS[t] + _ONES[o] for t in _TENS for o in _ONES if 0 < _ONES[o] < 10}   # ("twenty-six", one word)
+_NUM = {*_ONES, *_TENS, *_TWO}
 _SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
 
 
@@ -204,21 +206,39 @@ def _spoken(words: list) -> list:
     return [(v, i) for v, i, _ in _spoken_spans(words)]
 
 
-def _spoken_spans(words: list) -> list:
+def _joins(w: list, j: int, before: str) -> bool:
+    """Whether the "and" at w[j] is inside a number ("two hundred and fifty", "two thousand and eight") and not between
+    two of them ("between two hundred and three hundred", "two hundred and one of them")."""
+    k = j + 1
+    while k < len(w) and (w[k] in _NUM or w[k] == "hundred" or w[k] in _SCALE):
+        k += 1
+    after = w[j + 1:k]
+    if not after or after[0] not in _NUM or "hundred" in after or (after == ["one"] and w[k:k + 1] == ["of"]):
+        return False
+    if w[j - 1] == "thousand":
+        return not any(x in _SCALE for x in after) and before != "between"
+    return w[j - 1] == "hundred" and (before != "between" or (w[k:k + 1] == ["and"] and w[k + 1:k + 2] and w[k + 1] in _NUM))
+
+
+def _spoken_spans(words: list, before: str = "") -> list:
     """The amounts said in words ('twenty six point six billion', 'thirty four and a half billion') as
-    (number, index of its first word, index after its last): the narration spells its figures out for the voice."""
+    (number, index of its first word, index after its last): the narration spells its figures out for the voice.
+    before: the word said just before them."""
     w = [re.sub(r"[^a-z0-9]", "", str(x).lower()) for x in words]   # ("billion." at the end of a sentence)
+    ends = [bool(re.search(r"[,.!?;:]\W*$", str(x))) for x in words]   # a pause ends a number ("in twenty twenty, five hundred million")
     out, i, last = [], 0, 0
     while i < len(w):
-        if w[i] not in _ONES and w[i] not in _TENS:
+        if w[i] not in _NUM:
             i += 1
             continue
         start, total, cur, j = i, 0.0, 0.0, i
         while j < len(w):
             x = w[j]
-            if x in _TENS and cur % 100 == 0 and (j == start or w[j - 1] in ("hundred", "and") or w[j - 1] in _SCALE):
-                cur += _TENS[x]
-            elif x in _ONES and (cur % 10 == 0 and (j == start or w[j - 1] in _TENS or w[j - 1] in ("hundred", "and") or w[j - 1] in _SCALE)):
+            if j > start and ends[j - 1]:
+                break
+            if (x in _TENS or x in _TWO) and cur % 100 == 0 and (j == start or w[j - 1] in ("hundred", "and") or w[j - 1] in _SCALE):
+                cur += _TENS.get(x) or _TWO[x]
+            elif x in _ONES and (cur % 10 == 0 and (j == start or (w[j - 1] in _TENS and _ONES[x] < 10) or w[j - 1] in ("hundred", "and") or w[j - 1] in _SCALE)):
                 cur += _ONES[x]
             elif x == "hundred" and cur:
                 cur *= 100
@@ -228,8 +248,12 @@ def _spoken_spans(words: list) -> list:
                     frac, k = frac + str(_ONES[w[k]]), k + 1
                 cur, j = cur + float("0." + frac), k - 1
             elif x == "and" and w[j + 1:j + 3] == ["a", "half"]:
-                cur, j = cur + .5, j + 2
-            elif x == "and" and w[j - 1] == "hundred" and j + 1 < len(w) and (w[j + 1] in _ONES or w[j + 1] in _TENS):
+                if w[j - 1] in _SCALE:   # ("one million and a half" is 1.5 million)
+                    total += .5 * _SCALE[w[j - 1]]
+                else:
+                    cur += .5
+                j += 2
+            elif x == "and" and _joins(w, j, w[start - 1] if start else before):
                 pass
             elif x in _SCALE and (cur or total):
                 total, cur = total + (cur or 1) * _SCALE[x], 0.0
@@ -253,7 +277,11 @@ def figures(text: str) -> str:
 
 
 def _two(w: list, i: int) -> tuple | None:
-    """A number from 10 to 99 said from w[i]: (value, index after it)."""
+    """A number from 10 to 99 (or "oh five") said from w[i]: (value, index after it)."""
+    if i < len(w) and w[i] in _TWO:
+        return _TWO[w[i]], i + 1
+    if w[i:i + 1] == ["oh"] and i + 1 < len(w) and 0 < _ONES.get(w[i + 1], 0) < 10:
+        return _ONES[w[i + 1]], i + 2
     if i < len(w) and w[i] in _TENS:
         if i + 1 < len(w) and 0 < _ONES.get(w[i + 1], 0) < 10:
             return _TENS[w[i]] + _ONES[w[i + 1]], i + 2
@@ -261,32 +289,64 @@ def _two(w: list, i: int) -> tuple | None:
     return (_ONES[w[i]], i + 1) if i < len(w) and _ONES.get(w[i], 0) >= 10 else None
 
 
-_ORDINALS = set("first second third fourth fifth sixth seventh eighth ninth".split())
+_ORDINALS = set("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth "
+                "sixteenth seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth "
+                "ninetieth hundredth thousandth millionth billionth".split())
+_YEARS = {"seventeen": 1700, "eighteen": 1800, "nineteen": 1900, "twenty": 2000}
+
+
+def _year_at(w: list, i: int) -> tuple | None:
+    """A year said from w[i] ("nineteen ninety nine", "twenty oh eight"): (year, index after it)."""
+    two = _two(w, i + 1) if w[i] in _YEARS else None
+    if not two or (_YEARS[w[i]] < 1900 and two[0] < 20 and w[i + 1] != "oh"):   # ("seventeen eighteen year olds")
+        return None
+    # "in twenty twenty two hundred stores": the two goes with its hundred
+    for v, end in [two] + ([(_TENS[w[i + 1]], i + 2)] if w[i + 1] in _TENS else []):
+        if end >= len(w) or w[end] not in ("hundred", "point", "percent", "dollars", "cents", *_SCALE):
+            return _YEARS[w[i]] + v, end
+    return None
 
 
 def _figures(part: str) -> str:
     raw = part.split(" ")
     w = [re.sub(r"[^a-z0-9]", "", x.lower()) for x in raw]
     out, i = [], 0
+
+    def put(text: str, a: int, b: int) -> None:   # in place of raw[a:b], with the quote marks or brackets round it
+        lead, tail = re.match(r"[^\w$]*", raw[a])[0], re.search(r"[^\w%]*$", raw[b - 1])[0]
+        out.append(lead + text + (tail if lead or tail not in ("'", "\u2019") else ""))   # (not "dollars'" its apostrophe)
+
     while i < len(raw):
-        two = _two(w, i + 1) if w[i] in ("nineteen", "twenty") else None
-        if two and (two[1] >= len(w) or w[two[1]] not in ("hundred", "point", "percent", "dollars", "cents", *_SCALE)):   # a year
-            out.append(str({"nineteen": 1900, "twenty": 2000}[w[i]] + two[0]))
-            i = two[1]
+        year = _year_at(w, i)
+        if year:
+            put(str(year[0]), i, year[1])
+            i = year[1]
             continue
-        v, a, b = next((s for s in _spoken_spans(w[i:]) if s[1] == 0), (None, 0, 0)) if w[i] in _ONES or w[i] in _TENS else (None, 0, 0)
-        unit = w[i + b] if v is not None and i + b < len(w) else ""
-        ranged = unit == "dollars" and i and w[i - 1] in ("to", "or")   # ("two to three dollars" stays whole)
-        if v is None or unit in _ORDINALS or unit.endswith("ies") or (v < 13 and v == int(v) and (ranged or unit not in ("percent", "dollars"))):
+        v, a, b = next((s for s in _spoken_spans(w[i:], w[i - 1] if i else "") if s[1] == 0), (None, 0, 0)) if w[i] in _NUM else (None, 0, 0)
+        if v is None:
             out.append(raw[i])
             i += 1
             continue
-        i += b
+        unit = w[i + b] if i + b < len(w) else ""
+        as_said = lambda k: 0 <= k < i and w[k] in _NUM and out[k - i] == raw[k]   # the word at k is a number left in words
+        # numbers said one after the other ("seven thirty", "fifty fifty", "seven forty seven") are a time, a name or a
+        # score, not amounts; and a range keeps one form ("two to three hundred dollars", never "two to $300")
+        if unit in _NUM or as_said(i - 1) or w[i - 1:i] == ["point"] \
+                or (w[i - 1:i] in (["to"], ["or"]) and as_said(i - 2)) or (w[i - 1:i] == ["and"] and w[i - 3:i - 2] == ["between"] and as_said(i - 2)):
+            out += raw[i:i + b]
+            i += b
+            continue
+        if unit in _ORDINALS or (unit == "and" and i + b + 1 < len(w) and w[i + b + 1] in _ORDINALS) or (unit.endswith("ies") and unit[:-3] + "y" in _TENS) \
+                or (v < 13 and v == int(v) and unit not in ("percent", "dollars")):
+            out.append(raw[i])
+            i += 1
+            continue
         big = next((k for k in ("trillion", "billion", "million") if v >= _SCALE[k]), None)
-        n = f"{v / _SCALE[big]:.4g} {big}" if big else f"{v:,.10g}" if v >= 10000 or not 1900 <= v < 2100 else f"{v:g}"
+        n = f"{v / _SCALE[big]:.10g} {big}" if big else f"{v:,.10g}" if v >= 10000 or not 1900 <= v < 2100 else f"{v:g}"
         n = f"${n}" if unit == "dollars" else f"{n}%" if unit == "percent" else n
-        i += unit in ("dollars", "percent")
-        out.append(n)
+        end = i + b + (unit in ("dollars", "percent"))
+        put(n, i, end)
+        i = end
     return " ".join(out)
 
 
@@ -336,7 +396,8 @@ def overlay_args(ep: Episode, video: Path) -> tuple | None:
     dev = script["device"]
     look = looks.look_for(ep.slug, script)
     accent = looks.style(look)["accent"]
-    hide = cards(script, ep.beats(), timeline)
+    from . import cinema
+    hide = cards(script, ep.beats(), timeline) + cinema.covered(ep)   # (nor over a 3D shot: its dark corners count as empty)
     where = corner(ep.slug)
     vw, vh = (int(v) for v in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                                "stream=width,height", "-of", "csv=p=0", str(video)],
