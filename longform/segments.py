@@ -446,7 +446,10 @@ def thumbnail_props(ep: Episode, shot: dict) -> dict:
     script = ep.load("script.json")
     # checked like any beat's scene (a real set, poses and props, cast entries that are objects)
     titles = {"episode": script.get("title", ""), "chapters": [c.get("title", "") for c in script.get("chapters", [])]}
+    asked = bool(isinstance(shot, dict) and shot.get("cast"))
     shot, _ = shots.fix_shot(dict(shot if isinstance(shot, dict) else {}, kind="scene"), script.get("cast") or {}, titles, 0)
+    if asked and not shot.get("cast") and shot.get("set") != "city":   # (an empty room is not the idea: a photo is used instead)
+        raise ValueError("nobody in this thumbnail scene is in the episode's cast")
     cast = {k: v.get("look", v) for k, v in (script.get("cast") or {}).items() if isinstance(v, dict)}
     look = looks.look_for(ep.slug, script)
     actors = []

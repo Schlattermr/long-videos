@@ -3,8 +3,8 @@ import re
 
 import pytest
 
-from longform import shots
-from test_review_scenes3d import LONG, SRC, paper, props, renderer  # noqa: F401  (renderer is a fixture)
+from longform import segments, shots
+from test_review_scenes3d import LONG, SRC, Ep, paper, props, renderer  # noqa: F401  (renderer is a fixture)
 
 DESK = {"start": 0, "end": 6, "set": "office", "camera": {"preset": "detail", "prop": 0},
         "actors": [{"id": "a", "mark": "desk", "poses": [[0, "sit"], [3, "type"]]}], "props": [{"type": "laptop", "at": "desk", "dx": 0, "y": .8}]}
@@ -112,3 +112,12 @@ def test_a_third_pose_right_after_getting_up_is_no_jump(renderer):
     xs = renderer("return Array.from({length: 30}, (_, i) => m.place(x, x.actors[0], .8 + i * .03, null, {}).x)",
                   {"start": 0, "end": 3, "set": "office", "camera": {}, "actors": [a]})
     assert max(abs(p - q) for p, q in zip(xs, xs[1:])) < .1 and xs[-1] != xs[0]
+
+
+def test_a_thumbnail_scene_without_its_people_is_not_an_empty_room():
+    ep = Ep([])
+    shot = {"set": "boardroom", "camera": {"preset": "close", "subject": "boss"}, "cast": [{"id": "boss", "mark": "head"}]}
+    with pytest.raises(ValueError):   # (package._background then uses a photo)
+        segments.thumbnail_props(ep, shot)
+    assert segments.thumbnail_props(ep, dict(shot, cast=[{"id": "a", "mark": "head"}]))["shots"][0]["actors"]
+    assert segments.thumbnail_props(ep, {"set": "vault"})["shots"]   # a place on its own was asked for
