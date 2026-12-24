@@ -66,7 +66,7 @@ def test_a_place_by_another_name_is_that_place(name, place):
     assert _fix({"kind": "scene", "set": name})["set"] == place
 
 
-@pytest.mark.parametrize("text", ["Fees of 5-10% on each sale", "Fees of 5 to 10%", "between 5 and 10% of sales", "20\u201120% of staff", "3 or 4%"])
+@pytest.mark.parametrize("text", ["Fees of 5-10% on each sale", "Fees of 5 to 10%", "between 5 and 10% of sales", "20\u201330% of staff", "3 or 4%"])
 def test_a_range_is_never_shown_as_its_upper_end(text):
     assert variety._figure_item(text, text) is None
 
@@ -147,3 +147,45 @@ def test_a_staged_scene_put_on_the_board_no_longer_calls_its_evidence_a_reconstr
              {"type": "tag", "value": 80, "prefix": "$", "text": "the final offer"}]
     items = shots.as_board({"kind": "scene", "paper": paper}, "say")["items"]
     assert [i.get("text") or i["label"] for i in items] == ["Springfield, Ohio", "the final offer"]
+
+
+def test_the_plain_version_of_two_sides_keeps_both():
+    pts = [{"side": "left", "text": t} for t in "abc"] + [{"side": "right", "text": "d"}]
+    got = shots.fallback({"kind": "versus", "left": "Claim", "right": "Record", "points": pts}, "say", {})
+    assert [p["text"] for p in got["points"]] == ["a", "d"]
+
+
+@pytest.mark.parametrize("text,want", [
+    ("$10-billion loss", (10, " billion", "loss")), ("The refit: minus $63M", (-63, "M", "The refit")), ("$1M+ a year", (1, "M+", "a year")),
+    ("$7M. From where?", (7, "M", "From where?")), ("Loses about $5M a day", (5, "M", "Loses about $5M a day"))])
+def test_a_big_figure_keeps_its_size_sign_and_plus_and_is_not_said_twice(text, want):
+    n = variety._figure_item(text, text)
+    assert (n["value"], n["suffix"], n["label"]) == want
+
+
+def test_a_row_said_to_have_no_mark_is_not_ticked():
+    rows = [{"text": "a", "mark": "tick"}, {"text": "b", "mark": "none"}, {"text": "c"}]
+    got = _fix({"kind": "board", "items": [{"type": "list", "items": rows}]})["items"][0]["items"]
+    assert [r["mark"] for r in got] == ["tick", "none", "tick"]
+
+
+def test_two_people_never_end_on_one_spot_when_walks_fill_the_place():
+    import math
+    import random
+    r, cast, cat = random.Random(5), {k: {"name": k} for k in "abcd"}, shots.catalogue()
+    places = ("jet", "home", "restaurant", "interrogation", "aisle")
+    for _ in range(1500):
+        place = r.choice(places)
+        marks, xy = cat["sets"][place], cat["spots"][place]
+        people = [{"id": k, "mark": r.choice(marks), "pose": r.choice(["stand", "sit"]), "walk": {"to": r.choice(marks)}} for k in cast]
+        shot = shots.fix_shot({"kind": "scene", "set": place, "cast": people}, cast, TITLES, 1)[0]
+        for spots in ([a["mark"] for a in shot["cast"]], [(a.get("walk") or {}).get("to", a["mark"]) for a in shot["cast"]]):
+            assert all(math.dist(xy[p], xy[q]) >= .5 for i, p in enumerate(spots) for q in spots[i + 1:]), shot["cast"]
+        assert shots.fix_shot(copy.deepcopy(shot), cast, TITLES, 1)[0] == shot
+
+
+def test_a_document_line_too_long_for_the_page_says_it_was_cut():
+    fix = lambda t: _fix({"kind": "document", "style": "memo", "lines": [{"text": t}]})["lines"][0]["text"]
+    long = fix("we expect the review to be over by spring " * 4)
+    assert long.endswith("…") and len(long) <= 110
+    assert fix("Pay by Friday.") == "Pay by Friday." and fix(long) == long   # the same at the next check

@@ -416,7 +416,7 @@ def _media_rows(shot: dict) -> list:
 
 
 # a sum of money or a percentage, as written on screen ("$650M", "-60.6%", "$1.3 billion"); a bare number may be a date
-_FIGURE = re.compile(r"(?<![\w.,$])([-+\u2212]?)([$\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)(%|[KMBT]\b| (?:thousand|million|billion|trillion)\b)?(?![\w%]|[.,]\d)", re.I)
+_FIGURE = re.compile(r"(?<![\w.,$])([-+\u2212]?)([$\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)(%|[KMBT]\b|[ -](?:thousand|million|billion|trillion)\b)?(?![\w%]|[.,]\d)", re.I)
 
 
 # the first half of a range, or of a choice, whose figure comes after it ("5-10%", "5 to 10%", "3 or 4%")
@@ -433,16 +433,18 @@ def _figure_item(text: str, label: str, **timing) -> dict | None:
     if len(hits) != 1 or re.match(r"\s*(?:-|\u2013|to\b)\s*[$\u20ac\u00a3]?\d", text[hits[0].end():]) or _RANGE.search(text[:hits[0].start()]):
         return None
     m = hits[0]
+    minus = re.search(r"\bminus\s*$", text[:m.start()], re.I)
     bare = lambda x: x[0].strip("-+\u2212 ").lower()
-    if bare(m) not in [bare(x) for x in _FIGURE.finditer(label)]:
-        left, right = text[:m.start()].rstrip(), text[m.end():]
-        clean = (not left or left[-1] in ":,-") and (not right.strip() or right[0] in " :,.")
-        own = " ".join(f"{left.rstrip(' :,-')} {right.lstrip(' :,.-')}".split())
-        label = (own if clean else text.strip()) or label
-    digits, unit = m[3].replace(",", ""), m[4] or ""
-    out = {"type": "number", "value": float(digits) if "." in digits else int(digits), "prefix": m[2], "suffix": unit if len(unit) > 1 else unit.upper(),
+    named = next((x for x in _FIGURE.finditer(label) if bare(x) == bare(m)), None)   # the figure in the label itself
+    of, at = (label, named) if named else (text, m)
+    left, right = re.sub(r"\bminus\s*$", "", of[:at.start()], flags=re.I).rstrip(), re.sub(r"^\+", "", of[at.end():])
+    clean = (not left or left[-1] in ":,-") and (not right.strip() or right[0] in " :,.")
+    own = " ".join(f"{left.rstrip(' :,-')} {right.lstrip(' :,.-')}".split())
+    label = own if clean and (own or named) else of.strip() if not clean else label   # (big above it: not said again)
+    digits, unit = m[3].replace(",", ""), (m[4] or "").replace("-", " ")
+    out = {"type": "number", "value": float(digits) if "." in digits else int(digits), "prefix": m[2], "suffix": (unit if len(unit) > 1 else unit.upper()) + "+" * (text[m.end():m.end() + 1] == "+"),
            "label": label, **timing}
-    if m[1] in ("-", "\u2212"):
+    if minus or m[1] in ("-", "\u2212"):
         out["value"] = -out["value"]
     if "." in digits:
         out["decimals"] = len(digits.split(".")[1])

@@ -534,7 +534,7 @@ const Factory: SetDef['C'] = ({t}) => (
 );
 
 const TradingFloor: SetDef['C'] = ({o, t}) => {
-	const tick = scrollTex(textTex(o.ticker ?? 'DOW -2.3%   NASDAQ -3.1%   S&P 500 -2.7%   ', '#05070d', '#ff5a5a', 2048, 120, 'Inter'), t * .05);
+	const tick = scrollTex(textTex(o.ticker ?? 'LIVE MARKET DATA   TRADING FLOOR   STOCKS   BONDS   ', '#05070d', '#ff5a5a', 2048, 120, 'Inter'), t * .05);
 	return (
 		<group>
 			<Bg c={'#0d1018'} />

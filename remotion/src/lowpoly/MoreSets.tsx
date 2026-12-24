@@ -230,7 +230,7 @@ const Garage: SetDef['C'] = ({o, t}) => (
 );
 
 const Newsroom: SetDef['C'] = ({o, t}) => {
-	const tick = scrollTex(textTex(o.ticker ?? 'BREAKING NEWS   MARKETS REACT   MORE TO COME   ', '#b4121b', '#ffffff', 2048, 120, 'Inter'), t * .06);
+	const tick = scrollTex(textTex(o.ticker ?? 'BREAKING NEWS   LIVE COVERAGE   MORE TO COME   ', '#b4121b', '#ffffff', 2048, 120, 'Inter'), t * .06);
 	return (
 		<group>
 			<Bg c={'#05070f'} />

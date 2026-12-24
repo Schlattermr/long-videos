@@ -222,7 +222,7 @@ def _ticks(rows: list) -> list:
     """A list where some rows are ticked: every row without a mark of its own is ticked too (one
     tick and four bare rows looked like a mistake)."""
     if any(isinstance(r, dict) and r.get("mark") == "tick" for r in rows):
-        return [dict(r, mark="tick") if isinstance(r, dict) and r.get("mark") in (None, "", "none") else r for r in rows]
+        return [dict(r, mark="tick") if isinstance(r, dict) and r.get("mark") in (None, "") else r for r in rows]   # (one said to be "none" is not done)
     return rows
 
 
@@ -419,6 +419,10 @@ def fix_shot(shot: dict, cast: dict, titles: dict, chapter: int) -> tuple:
                 m = seat(m)
             if near(m):   # two people on (or right by) one spot would stand inside each other
                 free = [x for x in (seats_free if m in seats else []) + [x for x in marks if x not in ROLE_SEATS] if not near(x)]   # a seat's sitter to another seat first
+                if not free and any(x.get("walk") for x in actors):   # their walks fill every spot: nobody walks, and there is room
+                    still = [{k: v for k, v in x.items() if k != "walk"} for x in _dicts(shot["cast"])]
+                    done, more = fix_shot({**shot, "cast": still}, cast, titles, chapter)
+                    return done, notes + [f"nobody walks (no spot left for {a['id']})"] + more
                 m = free[0] if free else m
                 notes.append(f"{a['id']} moved to {m!r} (spot taken)")
             taken.add(m)
@@ -818,6 +822,9 @@ def fallback(shot: dict, say: str, cast: dict) -> dict:
         if k == "web":
             ids = {n.get("id") for n in part if isinstance(n, dict)}
             rest["links"] = [x for x in _dicts(shot.get("links")) if x.get("from") in ids and x.get("to") in ids][:1]
+        if k == "versus":   # the first point of each side: three of one side's left the other with nothing to say
+            both = [next((x for x in _dicts(shot.get("points")) if x.get("side") == side), None) for side in ("left", "right")]
+            part = [x for x in both if x] or part
         part = part if len(part) >= (2 if k in ("chart", "stack") else 1) else []
         title = _short(shot.get("title"), 90) or ("" if part else line)   # the line only when nothing else is left
         return {"kind": k, **({"title": title} if title else {}), **rest, CONTENT[k]: part}
@@ -1393,7 +1400,7 @@ def _fix_document(shot: dict, notes: list) -> dict:
         if isinstance(ln, (list, tuple)) and len(ln) >= 2:   # ["Booking fee", "$4"]
             ln = {"text": ln[0], "amount": ln[1]}
         ln = {"text": ln} if isinstance(ln, str) else dict(ln) if isinstance(ln, dict) else None
-        text = _short((ln or {}).get("text"), 110)
+        text = _quoted((ln or {}).get("text"), 110)
         if not text:
             continue
         if len(lines) >= MAX_LINES:

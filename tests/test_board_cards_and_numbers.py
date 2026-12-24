@@ -143,3 +143,22 @@ def test_board_marks_land_where_they_belong(tmp_path):
 def test_a_row_marked_none_gets_no_tick_in_a_scene_either():
     src = (ROOT / "remotion" / "src" / "Paper.tsx").read_text()
     assert "it.mark !== 'none' ? <Marker" in src and 'row.mark !== "none"' in (SCENES / "board.html").read_text()
+
+
+def test_a_stray_value_where_a_list_belongs_does_not_stop_the_render(tmp_path, monkeypatch):
+    junk = [{"type": "note", "text": "a", "events": 7}, {"type": "list", "title": "L", "items": 3}, {"type": "note", "text": "b", "events": ["x", ["2020", "y"]]}]
+    scene = {"kind": "scene", "set": "office", "camera": {"preset": "wide"}, "cast": [], "paper": [{"type": "checklist", "text": "c", "items": 5}]}
+    ep = _episode(tmp_path, monkeypatch, [{"id": "b0", "say": "Something happened.", "shot": {"kind": "board", "items": junk}},
+                                          {"id": "b1", "say": "Something else did.", "shot": scene}])
+    board, room = segments.plan_segments(ep)[:2]
+    items = segments.board_data(ep, board, None)[0]["beats"][0]["items"]
+    assert [i.get("events") for i in items] == [[], None, [["2020", "y"]]] and items[1]["items"] == []
+    assert segments.scene_props(ep, room)["paper"][0]["items"] == []
+    assert segments.sound_events(ep)
+
+
+def test_a_set_without_words_shows_no_invented_figures():
+    from longform.segments import REMOTION
+    for f in ("Sets.tsx", "MoreSets.tsx"):
+        for words in re.findall(r"o\.(?:ticker|screen|sign) \?\? '([^']*)'", (REMOTION / "src" / "lowpoly" / f).read_text()):
+            assert "%" not in words and "$" not in words, words
