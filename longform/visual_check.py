@@ -161,7 +161,7 @@ def _as_drawn(shot: dict, bid: str, media: dict) -> dict:
         shot = footage.as_photo(shot)
     if segments.seg_kind(shot) != "board":
         return shot
-    items = [{"type": "note", "text": it.get("caption") or it.get("fallback") or it.get("query", ""), "_no_photo": True}
+    items = [{"type": "note", "text": segments._no_photo_note(it), "_no_photo": True}
              if it.get("type") == "photo" and not media.get(f"{bid}:{i}") else it
              for i, it in enumerate(shot.get("items") or []) if isinstance(it, dict)]
     if any(it.get("type") not in segments.NOTE_LIKE for it in items):
@@ -286,13 +286,13 @@ def _judge(batch: list) -> list:
         if not isinstance(p, dict):
             continue
         try:
-            k = int(p.get("frame"))
-        except (TypeError, ValueError):
+            k = int(re.search(r"\d+", str(p.get("frame"))).group())   # ("Frame 3" is 3: the fault was dropped without a word)
+        except AttributeError:
             continue
         if not 1 <= k <= len(batch):   # frame 0 would otherwise be read as the last one
             continue
         fr = batch[k - 1]
-        out.append({"id": fr["id"], "time": fr["time"], "at": _clock(fr["time"]), "severity": "serious" if p.get("severity") == "serious" else "minor",
+        out.append({"id": fr["id"], "time": fr["time"], "at": _clock(fr["time"]), "severity": "serious" if str(p.get("severity")).strip().lower() == "serious" else "minor",
                     "what": str(p.get("what", ""))[:200], "say": fr["say"][:160], "file": str(fr["file"]),
                     "kind": p.get("kind") if p.get("kind") in KINDS else "other", "scene": fr.get("scene", "?")})
     return out
@@ -352,7 +352,7 @@ def _find(sc: dict, bid: str):
 # What a picture that builds over several beats is made of: a repair may not touch it (the Delta episode's repairs
 # rewrote cards in the middle of a build, so a card swapped or vanished at the next line)
 BUILT = {"flow": "nodes", "web": "nodes", "chart": "points", "stack": "stacks", "timeline": "events", "document": "lines",
-         "map": "places"}
+         "map": "places", "sheet": "rows", "split": "items", "versus": "points", "headlines": "items", "blueprint": "zones"}
 
 
 def _in_build(ep: Episode, bid: str) -> bool:
@@ -440,7 +440,7 @@ def _photos_follow(ep: Episode, bid: str, new: dict, pool: dict) -> tuple:
         if it.get("type") == "photo" and it.get("query") not in pool:
             if others:
                 continue
-            it = {"type": "note", "text": it.get("caption") or it.get("query") or ""}
+            it = {"type": "note", "text": segments._no_photo_note(it)}
         if it.get("type") == "note" and not str(it.get("text", "")).strip():
             continue
         if it.get("type") == "photo":   # photos are found by their place on the board
@@ -461,14 +461,16 @@ def _apply(ep: Episode, bid: str, new: dict, pool: dict) -> bool:
     new = dict(new, kind=kind)   # a change of kind would move the segment boundaries
     titles = {"episode": sc.get("title", ""), "chapters": [c.get("title", "") for c in sc.get("chapters", [])]}
     new, _ = shots.fix_shot(new, sc.get("cast") or {}, titles, ci)
-    media = None
+    media, built = None, kind in BUILT and _in_build(ep, bid)
     if kind == "board":
         new, media = _photos_follow(ep, bid, new, pool)
-    elif kind == "web":
+    elif kind == "web" and not built:   # (its people stay as they were: a portrait the rewrite forgot went out of the index)
         new, media = _web_photos_follow(ep, bid, new, pool)
-    if kind in BUILT and _in_build(ep, bid):   # part of a build: its parts and title stay as the build has them
+    if built:   # part of a build: its parts and title stay as the build has them
         key = BUILT[kind]
         new = dict(new, **{key: copy.deepcopy(old.get(key) or [])}, title=old.get("title", new.get("title")))
+        if kind != "split":   # (a page goes on only under the very same heading; a receipt also by its lines)
+            new.update({f: old[f] for f in ("heading", "left", "right") if f in old})
         if kind in ("flow", "web"):
             ids = {n.get("id") for n in new[key] if isinstance(n, dict)}
             new["links"] = [x for x in new.get("links") or [] if isinstance(x, dict) and x.get("from") in ids and x.get("to") in ids]

@@ -142,7 +142,7 @@ def test_a_failed_render_machine_does_not_stop_the_finish():
 def test_a_repair_that_breaks_a_receipts_sum_is_not_used(tmp_path, monkeypatch):
     from longform import visual_check
     receipt = lambda items: {"kind": "split", "heading": "$100 OF SALES", "items": [{"text": t, "amount": a} for t, a in items],
-                             "total": {"label": "TOTAL", "amount": "$100"}, "split": None}
+                             "total": {"label": "TOTAL", "amount": "$100"}}
     monkeypatch.setattr("longform.episode.EPISODES", tmp_path, raising=False)
     ep = Episode("e")
     good = [("Fares", "$65"), ("Spent on board", "$35")]
@@ -151,6 +151,7 @@ def test_a_repair_that_breaks_a_receipts_sum_is_not_used(tmp_path, monkeypatch):
     before = ep.load("script.json")
     assert not visual_check._apply(ep, "c00b001", receipt([("Your cruise spending", "$100")]), {})   # printed under the two above it
     assert not visual_check._apply(ep, "c00b000", receipt([("Fare", "$60"), ("Spent on board", "$35")]), {})
+    assert not visual_check._apply(ep, "c00b001", dict(receipt(good), total={"label": "TOTAL", "amount": "$90"}), {})   # (its lines stay as they are)
     assert ep.load("script.json") == before
     assert visual_check._apply(ep, "c00b001", dict(receipt(good), heading="$100 OF SALES, 2025"), {})
 
