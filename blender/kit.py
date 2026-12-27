@@ -54,6 +54,7 @@ def _cycles(s) -> None:
     """Cycles on the GPU: OptiX, else CUDA (or HIP, Metal, oneAPI). With no GPU this
     raises, so the render fails in seconds and is done in EEVEE instead (Cycles on two CPU cores would take hours)."""
     s.render.engine = "CYCLES"
+    s.render.use_persistent_data = True   # what doesn't move stays loaded from frame to frame: the same picture, sooner
     c = s.cycles
     c.samples = int(os.getenv("CINEMA_SAMPLES", "48"))
     c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02

@@ -551,7 +551,7 @@ const cameraRaw = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 	const front = (d: number, side: number, y: number): V3 => [Math.sin(r) * d + Math.cos(r) * side, y, Math.cos(r) * d - Math.sin(r) * side];
 	switch (c.preset) {
 		case 'medium': if (S) base = {pos: add(S, front(3.0, .7, 1.55)), look: add(S, [0, 1.15, 0]), fov: 36}; break;
-		case 'close': if (S) base = {pos: add(S, front(2.1, .45, 1.55)), look: add(S, [0, 1.38, 0]), fov: 34}; break;
+		case 'close': if (S) base = {pos: add(S, front(2.1, .45, 1.55)), look: add(S, [0, 1.45, 0]), fov: 34, near: true}; break;
 		case 'low': if (S) base = {pos: add(S, front(2.7, .8, .95)), look: add(S, [0, 1.4, 0]), fov: 38}; break;
 		case 'two_shot': if (S && other) {
 			const mid: V3 = [(S[0] + other[0]) / 2, S[1], (S[2] + other[1]) / 2]; const d = Math.hypot(S[0] - other[0], S[2] - other[1]) || 1;
@@ -755,7 +755,8 @@ const move = (m: string | undefined, P: V3, L: V3, u: number, base: Cam): Cam =>
 			const a = lerp(-.3, .3, u), dx = P[0] - L[0], dz = P[2] - L[2];
 			return {...base, pos: [L[0] + dx * Math.cos(a) - dz * Math.sin(a), P[1], L[2] + dx * Math.sin(a) + dz * Math.cos(a)]};
 		}
-		default: return {...base, pos: lerp3(P, L, .22 * u)};  // a steady push in
+		// a steady push in (a gentler one on a close-up, base.near: pushed in as far, it ended with the top of the head cut off)
+		default: return {...base, pos: lerp3(P, L, (base.near ? .12 : .22) * u)};
 	}
 };
 

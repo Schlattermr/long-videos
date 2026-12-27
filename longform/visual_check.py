@@ -273,7 +273,9 @@ def _judge(batch: list) -> list:
         "object; text running off the screen, or unreadable on top of other text.\n"
         "minor: awkward but watchable (a small overlap, a cramped label, a photo that doesn't fit the line).\n"
         "Not problems: the simple faceless figures, handwriting or items still animating in, a deliberately empty "
-        "board area, motion blur from a camera move or a card sliding away.")}]
+        "board area, motion blur from a camera move or a card sliding away. A 3D scene is cut between camera angles within one "
+        "line, so a shot of two people may be seen here from a later angle: closer, on one of them, or on an object they named. "
+        "That is not missing content.")}]
     for i, fr in enumerate(batch, 1):
         blocks += [{"type": "text", "text": f"Frame {i} at {_clock(fr['time'])}. Said: \"{fr['say'][:200]}\". "
                                             f"Meant to show: {fr['meant'][:300]}"},

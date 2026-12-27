@@ -1634,6 +1634,7 @@ def test(shot_dir: Path, frames: int, n: int) -> dict:
 
 
 PREVIEW_SCALE, PREVIEW_SAMPLES = 25, 16   # the whole-shot preview: 480x270, few samples (a minute or two at Modal)
+PREVIEW_CHUNK = 120   # frames of it per machine
 
 
 def _runs(frames: list) -> str:
@@ -1660,12 +1661,19 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
     pdir = shot_dir / "tests" / f"p{n}"
     shutil.rmtree(pdir, ignore_errors=True)
     pdir.mkdir(parents=True)
+    # In parts side by side: on one machine a 238-frame preview ran out its 24 minutes, was paid for and thrown away.
+    ranges = [(a, min(a + PREVIEW_CHUNK - 1, frames)) for a in range(1, frames + 1, PREVIEW_CHUNK)]
+
+    def part(rng):
+        return run_blender(shot_dir, "render", str(pdir / "frame_####"), timeout=1500, frames=rng,
+                           extra={"CINEMA_SCALE": str(PREVIEW_SCALE), "CINEMA_SAMPLES": str(PREVIEW_SAMPLES)})
+
     try:
-        r = run_blender(shot_dir, "render", str(pdir / "frame_####"), timeout=max(1200, frames * 6),
-                        extra={"CINEMA_SCALE": str(PREVIEW_SCALE), "CINEMA_SAMPLES": str(PREVIEW_SAMPLES)})
+        with ThreadPoolExecutor(len(ranges)) as ex:
+            runs = list(ex.map(part, ranges))
     except subprocess.TimeoutExpired:
         return None
-    if r.returncode or len(list(pdir.glob("frame_*.png"))) < frames:
+    if any(r.returncode for r in runs) or len(list(pdir.glob("frame_*.png"))) < frames:
         return None
     mp4 = pdir / "preview.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", str(pdir / "frame_%04d.png"),

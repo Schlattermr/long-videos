@@ -233,3 +233,37 @@ def test_every_store_scene_gets_the_goods_the_script_left_out(tmp_path, monkeypa
     shots.lint(ep)
     got = [b["shot"].get("opts", {}).get("goods") for c in ep.load("script.json")["chapters"] for b in c["beats"] if b["shot"].get("set") == "store" and b.get("say")]
     assert got == ["clothing", "grocery"]
+
+
+# ---------------------------------------------------------------- found in the last run's logs
+
+def test_a_bar_on_the_last_word_is_up_long_enough_to_read():
+    from longform import segments
+
+    class Clk:
+        start, end = 0.0, 5.0
+
+        def word(self, w):
+            return 4.8
+
+        def at(self, x, *a):
+            return 4.8
+    late = lambda at, need: round(min(at, max(Clk.start, Clk.end - need)), 3)
+    for style in ("bars", "line"):
+        b = {}
+        pts = [{"label": "2018", "value": 28, "_at": .5, "on": "a"}, {"label": "2019", "value": 25, "_at": 4.8, "on": "b"}]
+        segments._chart_data(None, "b", {"style": style, "points": pts}, b, Clk(), late, None, {})
+        assert b["points"][-1]["at"] <= 3.4, style
+
+
+def test_a_long_preview_is_made_in_parts(tmp_path, monkeypatch):
+    import subprocess
+    from longform import cinema
+    asked = []
+
+    def run(shot_dir, mode, out, frame=0, timeout=0, frames=(), extra=None, engine=""):
+        asked.append(frames)
+        return subprocess.CompletedProcess([], 1, "", "")
+    monkeypatch.setattr(cinema, "run_blender", run)
+    assert cinema.preview(tmp_path, 238, 1) is None
+    assert sorted(asked) == [(1, 120), (121, 238)]

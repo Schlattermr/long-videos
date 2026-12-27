@@ -1251,10 +1251,12 @@ def _chart_data(ep, bid, shot, b, clk, late, prev, files):
     src = shot.get("points") or []
     ident = lambda p: (p["label"], p["value"])   # noqa: E731
     if shot.get("style") == "bars":   # bars land on their own words, in any order
-        ats = [late(p["_at"], 1.0) for p in src]
+        # (time to grow, .7 s, and for its figure to be read: with 1 s, a bar on the line's last word was cut away as its
+        # figure faded in)
+        ats = [late(p["_at"], 2.0) for p in src]
     else:   # the line runs left to right
         was = _up(prev, "points", ident)
-        ats = _in_turn(src, clk, [.12] * len(src), [1.0] * len(src), 0.0, [ident(p) in was for p in src])
+        ats = _in_turn(src, clk, [.12] * len(src), [1.6] * len(src), 0.0, [ident(p) in was for p in src])
     pts = [{"label": p["label"], "value": p["value"], "at": at} for p, at in zip(src, ats)]
     b.update(style=shot.get("style", "line"), prefix=str(shot.get("prefix") or ""), suffix=str(shot.get("suffix") or ""), points=pts)
     _carry(b, prev, "points", ident, clk.start)

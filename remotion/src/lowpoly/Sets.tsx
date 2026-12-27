@@ -25,7 +25,7 @@ export type SetOpts = {
 	motif?: string;  // the concept set's idea: lock | chip | network | money | data  // per-episode floor colour and dressing seed (set by longform/looks.py)
 };
 export type V3 = [number, number, number];
-export type Cam = {pos: V3; look: V3; fov: number};
+export type Cam = {pos: V3; look: V3; fov: number; near?: boolean};
 // bounds: the room's inside [xmin, xmax, zmin, zmax, ceiling] (the camera stays inside it);
 // (walks go round the furniture by the set's floor plan, floorplan.json: see Floor.ts)
 export type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam; establish?: Cam;
