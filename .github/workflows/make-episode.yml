@@ -50,6 +50,7 @@ env:
   ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
   ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL || 'eleven_v4' }}
   ELEVENLABS_SPEED: ${{ vars.ELEVENLABS_SPEED }}
+  NARRATION_TEMPO: ${{ vars.NARRATION_TEMPO }}     # how fast the finished voice is played, pitch kept: blank = 0.95 (5% slower than it was read)
   ELEVENLABS_STABILITY: ${{ vars.ELEVENLABS_STABILITY }}
   ELEVENLABS_CREDITS_PER_CHAR: ${{ vars.ELEVENLABS_CREDITS_PER_CHAR }}   # for the credit check before voicing (blank = 0.5; episode 8 measured 0.40)
   DELIVERY_TAGS: ${{ vars.DELIVERY_TAGS }}     # audio tags in the narration (eleven_v4/v3): blank = on, 0 = off

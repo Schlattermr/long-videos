@@ -97,6 +97,16 @@ def _keyed(v):
         return None
 
 
+_WEAR = re.compile(r"\b(cloth(?:es|ing)|apparel|fashions?|department(?: stores?)?|garments?|denim|jeans|dress(?:es)?|shirts?|shoes?|sneakers?|menswear|womenswear|outfits?)\b", re.I)
+_FOOD = re.compile(r"\b(grocer(?:y|ies|s)|supermarkets?|food stores?|dairy|fresh food|produce aisles?)\b", re.I)
+
+
+def goods(text: str) -> str:
+    """What a store in this story sells, by the words used of it: "clothing", "grocery", or "" (nothing says)."""
+    wear, food = len(_WEAR.findall(text)), len(_FOOD.findall(text))
+    return "" if wear == food else "clothing" if wear > food else "grocery"
+
+
 def clean(opts: dict) -> dict:
     """A set's options in the shape the renderer draws: one the script got wrong (a time of day there is no sky
     for, a year as a bare number on a sign, a colour by name) stopped the whole render or left a white sky."""
@@ -119,6 +129,8 @@ def clean(opts: dict) -> dict:
         out["products"] = [c for c in p if _HEX.fullmatch(str(c))]
         if not out["products"]:
             out.pop("products")
+    if "goods" in out:
+        out["goods"] = goods(str(out["goods"])) or "general"
     for k in ("lit", "stacks"):
         if k in out:
             out[k] = None if isinstance(out[k], bool) else _keyed(out[k])

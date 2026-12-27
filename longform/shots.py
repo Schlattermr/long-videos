@@ -17,7 +17,7 @@ import re
 from functools import lru_cache
 
 from .config import ROOT, SCENES
-from . import variety
+from . import looks, variety
 from .episode import Episode, beat_id, num
 
 REMOTION = ROOT / "remotion" / "src" / "lowpoly"
@@ -899,12 +899,15 @@ def lint(ep: Episode) -> list:
         research = {}
     research = research if isinstance(research, dict) else {}
     moved = fewer_scenes(sc, research)
+    sells = looks.goods(" ".join([str(sc.get("title", ""))] + [str(b.get("say") or "") for ch in sc.get("chapters", []) for b in ch.get("beats", [])]))
     for ci, ch in enumerate(sc.get("chapters", [])):
         for bi, b in enumerate(ch.get("beats", [])):
             fixed, notes = fix_shot(b.get("shot") or {}, cast, titles, ci)
             if b.get("id") not in ("intro", "outro") and not (ci == 0):   # the cold open keeps its own shape
                 fixed = variety.enforce(fixed, sc, str(b.get("say") or ""), notes)
                 fixed = variety.vary_scene(fixed, ep.slug, beat_id(ci, bi, b), notes)
+            if sells and fixed.get("kind") == "scene" and fixed.get("set") == "store" and not (fixed.get("opts") or {}).get("goods"):
+                fixed = fixed | {"opts": (fixed.get("opts") or {}) | {"goods": sells}}   # (the script didn't say: a clothes store has no fridges)
             notes = moved.get(id(b), []) + notes
             if fixed["kind"] != "scene" and empty(fixed) and str(b.get("say") or "").strip():
                 fixed = fix_shot(fallback(fixed, b["say"], cast), cast, titles, ci)[0]   # an empty board or diagram: the line's first words

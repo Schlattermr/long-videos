@@ -990,6 +990,15 @@ class _ModalDown(_OutOfTime):
     """Modal can't run anything now (an outage, its spending limit): nothing wrong with the shot, so it waits too."""
 
 
+class _ModalOff(_ModalDown):
+    """Modal has switched the workspace off (its credit or spending limit is used up): no wait and no later job brings
+    it back within this run."""
+
+
+MODAL_OFF = re.compile(r"workspace\b.*\bis disabled|spend(ing)? limit|billing|payment (method|required)", re.I | re.S)
+OFF_NOTE = "modal-off"   # beside the shots, in the job that found out: `remaining` then asks for no other job
+
+
 def _past(margin_min: float = 0) -> bool:
     """Whether the time budget (CINEMA_MINUTES) is used up, keeping margin_min minutes in hand."""
     return bool(BUDGET) and time.time() - STARTED > (BUDGET - margin_min) * 60
@@ -1016,6 +1025,8 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
             break
         except Exception as e:
             err = f"{type(e).__name__}: {str(e)[:500]}"
+            if MODAL_OFF.search(err):   # (one run spent an hour and two more jobs asking a workspace out of credit again)
+                raise _ModalOff(f"Modal has switched the workspace off: {err[:200]}") from e
             print(f"  Modal error ({err[:200]}); {'trying again in a minute' if attempt < 2 else 'giving up'}", flush=True)
             time.sleep(60 if attempt < 2 else 0)
     else:
@@ -1024,7 +1035,9 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
         try:
             hello = shot_dir / "hello.py"
             alive = _modal_blender().remote({str(hello): b"print('hello')"}, str(hello), str(shot_dir), {}, 60)["returncode"] == 0
-        except Exception:
+        except Exception as e:
+            if MODAL_OFF.search(str(e)):
+                raise _ModalOff(f"Modal has switched the workspace off: {str(e)[:200]}") from e
             alive = False
         if not alive:
             raise _ModalDown(f"Modal is not answering: {err[:200]}")
@@ -1805,6 +1818,7 @@ BLANK_S = 1.0     # this long with nothing in the picture (one flat colour, or b
 EMPTY = 0.0005    # a frame with sharp edges on fewer than this share of its pixels shows nothing
 FLICKER = 0.04    # this share of frames with a patch of the picture flicking bright-dark-bright: smoothed
 FINE_JUMP = 12      # a small patch (a 64th of the width) counts as flicking at this jump
+STILL = 0.6        # a frame whose picture (of 255, small and grey) changes less than this from the last one is holding still
 FLICKER_BAD = 0.08   # still this much after smoothing: the shot gets one fix and one more render, if there's time
 
 
@@ -1868,7 +1882,7 @@ def clip_faults(mp4: Path) -> dict:
     a = _gray(mp4)
     n, h, w = a.shape
     if n < 3:
-        return {"blank": [], "flicker": 0.0, "flicks": [], "where": ""}
+        return {"blank": [], "flicker": 0.0, "flicks": [], "where": "", "still": [True] * n}
     empty = _edges(_gray(mp4, 480, 270)) < EMPTY
     edge = FPS // 2   # (a shot may open on dark or settle at its end)
     blank, k = [], edge
@@ -1887,25 +1901,48 @@ def clip_faults(mp4: Path) -> dict:
     # big patches and in small ones (one episode's tank base flickered in a strip a 9x16 grid averaged away)
     def flicks(a, gy, gx, jump):
         n, h, w = a.shape
-        cells = a[:, :h - h % gy, :w - w % gx].reshape(n, gy, (h - h % gy) // gy, gx, (w - w % gx) // gx).mean(axis=(2, 4))
-        d = np.diff(cells, axis=0)
+        a = a[:, :h - h % gy, :w - w % gx]
+        cell = lambda x: x.reshape(len(x), gy, a.shape[1] // gy, gx, a.shape[2] // gx).mean(axis=(2, 4))
+        d = np.diff(cell(a), axis=0)
         lo = np.minimum(np.abs(d[:-1]), np.abs(d[1:]))
         flick = (d[:-1] * d[1:] < 0) & (lo > jump) & (np.abs(d[:-1] + d[1:]) < .5 * lo)
+        # and the patch must look as it did before, point by point, not only be as bright on the whole: the threads of a
+        # cloth or the holes of a pegboard sliding past the camera make a small patch jump up and down with nothing
+        # wrong, and the "smoothing" of that then smeared the words of a shot while the camera moved
+        moved = cell(np.abs(np.diff(a, axis=0)))
+        flick &= cell(np.abs(a[2:] - a[:-2])) < .6 * np.minimum(moved[:-1], moved[1:])
         again = flick.sum(axis=0) >= 4
         return flick & again
-    big, fine = flicks(a, 9, 16, 10), flicks(_gray(mp4, 320, 180), 36, 64, FINE_JUMP)
+    small = _gray(mp4, 320, 180)
+    big, fine = flicks(a, 9, 16, 10), flicks(small, 36, 64, FINE_JUMP)
     bad = big.any(axis=(1, 2)) | fine.any(axis=(1, 2))
     cells = (fine if fine.any() else big).sum(axis=0)
     y, x = np.unravel_index(int(cells.argmax()), cells.shape)
     where = (f", worst {(x + .5) / cells.shape[1]:.0%} of the way across the picture and {(y + .5) / cells.shape[0]:.0%} of the way down"
              if cells.any() else "")
-    return {"blank": blank, "flicker": round(float(bad.mean()), 3),
+    # the frames where the picture holds still, the flickering patches aside: only those can be smoothed
+    d = np.abs(np.diff(small, axis=0)).reshape(n - 1, 36, 5, 64, 5).mean(axis=(2, 4))
+    calm = ~(fine.any(axis=0) | big.any(axis=0).repeat(4, axis=0).repeat(4, axis=1))
+    change = np.concatenate([[0], d[:, calm].mean(axis=1) if calm.any() else np.zeros(n - 1)])
+    still = [bool(max(change[max(0, i - 1):i + 3]) < STILL) for i in range(n)]
+    return {"blank": blank, "flicker": round(float(bad.mean()), 3), "still": still,
             "where": where, "flicks": [int(i) + 2 for i in np.flatnonzero(bad)]}   # (frame numbers, from 1, of the frames that flick)
 
 
 # The rest of the episode is BT.709 (as HD is, and as players take it): the clips, made from RGB without saying so, came
 # out in BT.601, and spliced in their reds and greens were off beside the scenes around them.
 BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+
+
+def _stretches(flags: list) -> list:
+    """[(first, last)]: the unbroken stretches of True."""
+    out = []
+    for i, x in enumerate(flags):
+        if x and out and out[-1][1] == i - 1:
+            out[-1] = (out[-1][0], i)
+        elif x:
+            out.append((i, i))
+    return out
 
 
 def _bad_frames(frames_dir: Path, rng: tuple) -> list:
@@ -2006,20 +2043,26 @@ def _render_shot(ep: Episode, s: dict, engine: str) -> Path | None:
         clip.unlink()
         shutil.rmtree(frames_dir, ignore_errors=True)
         return None
-    if faults["flicker"] > FLICKER:   # a temporal median takes out a flick that lasts a frame or two; slow moves keep
-        # (tmedian drops `radius` frames at each end: the ends are held first, or the clip comes out short and
-        # is thrown away at the splice, as three shots of one episode were)
-        after = faults
-        for radius in (1, 2):
-            encode(f"tpad=start={radius}:start_mode=clone:stop={radius}:stop_mode=clone,tmedian=radius={radius},")
+    if faults["flicker"] > FLICKER:   # a temporal median takes out a flick that lasts a frame or two
+        # Only where the picture holds still: a median of frames that differ by a camera move doubles or smears whatever
+        # is in them (two shots of one episode aired with their words torn).
+        after, quiet = faults, _stretches(faults["still"])
+        for radius in (1, 2) if quiet else ():
+            # (tmedian drops `radius` frames at each end: the ends are held first, or the clip comes out short and
+            # is thrown away at the splice, as three shots of one episode were)
+            encode(f"split[raw][in];[in]tpad=start={radius}:start_mode=clone:stop={radius}:stop_mode=clone,tmedian=radius={radius}[med];"
+                   "[raw][med]overlay=format=gbrp:enable='" + "+".join(f"between(n,{i},{j})" for i, j in quiet) + "',")
             if _frames(clip) != s["frames"]:   # never trade the shot for the smoothing
                 print(f"  {s['id']}: smoothing changed the clip's length; used without it", flush=True)
                 encode("")
+                after = faults
                 break
             after = clip_faults(clip)
-            print(f"  {s['id']}: flicker in {faults['flicker']:.0%} of frames; smoothed (radius {radius}): {after['flicker']:.0%}", flush=True)
+            print(f"  {s['id']}: flicker in {faults['flicker']:.0%} of frames; smoothed where the camera is still (radius {radius}): {after['flicker']:.0%}", flush=True)
             if after["flicker"] <= FLICKER:
                 break
+        if not quiet:
+            print(f"  {s['id']}: flicker in {faults['flicker']:.0%} of frames; not smoothed, the camera never holds still", flush=True)
         if after["flicker"] > FLICKER_BAD:   # still flashing: worth one fix (the clip is kept meanwhile)
             (shot_dir / "render_faults.json").write_text(json.dumps({"blank": [], "flicker": after["flicker"], "flicks": after["flicks"], "where": after["where"]}))
     shutil.rmtree(frames_dir, ignore_errors=True)
@@ -2320,6 +2363,15 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
 
     def aside(e):
         stop.set()
+        if isinstance(e, _ModalOff):
+            with lock:
+                note = ep.path("cinema", OFF_NOTE)
+                first = not note.exists()
+                note.write_text(str(e))
+            if first:
+                print("::warning::Modal has switched the workspace off, usually because its monthly credit or spending limit is used "
+                      "up (modal.com, Usage and Billing). No more 3D shots are made in this run: the rest use their normal graphics", flush=True)
+            return f"not made: Modal is switched off ({e})"
         return f"set aside for the next job: {'Modal' if isinstance(e, _ModalDown) else 'usage limit'} ({e})"
 
     def set_aside(entry, s, e):
@@ -2417,6 +2469,12 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         entry["render_minutes"], entry["rendered"] = round((time.time() - t0) / 60, 1), True
         save(s["id"], entry)
 
+    if shots:   # a workspace that is off already: found out before Claude writes a single shot for it
+        try:
+            _modal_blender().remote({"hello.py": b"print('hello')"}, "hello.py", ".", {}, 60)
+        except Exception as e:   # (anything else is dealt with shot by shot)
+            if MODAL_OFF.search(str(e)):
+                aside(_ModalOff(str(e)[:200]))
     with ThreadPoolExecutor(BUILDERS) as ex:
         list(ex.map(work, shots))
     done = [k for k, v in results.items() if v.get("ok")]
@@ -2621,7 +2679,8 @@ def main(argv=None):
         build(Episode(a[1]), only=a[2:] or None)
     elif cmd == "remaining":   # shots still to build (for the workflow: is another job needed?)
         ep = Episode(a[1])
-        print(len(todo(ep)) if ep.has("cinema/plan.json") else 0)
+        off = (ep.dir / "cinema" / OFF_NOTE).exists()   # (Modal switched off: another job could make nothing)
+        print(len(todo(ep)) if ep.has("cinema/plan.json") and not off else 0)
     else:
         sys.exit(main.__doc__)
 

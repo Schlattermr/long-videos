@@ -538,7 +538,7 @@ const pairOf = (shot: ShotSpec): Pair => {
 // Cameras are placed in front of the subject (the way they face), so a close-up never
 // shows the back of someone's head; a two-shot looks across the line between two people
 // from the side the set's wide camera is on.
-const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number; front?: number}[] = [], everyone: V2[] = []): Cam => {
+const cameraRaw = (shot: ShotSpec, t: number, spots: Record<string, [number, number]>, rots: Record<string, number>, things: {at: V3; size: number; base?: number; front?: number}[] = [], everyone: V2[] = []): Cam => {
 	const set = SETS[shot.set] ?? SETS.office;
 	const c = shot.camera ?? {};
 	const pair = c.preset === 'two_shot' || c.preset === 'over_shoulder' ? pairOf(shot) : null;
@@ -657,6 +657,56 @@ const cameraFor = (shot: ShotSpec, t: number, spots: Record<string, [number, num
 	const hx = Math.sin(t * .8) * .035 + Math.sin(t * 2.3) * .01, hy = Math.cos(t * .7) * .025, q = path(u);
 	const pos: V3 = [q[0] + hx, q[1] + hy, q[2]];
 	return {...moved, pos, look: [moved.look[0] + hx * .6, moved.look[1] + hy * .6, moved.look[2]]};
+};
+
+// The words on the set's main sign or screen, kept whole: a medium shot of someone in front of it cut the heading
+// through its letters, all shot long. The camera is tilted up by the least that brings the sign in, if the people
+// leave room for it; where part of it is still out of the picture, the words go in the part that is in it.
+// (Worked out once, for the whole shot and every way the camera goes, so nothing about it moves.)
+type Framing = {tilt: number; area?: number[] | null};
+const FRAMING = new WeakMap<ShotSpec, Framing>();
+const framing = (shot: ShotSpec): Framing => {
+	const hit = FRAMING.get(shot);
+	if (hit) return hit;
+	const set = SETS[shot.set] ?? SETS.office, sign = set.sign, c = shot.camera ?? {}, preset = c.preset ?? 'wide', none: Framing = {tilt: 0};
+	FRAMING.set(shot, none);   // (stage asks for the camera too)
+	if (!sign || preset === 'detail' || (sign.opt && !String(shot.opts?.[sign.opt] ?? '').trim())) return none;
+	const shots = [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, .999].map((f) => { const at = shot.start + f * (shot.end - shot.start), g = stage(shot, at); return {cam: cameraRaw(shot, at, g.spots, g.rots, g.things, g.castAll), spots: g.spots}; });
+	const view = new THREE.PerspectiveCamera(50, 16 / 9, .05, 200), v = new THREE.Vector3();
+	const aim = (cam: Cam, tilt: number) => { view.position.set(...cam.pos); view.fov = cam.fov; view.updateProjectionMatrix(); view.lookAt(cam.look[0], cam.look[1] + tilt, cam.look[2]); view.updateMatrixWorld(); };
+	const seen = (x: number, y: number, z: number): [number, number] | null => { v.set(x, y, z).applyMatrix4(view.matrixWorldInverse); if (v.z > -.1) return null; v.applyMatrix4(view.projectionMatrix); return [v.x, v.y]; };
+	const {p, w, h} = sign, EDGE = .95, N = 40;
+	// which part of the sign is in the picture at every moment: [left, right, top, bottom], as shares of it
+	const part = (tilt: number): number[] => {
+		const ok = {x: Array(N + 1).fill(true) as boolean[], y: Array(N + 1).fill(true) as boolean[]};
+		for (const s of shots) {
+			aim(s.cam, tilt);
+			for (let i = 0; i <= N; i++) {
+				const a = seen(p[0] - w / 2 + w * i / N, p[1], p[2]), b = seen(p[0], p[1] + h / 2 - h * i / N, p[2]);
+				if (!a || Math.abs(a[0]) > EDGE) ok.x[i] = false;
+				if (!b || Math.abs(b[1]) > EDGE) ok.y[i] = false;
+			}
+		}
+		const ends = (o: boolean[]) => { const i = o.indexOf(true); return i < 0 ? [0, 0] : [i / N, o.lastIndexOf(true) / N]; };
+		return [...ends(ok.x), ...ends(ok.y)];
+	};
+	const whole = (q: number[]) => q[2] === 0 && q[3] === 1;
+	// how far it may tilt: whoever the shot is about keeps their head in the upper half (in a wide shot, near it)
+	const who = [c.subject, preset === 'two_shot' ? c.other : undefined].filter((x): x is string => !!x), wide = !CLOSE.includes(preset);
+	const room = (tilt: number) => shots.every((s) => { aim(s.cam, tilt); return Object.entries(s.spots).every(([id, q]) => { if (!wide && who.length && !who.includes(id)) return true; const head = seen(q[0], 1.6 + groundAt(set, q[0], q[1]), q[1]); return !head || head[1] >= (wide ? -.25 : .12); }); });
+	let res = none, q = part(0);
+	if (q[1] - q[0] >= .3 && !whole(q)) for (let tilt = .04; tilt <= (wide ? .4 : .7) && room(tilt); tilt += .04) {
+		const r = part(tilt);
+		if (whole(r)) { res = {tilt}; q = r; break; }
+	}
+	if (whole(q) && q[0] === 0 && q[1] === 1) { FRAMING.set(shot, res); return res; }
+	res = {...res, area: q[1] - q[0] >= .35 && q[3] - q[2] >= .45 ? q : null};
+	FRAMING.set(shot, res);
+	return res;
+};
+const cameraFor = (...a: Parameters<typeof cameraRaw>): Cam => {
+	const cam = cameraRaw(...a), {tilt} = framing(a[0]);
+	return tilt ? {...cam, look: [cam.look[0], cam.look[1] + tilt, cam.look[2]]} : cam;
 };
 
 // What a shot must show (head and chest of its subjects) and who may stand in front of them.
@@ -1011,7 +1061,7 @@ export const Segment: React.FC<SegmentProps> = ({cast, shots, paper = [], enter 
 				<Rig cam={cam} />
 				{/* (the segment's own clock: counted from each shot, everything that moves in the place, a crane, a
 				    conveyor, a taxiing plane, jumped back to its start at every cut) */}
-				<Scene o={fromBeat(shot.opts ?? {}, (shot.beat ?? [shot.start])[0])} t={t} />
+				<Scene o={{...fromBeat(shot.opts ?? {}, (shot.beat ?? [shot.start])[0]), area: framing(shot).area}} t={t} />
 				{look.tint ? <hemisphereLight args={[look.tint, look.tint, look.tintK ?? .25]} /> : null}
 				{props.map((p, i) => <group key={`p${i}`} userData={{propIdx: i}}><Prop p={p} t={t} /></group>)}
 				{actors.filter((a) => cast[a.id]).map((a, i) => {

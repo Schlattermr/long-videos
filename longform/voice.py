@@ -31,7 +31,7 @@ import requests
 
 from . import delivery, variety
 from .config import (BEAT_GAP, DELIVERY_TAGS, ELEVENLABS_MODEL, ELEVENLABS_SPEED, ELEVENLABS_STABILITY, ELEVENLABS_VOICE_ID,
-                     MAX_PAUSE, RATE, TTS_PROVIDER, VOICE)
+                     MAX_PAUSE, NARRATION_TEMPO, RATE, TTS_PROVIDER, VOICE)
 from .episode import Episode, beat_id
 
 
@@ -615,6 +615,25 @@ def time_take(take: Path, texts: list) -> list:
     return out
 
 
+def _tempo(meta: Path) -> float:
+    """The tempo a kept take is played at: the one it was first cut with (a take from before there was one: as read), so an
+    episode redone from its takes keeps its timing, and with it the 3D shots already paid for."""
+    try:
+        return float(json.loads(meta.read_text()).get("tempo") or 1)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 1.0
+
+
+def pace(wav: Path, words: list, tempo: float) -> tuple:
+    """A take played at another tempo, its pitch kept: (wav, words with their times moved to match)."""
+    if abs(tempo - 1) < .005:
+        return wav, words
+    out = wav.with_suffix(".pace.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(wav), "-af", f"atempo={tempo}", "-ar", "48000", "-ac", "1", str(out)], check=True)
+    out.replace(wav)
+    return wav, [(w, round(t / tempo, 3)) for w, t in words]
+
+
 def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str = "take",
                   before: str = "", after: str = "", spoken: list = None, closing: bool = False,
                   delivery: tuple = None) -> list:
@@ -642,7 +661,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
 
     def keep():   # what the service sent, on disk before anything else can fail
         raw.write_bytes(take.read_bytes())
-        meta.write_text(json.dumps(stamp | {"words": words, "text": " ".join(texts)}))
+        meta.write_text(json.dumps(stamp | {"words": words, "text": " ".join(texts), "tempo": NARRATION_TEMPO}))
         gone.unlink(missing_ok=True)
 
     def by_ear():
@@ -709,6 +728,7 @@ def voice_chapter(texts: list, wavs: list, voice: str, folder: Path, name: str =
         raise RuntimeError("no chapter take")
     mp3 = take
     take, words = tighten(mp3, words, pause)   # Edge's long gaps between sentences, cut down
+    take, words = pace(take, words, _tempo(meta))
     mp3.unlink(missing_ok=True)
     total = duration(take)
     starts = _onsets(take, _beat_starts(texts, words, total), words=words) + [total]
@@ -799,11 +819,12 @@ def voice_episode(ep: Episode, workers: int = 2) -> dict:
     script = ep.load("script.json")
     eleven = TTS_PROVIDER == "elevenlabs"
     voice = ELEVENLABS_VOICE_ID if eleven else (script.get("voice") or VOICE)   # a script's own voice names an Edge voice
+    # (NARRATION_TEMPO is part of it: changed, the takes are cut again, which costs nothing.)
     # What a voiced beat is stamped with: change the voice, model or settings and the episode is voiced again.
     tags_on = eleven and DELIVERY_TAGS and ELEVENLABS_MODEL in delivery.MODELS
     tag = (f"eleven {voice} {ELEVENLABS_MODEL} speed{ELEVENLABS_SPEED} stability{ELEVENLABS_STABILITY} take pause{MAX_PAUSE}"
            + (" tags" if tags_on else "")
-           if eleven else f"{voice} {RATE} take pause{MAX_PAUSE}")
+           if eleven else f"{voice} {RATE} take pause{MAX_PAUSE}") + (f" tempo{NARRATION_TEMPO}" if NARRATION_TEMPO != 1 else "")
     beat_tag = (f"eleven {voice} {ELEVENLABS_MODEL} speed{ELEVENLABS_SPEED} stability{ELEVENLABS_STABILITY}" if eleven
                 else f"{voice} {RATE}")
     chapter_tag = {} if eleven else {ci: variety.tag_for(script, ci) for ci in range(len(script.get("chapters") or []))}   # the narrator's delivery per chapter

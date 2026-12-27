@@ -107,6 +107,10 @@ EEVEE is only the backup. A run that finds no GPU Cycles can use is done in EEVE
 render does not deliver (a timeout, a damaged frame, a blank or far too dark result) is rendered again in EEVEE; the log
 says so ("the Cycles render did not deliver"). Text that can't be read in the Cycles render is put right first (a dark
 card behind it, or left out) and the shot rendered in Cycles once more: two full renders at most.
+Flicker is smoothed only in the stretches where the camera holds still: smoothed while it moved, lettering smeared. If Modal
+has switched the workspace off (its monthly credit or spending limit is used up), the job stops asking at once, the shots left
+are the normal graphics, and the run's log says so.
+
 `CINEMA_RENDERER=eevee` puts everything back in EEVEE. Check a run's log for `CYCLES on OPTIX` and the seconds per frame.
 
 ## The channel's look

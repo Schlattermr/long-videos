@@ -324,6 +324,66 @@ export const Sofa: React.FC<{c: string; w?: number}> = ({c, w = 2.3}) => (
 	</group>
 );
 
+// clothes on a rail: a floor rack with garments on hangers (its rail runs along x)
+const Garment: React.FC<{c: string; long?: boolean}> = ({c, long}) => (
+	<group>
+		<Cy r={.006} h={.09} p={[0, -.035, 0]} c="#8a8f99" n={6} />
+		<B s={[.05, .05, .24]} p={[0, -.1, 0]} c={c} rough={1} />
+		<B s={[.055, .3, .4]} p={[0, -.26, 0]} c={c} rough={1} />
+		<B s={[.06, long ? .62 : .34, .36]} p={[0, long ? -.7 : -.56, 0]} c={c} rough={1} />
+	</group>
+);
+const Hung: React.FC<{w: number; y: number; colors: string[]; seed: number; long?: boolean}> = ({w, y, colors, seed, long}) => {
+	const r = pick(seed), n = Math.floor(w / .1);
+	return <>{Array.from({length: n}, (_, i) => { const gap = r() < .12, c = colors[Math.floor(i / 4 + r() * 1.4) % colors.length], tw = (r() - .5) * .25; return gap ? null : <group key={i} position={[-w / 2 + (i + .5) * (w / n), y, 0]} rotation={[0, tw, 0]}><Garment c={c} long={long} /></group>; })}</>;
+};
+export const ClothesRack: React.FC<{w?: number; colors: string[]; seed?: number}> = ({w = 1.6, colors, seed = 1}) => (
+	<group>
+		{[-1, 1].map((s) => <group key={s}>
+			<Cy r={.018} h={1.5} p={[s * w / 2, .78, 0]} c="#c9ccd2" mat={metal('#c9ccd2')} n={10} />
+			<B s={[.04, .04, .56]} p={[s * w / 2, .05, 0]} c="#8a8f99" rough={.4} />
+		</group>)}
+		<Cy r={.016} h={w} p={[0, 1.53, 0]} rot={[0, 0, Math.PI / 2]} c="#c9ccd2" mat={metal('#c9ccd2')} n={10} />
+		<Hung w={w - .12} y={1.53} colors={colors} seed={seed} long={seed % 3 === 0} />
+	</group>
+);
+// a pile of folded clothes
+export const Folded: React.FC<{n?: number; colors: string[]; seed?: number}> = ({n = 5, colors, seed = 1}) => {
+	const r = pick(seed);
+	return <group>{Array.from({length: n}, (_, i) => <B key={i} s={[.26 + r() * .02, .05, .32 + r() * .03]} p={[(r() - .5) * .015, .028 + i * .052, (r() - .5) * .02]} c={colors[Math.floor(seed + i / 2) % colors.length]} rough={1} />)}</group>;
+};
+// a shop's display along a wall: a back panel with shelves of goods, a rail of clothes, or shoes
+export const WallBay: React.FC<{w?: number; colors: string[]; seed?: number; hang?: boolean; shoes?: boolean}> = ({w = 2.2, colors, seed = 1, hang, shoes}) => {
+	const r = pick(seed), rows = hang ? [.35] : [.35, .85, 1.35, 1.85];
+	return (
+		<group>
+			<B s={[w, 2.35, .06]} p={[0, 1.175, -.22]} c="#d8cfc0" />
+			{[-1, 1].map((s) => <B key={s} s={[.05, 2.35, .5]} p={[s * (w / 2 - .025), 1.175, 0]} c="#b8ad9a" />)}
+			{rows.map((y) => <B key={y} s={[w - .1, .035, .46]} p={[0, y, 0]} c="#efe9df" />)}
+			{rows.map((y, k) => Array.from({length: 6}, (_, i) => {
+				const x = -w / 2 + .22 + i * ((w - .44) / 5), c = colors[(i + k * 2 + seed) % colors.length];
+				if (r() < .1) return null;
+				return shoes ? <group key={`${k}${i}`} position={[x, y + .02, .05]}>{[-.055, .055].map((d) => <group key={d}><B s={[.08, .05, .24]} p={[d, .025, 0]} c={c} rough={.5} /><B s={[.075, .07, .12]} p={[d, .075, -.055]} c={c} rough={.5} /></group>)}</group>
+					: hang ? <group key={`${k}${i}`} position={[x, y + .02, 0]}><Folded n={4} colors={colors} seed={i + seed} /></group>
+						: <B key={`${k}${i}`} s={[.26, .2 + r() * .14, .28]} p={[x, y + .16, 0]} c={c} rough={.6} />;
+			}))}
+			{hang ? <><Cy r={.016} h={w - .1} p={[0, 1.95, 0]} rot={[0, 0, Math.PI / 2]} c="#c9ccd2" mat={metal('#c9ccd2')} n={10} /><Hung w={w - .2} y={1.95} colors={colors} seed={seed} long /></> : null}
+		</group>
+	);
+};
+// a shop window dummy in a top and trousers, on a round base
+export const Mannequin: React.FC<{c: string; c2: string}> = ({c, c2}) => (
+	<group>
+		<Cy r={.2} h={.03} p={[0, .015, 0]} c="#c9ccd2" />
+		{[-1, 1].map((s) => <Cy key={s} r={.075} r2={.055} h={.8} p={[s * .085, .45, 0]} c={c2} n={14} />)}
+		<Cy r={.17} r2={.15} h={.2} p={[0, .92, 0]} c={c2} n={18} />
+		<Cy r={.2} r2={.155} h={.48} p={[0, 1.24, 0]} c={c} n={18} />
+		{[-1, 1].map((s) => <group key={s}><Cy r={.055} r2={.045} h={.56} p={[s * .235, 1.18, 0]} rot={[0, 0, s * .1]} c={c} n={12} /><mesh position={[s * .19, 1.45, 0]} material={finish(c)} castShadow><sphereGeometry args={[.07, 14, 10]} /></mesh></group>)}
+		<Cy r={.045} h={.12} p={[0, 1.53, 0]} c="#efe6da" n={12} />
+		<mesh position={[0, 1.69, 0]} scale={[.85, 1.1, .95]} material={finish('#efe6da')} castShadow><sphereGeometry args={[.115, 20, 16]} /></mesh>
+	</group>
+);
+
 // a counter: front panelling, a top that overhangs, a kick plate
 export const Counter: React.FC<{w: number; h?: number; d?: number; c: string; top?: string}> = ({w, h = 1.0, d = .7, c, top = '#e9e4da'}) => (
 	<group>

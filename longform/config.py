@@ -27,11 +27,15 @@ NICHE = os.getenv("NICHE") or "business and money documentaries"
 # YouTube searches for this niche's recent breakouts (small channels, big views), shown to the
 # scriptwriter as what is working right now. Comma-separated in the env var.
 BREAKOUT_SEARCHES = [q.strip() for q in (os.getenv("BREAKOUT_SEARCHES") or "business documentary").split(",") if q.strip()]
-TARGET_MINUTES = float(os.getenv("TARGET_MINUTES") or "14")   # spoken length of an episode (8 or more, for mid-roll ads)
+TARGET_MINUTES = float(os.getenv("TARGET_MINUTES") or "14")   # length of the finished video, cards included (8 or more, for mid-roll ads)
 # The narrator's pace, which sets how many words a script gets. Edge: Christopher at +15% is 163 a minute with Edge's own
 # pauses, 196 capped at MAX_PAUSE. ElevenLabs reads at a natural pace, slower: 167,
-# timed on finished episodes (episode minutes = words / this).
-WORDS_PER_MINUTE = int(os.getenv("WORDS_PER_MINUTE") or (167 if (os.getenv("TTS_PROVIDER") or "").strip().lower() == "elevenlabs" else 190))
+# timed on finished takes (166 on the last one), before NARRATION_TEMPO. The silent cards come on top (SILENT_SECONDS).
+# How fast a voiced take is played: 0.95 = 5% slower than the narrator read it, at the same pitch. ElevenLabs' own pace
+# (ELEVENLABS_SPEED 1.0) felt slightly rushed. Done here and not with ELEVENLABS_SPEED, so changing it never makes a saved
+# take unusable (and paid for again). A kept take plays at the tempo it was first cut with.
+NARRATION_TEMPO = min(1.2, max(0.8, float(os.getenv("NARRATION_TEMPO") or (0.95 if (os.getenv("TTS_PROVIDER") or "").strip().lower() == "elevenlabs" else 1))))
+WORDS_PER_MINUTE = int(os.getenv("WORDS_PER_MINUTE") or round((167 if (os.getenv("TTS_PROVIDER") or "").strip().lower() == "elevenlabs" else 190) * NARRATION_TEMPO))
 
 # Voice: edge (Microsoft's free read-aloud voices, the default) or elevenlabs (ElevenLabs' API, a far more
 # natural voice: needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID).

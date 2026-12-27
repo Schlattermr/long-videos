@@ -224,7 +224,7 @@ const Garage: SetDef['C'] = ({o, t}) => (
 		<D.Pendant p={[1.8, 3.4, -.6]} drop={.9} kind="dome" c="#2a2e38" light={4} />
 		<D.Extinguisher p={[-5.3, 0, -3.1]} r={Math.PI / 2} />
 		<D.Rug p={[0, .005, -.2]} w={3} d={2} c="#7a3a2e" border="#c9a24a" />
-		<Sign text={o.sign ?? 'WORKSHOP'} p={[-2.6, 2.75, -3.37]} w={1.4} h={.45} bg={o.accent ?? '#1d4e89'} ink="#ffffff" />
+		<Sign text={o.sign ?? 'WORKSHOP'} p={[-2.6, 2.75, -3.37]} w={1.4} h={.45} bg={o.accent ?? '#1d4e89'} ink="#ffffff" area={o.area} />
 		<D.WallClock p={[3.6, 2.7, -3.38]} t={t} />
 	</group>
 );
@@ -242,7 +242,7 @@ const Newsroom: SetDef['C'] = ({o, t}) => {
 			<Floor c="#141a2c" kind="tile" />
 			{/* the video wall behind the desk: the headline, a chart, a city */}
 			<D.B s={[9, 4.2, .2]} p={[0, 2.1, -3.6]} c="#0a0d18" />
-			<Sign text={o.screen ?? 'BREAKING NEWS'} p={[0, 2.55, -3.48]} w={4.6} h={2.2} bg={o.accent ?? '#0f2a5a'} ink="#ffffff" />
+			<Sign text={o.screen ?? 'BREAKING NEWS'} p={[0, 2.55, -3.48]} w={4.6} h={2.2} bg={o.accent ?? '#0f2a5a'} ink="#ffffff" area={o.area} />
 			<D.Screen p={[-3.4, 2.55, -3.48]} w={2.0} h={2.2} map={chartTex(4, true)} />
 			<D.Screen p={[3.4, 2.55, -3.48]} w={2.0} h={2.2} map={boardTex(['LIVE', 'NEW YORK', 'MARKETS', 'DEVELOPING'], '#ffffff', '#101a34')} />
 			<mesh position={[0, 1.22, -3.47]}><planeGeometry args={[8.8, .32]} /><meshBasicMaterial map={tick} /></mesh>
@@ -438,8 +438,8 @@ const Jet: SetDef['C'] = ({o, t}) => (
 );
 
 export const MORE_SETS: Record<string, SetDef> = {
-	garage: {C: Garage, bounds: [-5.2, 5.2, -3.2, 6.5, 3.3], marks: M({bench: [-3.9, -1.6, -Math.PI / 2], table: [3, -1.5, Math.PI], door: [.6, -2.6, 0]}), wide: {pos: [-.6, 1.9, 5.4], look: [.2, 1.1, -1], fov: 40}},
-	newsroom: {C: Newsroom, bounds: [-5.7, 5.7, -3.3, 6.5, 4.4], marks: M({anchor: [0, -2.3, 0], anchor_2: [1.5, -2.25, -.3], wall: [-2.6, -2.7, .6], back_left: [-1.6, -.3, .3], back_right: [1.6, -.3, -.3]}), wide: {pos: [0, 1.9, 5.8], look: [0, 1.3, -2], fov: 38}},
+	garage: {sign: {p: [-2.6, 2.75, -3.37], w: 1.4, h: .45}, C: Garage, bounds: [-5.2, 5.2, -3.2, 6.5, 3.3], marks: M({bench: [-3.9, -1.6, -Math.PI / 2], table: [3, -1.5, Math.PI], door: [.6, -2.6, 0]}), wide: {pos: [-.6, 1.9, 5.4], look: [.2, 1.1, -1], fov: 40}},
+	newsroom: {sign: {p: [0, 2.55, -3.48], w: 4.6, h: 2.2}, C: Newsroom, bounds: [-5.7, 5.7, -3.3, 6.5, 4.4], marks: M({anchor: [0, -2.3, 0], anchor_2: [1.5, -2.25, -.3], wall: [-2.6, -2.7, .6], back_left: [-1.6, -.3, .3], back_right: [1.6, -.3, -.3]}), wide: {pos: [0, 1.9, 5.8], look: [0, 1.3, -2], fov: 38}},
 	press_conference: {C: PressConference, bounds: [-5.7, 5.7, -3.6, 6, 4], marks: M({podium: [0, -2.95, 0], podium_l: [-1.3, -3.05, .2], podium_r: [1.3, -3.05, -.2], center: [0, -.2, 0], left: [-1.3, 0, .4], right: [1.3, 0, -.4]}), wide: {pos: [.6, 1.9, 5.6], look: [0, 1.4, -2.2], fov: 38}},
 	interrogation: {C: Interrogation, bounds: [-3.2, 3.2, -2.8, 4.5, 3], seats: {suspect: null, detective: null}, marks: M({suspect: [0, -1.4, 0], detective: [0, .25, Math.PI], door: [2, -2.4, 0], mirror: [-2.6, -.4, -Math.PI / 2], left: [-1.4, .6, .5], right: [1.4, .6, -.5], center: [0, 1.2, 0]}), wide: {pos: [1.6, 1.9, 3.8], look: [-.2, 1.0, -.7], fov: 42}},
 	lab: {C: Lab, bounds: [-5.7, 5.7, -3.2, 6.5, 4], marks: M({bench: [-3.3, -1.3, 0], bench_r: [3.3, -1.3, 0], hood: [2.3, -2.3, Math.PI]}), wide: {pos: [0, 2.0, 5.6], look: [0, 1.15, -1.4], fov: 40}},

@@ -8,7 +8,7 @@ import json
 import re
 
 from . import channel_stats, competition, coverage, fingerprint, humanize, imagegen, llm, variety
-from .config import MUSIC_MOODS, NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
+from .config import CHAPTER_GAP, CHAPTER_HOLD, MUSIC_MOODS, NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids, no_line, num, spoken
 
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on
@@ -85,6 +85,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
   Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
   opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
     wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),
+    goods (store: what it sells, clothing (a department or fashion store) | grocery | general),
     lit / stacks (0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. stores going dark)
   POSE: stand, walk, point, pitch (explaining, hands chopping the air), crossed, laugh, slump, arms_up (victory),
     head_in_hands, shrug, hands_hips, sit, sit_slump, phone (on a call), type, present (an open hand toward something),
@@ -617,6 +618,45 @@ EAR = ("- Write for the ear, for a narrator who sounds engaged: vary sentence le
        "the dollar figure leads ('$120M', prefix '$') with the original currency in the label if it matters.\n")
 
 
+def chapter_range(minutes: float) -> tuple:
+    """(fewest, most) chapters after the cold open for an episode this long: each runs about two to three minutes, long
+    enough to get into (an 8-minute episode had six, and was on its third by the third minute)."""
+    few = max(3, round(minutes / 2.8))
+    return few, max(few, round(minutes / 2))
+
+
+def words_for(minutes: float, chapters: int) -> int:
+    """The spoken words that make a video this long: its cards (title, one per chapter, the closing one) are silent, and
+    left out of the sum they put an 8-minute episode over nine. Ten seconds over, never just under (8 minutes is what
+    mid-roll ads need)."""
+    from .shots import END_PAUSE, OUTRO_SECONDS
+    silent = 3.5 + chapters * (CHAPTER_HOLD + CHAPTER_GAP) + END_PAUSE + OUTRO_SECONDS
+    return int(max(.6 * minutes, minutes + (10 - silent) / 60) * WORDS_PER_MINUTE)
+
+
+def merge_chapters(out: dict, most: int) -> None:
+    """At most `most` chapters after the cold open: the two neighbours with the fewest words become one, as often as it
+    takes. The corner device's readings follow their chapters."""
+    chs = out["chapters"]
+    while len(chs) - 1 > most:
+        w = [num(c.get("words"), 250) for c in chs]
+        k = min(range(1, len(chs) - 1), key=lambda i: w[i] + w[i + 1])
+        a, b = chs[k], chs.pop(k + 1)
+        a["summary"] = " Then, in the same chapter: ".join(str(c["summary"]) for c in (a, b) if c.get("summary"))
+        a["words"] = w[k] + w[k + 1]
+        for key in ("facts", "sets"):
+            a[key] = list(dict.fromkeys(str(x) for c in (a, b) for x in (c.get(key) if isinstance(c.get(key), list) else [])))
+        if b.get("medium") and not a.get("medium"):
+            a["medium"] = b["medium"]
+        dev = out.get("device")
+        stops = [s for s in _part(dev, "stops") if isinstance(s, dict)] if isinstance(dev, dict) else []
+        for s in stops:
+            n = int(num(s.get("chapter"), -1))
+            s["chapter"] = n - 1 if n > k else n
+        if stops:   # (one reading a chapter: where two chapters met, the later one)
+            dev["stops"] = list({s["chapter"]: s for s in stops}.values())
+
+
 def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     """Written in two steps so long episodes stay coherent: an outline (cast,
     chapters, which facts go where, how long each runs), then each chapter on its own, with the
@@ -625,7 +665,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     if ep.has("script.json") and not ep.load("script.json").get("_writing"):
         return ep.load("script.json")
     topic, sheet = ep.load("topic.json"), ep.load("research.json")
-    words = int(TARGET_MINUTES * WORDS_PER_MINUTE)
+    few, most = chapter_range(TARGET_MINUTES)
+    words = words_for(TARGET_MINUTES, most)
     facts = json.dumps(sheet, ensure_ascii=False)
     if ep.has("script.json"):
         out = ep.load("script.json")
@@ -649,8 +690,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 "(the recent episodes used the others, so every episode feels different; it starts after the cold open, which "
                 "always keeps the shape above):\n"
                 + "".join(f"  {k}: {v}\n" for k, v in allowed.items())
-                + "- Then 5-8 chapters of engaging storytelling in that structure: real people, stakes and turns, building to "
-                "the decisive moment. Each chapter ends on an open question or a turn that pulls into the next.\n"
+                + f"- Then {few}-{most} chapters (no more) of engaging storytelling in that structure, each two to three minutes "
+                "long: real people, stakes and turns, building to the decisive moment. A chapter is a whole part of the story with "
+                "several scenes and turns inside it, not one point: join small ones. Each chapter ends on an open question or a turn that pulls into the next.\n"
                 "- A compelling ending that winds down over the last chapter's final 3-4 beats rather than stopping on one "
                 "line: pay off the hook's question, step back to what it all meant (for the people in it, and for the "
                 "viewer), then close on one striking final image or line that stays with the viewer. No 'thanks for "
@@ -674,7 +716,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"hashtags":["2 hashtags without #, in CamelCase: the brand or person, then the kind of story, e.g. Subway, BusinessDocumentary"],'
                 '"music_mood":"' + "|".join(MUSIC_MOODS) + '","look":"optional","cast":{...},"hook":"the five-second first line",'
                 '"ending":"how the last chapter pays off the hook and the final image",'
-                '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":300,'
+                '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":' + str(round(words / most / 10) * 10) + ','
                 '"music_mood":"the music under this chapter, one of: ' + "; ".join(f"{k} ({v})" for k, v in MUSIC_MOODS.items()) + '. Chapters that share a mood share one track, so change it only when the story\'s feeling really changes",'
                 '"facts":["f1"],"sets":["office","street"]}]}')
         plan = lambda: _tidy_plan(llm.ask_json(SCRIPT_SYSTEM, user, max_tokens=24000, plan=True), least=MIN_CHAPTERS)
@@ -699,6 +741,9 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                     print("  the second plan was no better; keeping the first", flush=True)
             except Exception as e:
                 print(f"  planning again failed ({str(e)[:120]}); keeping the first plan", flush=True)
+        if len(out["chapters"]) - 1 > most:
+            print(f"  plan: {len(out['chapters']) - 1} chapters, more than the {most} that suit {TARGET_MINUTES:g} minutes; joining the shortest", flush=True)
+            merge_chapters(out, most)
         choose_variety(out, ep.slug)
         if _word(out.get("structure")) not in allowed:
             print(f"  structure {out.get('structure')!r} is not one of {list(allowed)}", flush=True)
@@ -718,6 +763,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         out["_writing"] = True
         if theme:
             out["theme_name"] = theme
+        out["_words"] = sum(ch["words"] for ch in out["chapters"])
         ep.save("script.json", out)
     if outline_only:   # the first night stops here (the outline and packaging are saved)
         return out
@@ -725,12 +771,16 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
     # thumbnail ideas with their 3D shots and image prompts, the rejected titles), the tags or the
     # other titles: thousands of tokens that would be sent again with every chapter.
     scouted = _scout_photos(ep, out, sheet)
-    skip = ("chapters", "packaging", "title_options", "tags", "hashtags", "_writing", "hook_options")
+    skip = ("chapters", "packaging", "title_options", "tags", "hashtags", "_writing", "_words", "hook_options")
     outline = {k: v for k, v in out.items() if k not in skip} | {
         "chapters": [{k: v for k, v in ch.items() if k != "beats"} for ch in out["chapters"]]}
     for ci, ch in enumerate(out["chapters"]):
         if ch.get("beats"):
             continue
+        if ci and out.get("_words"):   # what the chapters before ran over or under is shared out over the ones left
+            left = out["_words"] - sum(_spoken_words(c["beats"]) for c in out["chapters"][:ci])
+            planned = sum(num(c.get("words"), 250) for c in out["chapters"][ci:])
+            ch["words"] = max(60, round(num(ch.get("words"), 250) * min(1.2, max(.8, left / max(1, planned)))))
         before = out["chapters"][ci - 1]["beats"][-3:] if ci else []
         last = ci == len(out["chapters"]) - 1
         first = ("Start with the chapter card beat (\"say\": \"\", \"hold\": 3.2, a board 'chapter' item with "
@@ -765,8 +815,8 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         if ci and ch.get("pace") in ("slow", "brisk"):
             first += ("Read " + ("slowly: fewer, weightier sentences. " if ch["pace"] == "slow" else "briskly: short, quick sentences. "))
         task = ((f"The previous chapter ended with:\n{json.dumps(before, ensure_ascii=False)}\n\n" if before else "")
-                + (f"Write chapter {ci} (\"{ch.get('title', '')}\") in full: about {ch.get('words', 250)} spoken words, and no "
-                  f"fewer than {int(num(ch.get('words'), 250) * 0.95)} (drafts tend to come out short). {first}" if ci else
+                + (f"Write chapter {ci} (\"{ch.get('title', '')}\") in full: about {ch.get('words', 250)} spoken words, no "
+                  f"fewer than {int(num(ch.get('words'), 250) * 0.95)} and no more than {int(num(ch.get('words'), 250) * 1.05)} (count them). {first}" if ci else
                   # the cold open has a ceiling, not a floor (a floor above it asked for more words than its own check allows)
                   f"Write chapter 0 (\"{ch.get('title', '')}\") in full: at most {INTRO_WORDS} spoken words. {first}"))
         user = llm.cached(shared, task)
@@ -781,7 +831,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                                   + f"\n\nWrite the chapter again at no fewer than {want} spoken words (count them). Add story, not padding: more "
                                   "of what happened from the fact sheet (who, the numbers, what it led to), more board "
                                   "evidence and graphics. Same JSON shape."), max_tokens=32000), "beats"))
-            if _spoken_words(longer) > got:
+            if got < _spoken_words(longer) <= max(1.2 * want, 2 * want - got):   # (nearer its length than the short one)
                 ch["beats"] = longer
         elif ci and got > LONG_CHAPTER * want:
             # Every word is paid for, and the episode runs over by as much: one more pass, to its length.
@@ -790,7 +840,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                                    + json.dumps(ch["beats"], ensure_ascii=False)
                                    + f"\n\nWrite the chapter again at about {want} spoken words (count them): keep the strongest facts and the "
                                    "turn at the end, and leave the rest out. Same JSON shape."), max_tokens=32000), "beats"))
-            if SHORT_CHAPTER * want <= _spoken_words(shorter) < got:
+            if .85 * want <= _spoken_words(shorter) < got:
                 ch["beats"] = shorter
         if not _spoken_words(ch["beats"]):   # a cut-off or unreadable reply, twice: stop here (the next run writes it),
             raise RuntimeError(f"chapter {ci} came back with no narration")   # never an episode with a chapter missing
@@ -822,9 +872,11 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
         print(f"  chapter {ci}: {len(ch['beats'])} beats, {sum(len(b.get('say', '').split()) for b in ch['beats'])} words", flush=True)
         ep.save("script.json", out)
     out.pop("_writing", None)
+    out.pop("_words", None)
     ensure_ids(out)
     total = sum(_spoken_words(ch["beats"]) for ch in out["chapters"])
-    print(f"  script: {total} words of {words} planned, about {total / WORDS_PER_MINUTE:.1f} minutes spoken", flush=True)
+    print(f"  script: {total} words of {words} planned, about {total / WORDS_PER_MINUTE:.1f} minutes spoken, "
+          f"{TARGET_MINUTES + (total - words) / WORDS_PER_MINUTE:.1f} with the cards", flush=True)
     try:
         out["fingerprint"] = fp = fingerprint.of(out)
         near = fingerprint.report(fp, _done(), ep.slug)
@@ -890,7 +942,7 @@ def share_words(chapters: list, words: int) -> None:
     usual = sum(x for x in given if x > 0) / max(1, sum(x > 0 for x in given)) or 1
     given = [x if x > 0 else usual for x in given]   # a chapter with no count gets an average share
     planned = sum(given)
-    k = 1 if left <= planned <= 1.15 * left else left / max(1, planned)
+    k = left / max(1, planned)   # (a plan 15% over its length used to pass as it was, and the episode ran over by as much)
     for c, x in zip(rest, given):
         c["words"] = max(60, round(x * k))
 
@@ -1033,8 +1085,8 @@ def _clean_beats(beats) -> list:
     return out
 
 
-LONG_CHAPTER = 1.35    # one with more than this is written again to its length, once
-SHORT_CHAPTER = 0.85   # a chapter with fewer than this share of its planned words is written again, once
+LONG_CHAPTER = 1.1     # one with more than this is written again to its length, once (at 1.35 nothing ever was, and an episode ran 7% over)
+SHORT_CHAPTER = 0.9   # a chapter with fewer than this share of its planned words is written again, once
 
 
 def _spoken_words(beats: list) -> int:

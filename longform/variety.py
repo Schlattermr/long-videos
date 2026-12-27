@@ -248,7 +248,8 @@ def chapter_brief(script: dict) -> str:
     dev = script.get("device")
     if isinstance(dev, dict) and dev.get("kind") in DEVICES:
         out += (f"DEVICE: the episode's {dev['kind']} reads \"{dev.get('label', '')}\" and changes at each chapter; "
-                "the narration can point at it when it moves a lot, never read it out.\n")
+                f"the narration never mentions it (no 'watch the {dev['kind']}', no 'the money in the {dev['kind']}'): it comes up on "
+                "its own for a few seconds where the corner is free, so it may not be on screen when a line is said.\n")
     out += ("MEDIA kinds a chapter marked with \"medium\" has one moment in (one or two beats in a row, never more): "
             + "; ".join(f"{k}: " + v for k, v in MEDIA.items()) + ".\n"
             "  thread: {\"kind\":\"thread\",\"title\":\"optional\",\"contact\":\"who the phone belongs to\",\"messages\":[{\"from\":\"name\",\"me\":false,\"text\":\"up to 14 words\",\"on\":\"word\"}]} (2-6 messages)\n"

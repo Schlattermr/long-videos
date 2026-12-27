@@ -23,8 +23,12 @@ HEAD = SCENES / "assets" / "fonts" / "Anton-Regular.ttf"
 FADE = 0.45
 
 
+CORNERS = ("top_right", "top_left", "bottom_right", "bottom_left")
+
+
 def corner(slug: str) -> str:
-    return ("top_right", "top_left", "bottom_right")[sum(map(ord, slug)) % 3]
+    """The corner an episode starts from (overlay_args takes another when this one is mostly in use)."""
+    return CORNERS[sum(map(ord, slug)) % 3]
 
 
 def _rgb(hexcolor: str) -> tuple:
@@ -133,31 +137,56 @@ def cards(script: dict, beats: list, timeline: list) -> list:
     return out
 
 
+def _place(where: str, vw: int, vh: int) -> tuple:
+    """A corner's top-left pixel for the device in a vw x vh picture."""
+    return (vw - SIZE[0] - MARGIN if where.endswith("right") else MARGIN,
+            MARGIN if where.startswith("top") else vh - SIZE[1] - MARGIN)
+
+
 def quiet_spans(video: Path, x: int, y: int, w: int, h: int, step: float = .25) -> list:
-    """[(a, b)]: the stretches of `video` where the device's corner holds nothing but plain background (no text, no
-    card, no person, no chart), measured on the finished picture. The device may only sit there, so it never covers
-    anything a check has passed."""
+    """[(a, b)]: the stretches of `video` where this one box is empty (see quiet_boxes)."""
+    return quiet_boxes(video, [(x, y)], w, h, step)[0]
+
+
+def quiet_boxes(video: Path, places: list, w: int, h: int, step: float = .25) -> list:
+    """For each (x, y) in places, [(a, b)]: the stretches of `video` where a w x h box there holds nothing but plain
+    background (no text, no card, no person, no chart), measured on the finished picture. The device may only sit there,
+    so it never covers anything a check has passed."""
     import numpy as np
-    sw, sh = 88, 50
-    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(video), "-an", "-vf",
-                          f"fps={1 / step},crop={w}:{h}:{x}:{y},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"],
-                         capture_output=True, check=True, timeout=600).stdout
-    frames = np.frombuffer(raw, np.uint8).reshape(-1, sh, sw).astype(np.float32)
-    out, start = [], None
-    for k, f in enumerate(frames):
-        # busy: any edge (text strokes, card borders) or a wide spread of tones; paper grain and soft vignettes are not
-        edges = max(np.abs(np.diff(f, axis=0)).max(), np.abs(np.diff(f, axis=1)).max())
-        lo, hi = np.percentile(f, (2, 98))
-        quiet = edges < 26 and hi - lo < 48
-        t = k * step
-        if quiet and start is None:
-            start = t
-        if not quiet and start is not None:
-            out.append((start, t - step))
-            start = None
-    if start is not None:
-        out.append((start, len(frames) * step))
-    return out
+    sw, sh, n = 88, 50, len(places)
+    cut = "".join(f";[s{i}]crop={w}:{h}:{x}:{y},scale={sw}:{sh},format=gray[o{i}]" for i, (x, y) in enumerate(places))
+    join = "".join(f"[o{i}]" for i in range(n)) + (f"vstack={n}" if n > 1 else "null")
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(video), "-an", "-filter_complex",
+                          f"[0:v]fps={1 / step},split={n}" + "".join(f"[s{i}]" for i in range(n)) + cut + f";{join}[o]",
+                          "-map", "[o]", "-f", "rawvideo", "-"], capture_output=True, check=True, timeout=600).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, n, sh, sw).astype(np.float32)
+    # Paper is shaded towards the edges of the picture, some looks far more than others: on one episode's blank paper the
+    # shading alone spread wider than the limit, no corner was ever "empty" and the device never showed. So the smooth
+    # shading (a curved surface fitted to the box) is taken off before the spread of tones is measured.
+    yy, xx = np.mgrid[-1:1:sh * 1j, -1:1:sw * 1j]
+    base = np.stack([np.ones_like(xx), xx, yy, xx * yy, xx * xx, yy * yy], -1).reshape(-1, 6).astype(np.float32)
+    fit = np.linalg.pinv(base)
+    spans = []
+    for i in range(n):
+        out, start = [], None
+        for k, f in enumerate(frames[:, i]):
+            # busy: any edge (text strokes, card borders) or tones that vary beyond smooth shading; paper grain is not
+            edges = max(np.abs(np.diff(f, axis=0)).max(), np.abs(np.diff(f, axis=1)).max())
+            quiet = edges < 26
+            if quiet:
+                v = f.reshape(-1)
+                lo, hi = np.percentile(v - base @ (fit @ v), (2, 98))
+                quiet = hi - lo < 24
+            t = k * step
+            if quiet and start is None:
+                start = t
+            if not quiet and start is not None:
+                out.append((start, t - step))
+                start = None
+        if start is not None:
+            out.append((start, len(frames) * step))
+        spans.append(out)
+    return spans
 
 
 def _shown(a: float, b: float, hide: list, quiet: list) -> list:
@@ -386,6 +415,18 @@ def reveal(text: str, a: float, b: float, timeline: list, beats: dict, timing: d
     return a + (b - a) * 2 / 3
 
 
+def _named(kind: str, timeline: list, timing: dict) -> list:
+    """When the narrator names the device ("the jar"): just before the word. Not a counter: a shop has one too."""
+    if kind == "counter":
+        return []
+    out = []
+    for t in timeline:
+        words = [re.sub(r"[^a-z]", "", str(w).lower()) for w, _ in (timing.get(t["id"]) or {}).get("words") or []]
+        out += [max(t["start"], t["start"] + float(timing[t["id"]]["words"][i][1]) - .4)
+                for i, w in enumerate(words) if w == kind and words[i - 1:i] in (["the"], ["that"], ["this"], ["our"])]
+    return out
+
+
 def overlay_args(ep: Episode, video: Path) -> tuple | None:
     """(extra ffmpeg inputs, filter_complex, the output label) to put the device over `video`, or None without one."""
     script = ep.load("script.json")
@@ -398,34 +439,53 @@ def overlay_args(ep: Episode, video: Path) -> tuple | None:
     accent = looks.style(look)["accent"]
     from . import cinema
     hide = cards(script, ep.beats(), timeline) + cinema.covered(ep)   # (nor over a 3D shot: its dark corners count as empty)
-    where = corner(ep.slug)
     vw, vh = (int(v) for v in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                                "stream=width,height", "-of", "csv=p=0", str(video)],
                                               capture_output=True, text=True, check=True).stdout.strip().split(",")[:2])
-    px = vw - SIZE[0] - MARGIN if where.endswith("right") else MARGIN
-    py = MARGIN if where.startswith("top") else vh - SIZE[1] - MARGIN
-    quiet = quiet_spans(video, px, py, SIZE[0], SIZE[1])
     folder = ep.path("build", "device")
     folder.mkdir(parents=True, exist_ok=True)
-    shows = []   # (png, start, end): every appearance fades in and out in full, never a cut on or off
     from .episode import beat_id
     beats = {beat_id(ci, bi, b): b for ci, bi, b in ep.beats()}
     timing = ep.load("audio/timing.json") if ep.has("audio/timing.json") else {}
-    last = None
-    for k, (st, a, b) in enumerate(sp):
-        text = str(st.get("text", ""))
-        if text == last:   # the same reading as the chapter before: it was shown then
-            continue
-        png = draw(dev["kind"], dev.get("label", ""), float(st.get("level", .5)), text, accent, folder / f"stop{k}.png")
-        # once a chapter, from the moment its figure is said (or shown), for a steady SHOW_S: it came up at
-        # random-looking times and for random lengths, and "$27B" before the sums that make it were done
-        at = max(a, min(reveal(text, a, b, timeline, beats, timing, dev.get("label", "")), b - SHOW_S))   # said in the last seconds: still a full show
-        part = next(((pa, min(pb, pa + SHOW_S)) for pa, pb in _shown(at, b, hide, quiet) if pb - pa >= MIN_SHOW_S), None)
-        if part:
-            shows.append((png, *part))
-            last = text
+
+    def plan(quiet: list) -> list:
+        """[(stop's number, start, end)]: the device's appearances in a corner that is empty in these stretches."""
+        out, last = [], None
+        for k, (st, a, b) in enumerate(sp):
+            text = str(st.get("text", ""))
+            # once a chapter, from the moment its figure is said (or shown), for a steady SHOW_S: it came up at
+            # random-looking times and for random lengths, and "$27B" before the sums that make it were done
+            at = max(a, min(reveal(text, a, b, timeline, beats, timing, dev.get("label", "")), b - SHOW_S))   # said in the last seconds: still a full show
+            # and whenever the narrator speaks of it by name ("watch the jar"), from just before the word: with this
+            # chapter's reading, or the one before it while this one's figure is still to come
+            asks = ([] if text == last else [(at, k)]) + [(t, k if t >= at else k - 1) for t in _named(dev["kind"], timeline, timing)
+                                                          if a <= t < b and (t >= at or k)]   # (text == last: it was shown the chapter before)
+            for want, which in sorted(asks):
+                if out and want < out[-1][2] + 2 and which == out[-1][0]:   # still up, or only just gone: it stays on
+                    was, end = out[-1][1:]
+                    out[-1] = next(((which, was, max(end, min(pb, want + SHOW_S / 2))) for pa, pb in _shown(was, b, hide, quiet)
+                                    if pa <= was and pb >= want), out[-1])
+                    continue
+                late = b if (want, which) == (at, k) else want + 2.5   # (seconds after its name is said is no longer that moment)
+                start = max(want, out[-1][2] + 2 * FADE) if out else want
+                part = next(((pa, min(pb, pa + SHOW_S)) for pa, pb in _shown(start, b, hide, quiet)
+                             if pb - pa >= MIN_SHOW_S and pa <= late), None)
+                if part:
+                    out.append((which, *part))
+                    last = str(sp[which][0].get("text", ""))
+        return out
+    # the episode's own corner, unless another is empty for more of the chapters (its boards fill some corners more)
+    own = corner(ep.slug)
+    order = [own] + [c for c in CORNERS if c != own]
+    plans = [plan(q) for q in quiet_boxes(video, [_place(c, vw, vh) for c in order], *SIZE)]
+    best = max(range(len(order)), key=lambda i: (len({k for k, *_ in plans[i]}), len(plans[i]), -i))
+    where, (px, py) = order[best], _place(order[best], vw, vh)
+    pngs = {k: draw(dev["kind"], dev.get("label", ""), float(sp[k][0].get("level", .5)), str(sp[k][0].get("text", "")), accent,
+                    folder / f"stop{k}.png") for k, *_ in plans[best]}
+    shows = [(pngs[k], a, b) for k, a, b in plans[best]]   # every appearance fades in and out in full, never a cut on or off
     if not shows:
-        print("  device: its corner is never clear long enough: not shown", flush=True)
+        # loud, not a line in passing: the episode airs without its signature element
+        print("::warning::The corner badge is not in this episode: no corner is ever clear long enough", flush=True)
         return None
     track = badge_track(shows, _duration(video), folder / "track.mov")
     print(f"  device: shown {len(shows)} times in the {where.replace('_', ' ')} corner, only where it covers nothing", flush=True)

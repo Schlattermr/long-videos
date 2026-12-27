@@ -20,6 +20,8 @@ export type SetOpts = {
 	time?: 'day' | 'dusk' | 'night' | 'evening'; accent?: string; sign?: string; screen?: string; wall?: string; ticker?: string;
 	lit?: number | [number, number][]; stacks?: number | [number, number][]; products?: string[]; signColor?: string;
 	floor?: string; variant?: number; road?: boolean; skyline?: boolean; upper?: string;
+	goods?: string;  // what a store sells: general | clothing | grocery
+	area?: number[] | null;  // the part of the set's main sign in the picture all shot long [left, right, top, bottom], 0-1 (Segment works it out); null: none
 	motif?: string;  // the concept set's idea: lock | chip | network | money | data  // per-episode floor colour and dressing seed (set by longform/looks.py)
 };
 export type V3 = [number, number, number];
@@ -28,6 +30,9 @@ export type Cam = {pos: V3; look: V3; fov: number};
 // (walks go round the furniture by the set's floor plan, floorplan.json: see Floor.ts)
 export type SetDef = {C: React.FC<{o: SetOpts; t: number}>; marks: Record<string, [number, number, number]>; wide: Cam; high?: Cam; establish?: Cam;
 	bounds?: [number, number, number, number, number];
+	// the set's main sign or screen (what opts.sign or opts.screen is written on), facing +z: the shot's camera keeps its
+	// words in the picture. opt: the option it needs before there is one at all
+	sign?: {p: V3; w: number; h: number; opt?: 'screen'};
 	// marks that are seats (a chair, a sofa): someone there sits on it. The value is where they stand
 	// instead when their pose isn't a sitting one (null: the seat is all there is, so they sit anyway)
 	seats?: Record<string, [number, number] | null>;
@@ -87,13 +92,18 @@ export const readable = (bg: string, ink: string) => {
 	return ratio(ink) >= 2.5 ? ink : ratio('#ffffff') > ratio('#14161c') ? '#ffffff' : '#14161c';
 };
 const texCache = new Map<string, THREE.Texture>();
-export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200, font = 'Anton') => {
+export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200, font = 'Anton', area?: number[] | null) => {
 	ink = readable(bg, ink);
-	const k = [text, bg, ink, w, h, font].join('|');
+	const k = [text, bg, ink, w, h, font, area === null ? 'blank' : area ?? ''].join('|');
 	if (texCache.has(k)) return texCache.get(k)!;
 	const c = document.createElement('canvas'); c.width = w; c.height = h;
 	const g = c.getContext('2d')!;
-	g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle';
+	g.fillStyle = bg; g.fillRect(0, 0, w, h);
+	// (only part of the sign is ever in the picture: the words go in that part, or it stays blank)
+	if (area === null) text = '';
+	const [x0, x1, y0, y1] = area ?? [0, 1, 0, 1], mx = w * (x0 + x1) / 2, my = h * (y0 + y1) / 2;
+	w *= x1 - x0; h *= y1 - y0;
+	g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle';
 	// a long single line breaks in two between words; then the size is measured to fit, with a margin
 	const words = text.split(' ');
 	const lines = text.includes('\n') ? text.split('\n') : text.length > 14 && words.length > 1 && h / w > .35
@@ -103,7 +113,7 @@ export const textTex = (text: string, bg: string, ink: string, w = 1024, h = 200
 	g.font = `bold ${Math.round(size)}px ${font}, Impact, sans-serif`;
 	const widest = Math.max(...lines.map((l) => g.measureText(l).width), 1);
 	if (widest > w * .88) { size *= w * .88 / widest; g.font = `bold ${Math.round(size)}px ${font}, Impact, sans-serif`; }
-	lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.1 + 4));
+	lines.forEach((l, i) => g.fillText(l, mx, my + (i - (lines.length - 1) / 2) * size * 1.1 + 4));
 	const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; texCache.set(k, t); return t;
 };
 // A scrolling strip (a ticker): its own copy of the cached text texture, so the scroll position belongs to this
@@ -114,9 +124,9 @@ export const scrollTex = (base: THREE.Texture, at: number) => {
 	t.offset.x = ((at % 1) + 1) % 1;
 	return t;
 };
-export const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: string; ink: string; on?: number}> = ({text, p, w, h, bg, ink, on = 1}) => (
+export const Sign: React.FC<{text: string; p: V3; w: number; h: number; bg: string; ink: string; on?: number; area?: number[] | null}> = ({text, p, w, h, bg, ink, on = 1, area}) => (
 	<mesh position={p}><planeGeometry args={[w, h]} />
-		<meshBasicMaterial map={textTex(text, bg, ink, 1024, Math.round(1024 * h / w))} color={new THREE.Color(on, on, on)} /></mesh>
+		<meshBasicMaterial map={textTex(text, bg, ink, 1024, Math.round(1024 * h / w), 'Anton', area)} color={new THREE.Color(on, on, on)} /></mesh>
 );
 export const SKY: Record<string, string> = {day: '#a9d3f0', dusk: '#f2a65a', night: '#141a33', evening: '#3a2a4a'};
 // warm: a room indoors. At night a room is lit by its own lamps, not the moon: it keeps nearly its day
@@ -251,7 +261,7 @@ const Office: SetDef['C'] = ({o, t}) => (
 		<Chair p={[1.6, 0, -2.35]} /><Monitor p={[1.2, .83, -1.6]} r={Math.PI} />
 		{/* on the plain wall right of the window, clear of it and a little off the wall (it overlapped the
 		    window at the window's own depth and flickered across a window bar) */}
-		{o.screen ? <Sign text={o.screen} p={[4.45, 2.25, -3.3]} w={1.5} h={.95} bg="#ffffff" ink="#2d5fb8" /> : null}
+		{o.screen ? <Sign text={o.screen} p={[4.45, 2.25, -3.3]} w={1.5} h={.95} bg="#ffffff" ink="#2d5fb8" area={o.area} /> : null}
 		<D.Plant p={[-4.6, 0, -2.8]} s={1.6} />
 		<D.DeskLamp p={[.55, .8, -1.8]} r={Math.PI * .8} />
 		<D.PaperStack p={[2.2, .8, -1.15]} r={.2} n={7} /><D.Binders p={[2.75, .8, -1.0]} r={Math.PI / 2} n={4} seed={o.variant ?? 2} />
@@ -282,7 +292,7 @@ const Boardroom: SetDef['C'] = ({o}) => (
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={x} p={[x, 0, -1.9]} />)}
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={-x} p={[x, 0, .1]} r={Math.PI} />)}
 		<Box s={[3.2, 1.7, .08]} p={[0, 2.3, -3.35]} c="#0d1020" />
-		<Sign text={o.screen ?? ''} p={[0, 2.3, -3.3]} w={3} h={1.55} bg="#0f1830" ink={o.accent ?? '#ffd23f'} />
+		<Sign text={o.screen ?? ''} p={[0, 2.3, -3.3]} w={3} h={1.55} bg="#0f1830" ink={o.accent ?? '#ffd23f'} area={o.area} />
 		{[-4, 4].map((x) => <D.Plant key={x} p={[x, 0, -2.8]} s={1.5} />)}
 		<group position={[0, 0, -3.15]}><D.Counter w={3.4} h={.75} d={.45} c="#3a2618" top="#2a1a10" /></group>
 		<D.Cy r={.07} r2={.06} h={.24} p={[-1.2, .87, -3.15]} c="#cfe3ef" />
@@ -298,6 +308,9 @@ const Boardroom: SetDef['C'] = ({o}) => (
 
 const Store: SetDef['C'] = ({o}) => {
 	const pal = o.products ?? ['#e63946', '#f4a261', '#2a9d8f', '#e9c46a', '#8d99ae', '#457b9d'];
+	// what it sells: groceries only when the story says so (a department store had fridges marked DAIRY)
+	const wear = o.goods === 'clothing', food = o.goods === 'grocery';
+	const [over, left, right] = wear ? [['WOMEN', 'MEN'], 'SHOES', 'HOME'] : food ? [['AISLE 1', 'AISLE 2'], 'FRESH', 'DAIRY'] : [['AISLE 1', 'AISLE 2'], 'NEW IN', 'CLEARANCE'];
 	return (
 		<group>
 			<Bg c={'#1a1d2a'} />
@@ -305,20 +318,22 @@ const Store: SetDef['C'] = ({o}) => {
 			<Room wall={o.wall ?? '#e9e4da'} floor="#cfc7b8" w={14} d={9} o={o} fk="tile" front={7.3} />
 			{[-3.6, -1.2, 3.6].map((x, k) => (
 				<group key={x} position={[x, 0, -1.6]}>
-					<D.ShelfUnit len={3.6} rows={4} colors={pal} seed={k + 1} />
+					{wear ? [-.92, .92].map((z, n) => <group key={z} position={[0, 0, z]} rotation={[0, Math.PI / 2, 0]}><D.ClothesRack w={1.6} colors={pal} seed={k * 2 + n + 1} /></group>)
+						: <D.ShelfUnit len={3.6} rows={4} colors={pal} seed={k + 1} />}
 				</group>
 			))}
 			<group position={[1.6, 0, 1.2]}><D.Counter w={1.6} h={.95} c={o.accent ?? '#1b3f99'} /><group position={[.3, .95, 0]} rotation={[0, Math.PI, 0]}><D.Register /></group></group>
-			<Sign text={o.sign ?? 'STORE'} p={[0, 3.3, -4.38]} w={6} h={1} bg={o.accent ?? '#1b3f99'} ink={o.signColor ?? '#ffd23f'} />
-			<D.Fridge p={[-5.3, 0, -4.05]} doors={3} seed={1} /><D.Fridge p={[5.3, 0, -4.05]} doors={3} seed={2} />
+			<Sign text={o.sign ?? 'STORE'} p={[0, 3.3, -4.38]} w={6} h={1} bg={o.accent ?? '#1b3f99'} ink={o.signColor ?? '#ffd23f'} area={o.area} />
+			{[-5.3, 5.3].map((x, k) => food ? <D.Fridge key={x} p={[x, 0, -4.05]} doors={3} seed={k + 1} />
+				: <group key={x} position={[x, 0, -4.1]}><D.WallBay w={2.18} colors={pal} seed={k + 5} hang={wear && k === 1} shoes={wear && k === 0} /></group>)}
 			{/* (none over the middle shelf: it hung in front of the store's own name) */}
 			{[-3.6, 3.6].map((x, k) => <group key={`a${x}`}>
 				<D.Seg a={[x - .4, 4.2, -1.6]} b={[x - .4, 3.4, -1.6]} /><D.Seg a={[x + .4, 4.2, -1.6]} b={[x + .4, 3.4, -1.6]} />
-				<Sign text={`AISLE ${k + 1}`} p={[x, 3.25, -1.6]} w={1.2} h={.32} bg={o.accent ?? '#1b3f99'} ink="#ffffff" />
+				<Sign text={over[k]} p={[x, 3.25, -1.6]} w={1.2} h={.32} bg={o.accent ?? '#1b3f99'} ink="#ffffff" />
 			</group>)}
-			{[0, 1, 2, 3].map((k) => <group key={`b${k}`}><D.B s={[.46, .07, .32]} p={[.5, .035 + k * .09, 2.0]} c="#c1272d" rough={.4} /><D.B s={[.47, .02, .33]} p={[.5, .08 + k * .09, 2.0]} c="#a01f25" rough={.4} /></group>)}
-			<D.B s={[.42, .01, .28]} p={[.5, .36, 2.0]} c="#3a0f12" />
-			<D.Cy r={.012} h={.3} p={[.5, .55, 1.86]} rot={[0, 0, Math.PI / 2]} c="#22252f" n={6} />
+			{wear ? [[1.0, 0], [1.65, 3]].map(([x, k]) => <group key={x} position={[x, 0, -3.95]}><D.Mannequin c={pal[k % pal.length]} c2={pal[(k + 5) % pal.length]} /></group>) : [0, 1, 2, 3].map((k) => <group key={`b${k}`}><D.B s={[.46, .07, .32]} p={[.5, .035 + k * .09, 2.0]} c="#c1272d" rough={.4} /><D.B s={[.47, .02, .33]} p={[.5, .08 + k * .09, 2.0]} c="#a01f25" rough={.4} /></group>)}
+			{wear ? null : <><D.B s={[.42, .01, .28]} p={[.5, .36, 2.0]} c="#3a0f12" />
+				<D.Cy r={.012} h={.3} p={[.5, .55, 1.86]} rot={[0, 0, Math.PI / 2]} c="#22252f" n={6} /></>}
 			<D.SecurityCam p={[-6.9, 3.5, -3.2]} r={Math.PI / 2} />
 			<D.ExitSign p={[6.9, 3.2, 1]} r={-Math.PI / 2} />
 			<D.Plant p={[-.2, 0, -4.0]} s={1.4} />
@@ -329,20 +344,20 @@ const Store: SetDef['C'] = ({o}) => {
 			    walls, a display table by the door, carts waiting in a corral, a mat at the till */}
 			{[-3.6, 3.6].map((x, k) => <group key={`e${x}`} position={[x, 0, .5]}>
 				<D.B s={[1.0, .12, .5]} p={[0, .06, 0]} c="#3a3d45" />
-				{[0, 1, 2].map((r) => [-.3, 0, .3].map((dx, n) => <D.B key={`${r}${n}`} s={[.27, .28, .4]} p={[dx, .27 + r * .29, 0]} c={pal[(r * 3 + n + k * 2) % pal.length]} rough={.5} />))}
+				{wear ? [-.3, 0, .3].map((dx, n) => <group key={n} position={[dx, .12, 0]}><D.Folded n={7} colors={pal} seed={n + k * 3 + 1} /></group>) : [0, 1, 2].map((r) => [-.3, 0, .3].map((dx, n) => <D.B key={`${r}${n}`} s={[.27, .28, .4]} p={[dx, .27 + r * .29, 0]} c={pal[(r * 3 + n + k * 2) % pal.length]} rough={.5} />))}
 				<D.B s={[.04, .9, .04]} p={[0, 1.3, -.15]} c="#8a8f99" />
 				<Sign text={k ? 'DEALS' : 'SAVE'} p={[0, 1.6, -.12]} w={.9} h={.32} bg="#e63946" ink="#ffffff" />
 			</group>)}
-			<Sign text="FRESH" p={[-5.3, 2.75, -4.38]} w={2} h={.4} bg="#2a9d8f" ink="#ffffff" />
-			<Sign text="DAIRY" p={[5.3, 2.75, -4.38]} w={2} h={.4} bg="#457b9d" ink="#ffffff" />
+			<Sign text={left} p={[-5.3, 2.75, -4.38]} w={2} h={.4} bg="#2a9d8f" ink="#ffffff" />
+			<Sign text={right} p={[5.3, 2.75, -4.38]} w={2} h={.4} bg="#457b9d" ink="#ffffff" />
 			{[[-6.88, -1, Math.PI / 2, 3], [-6.88, 1.6, Math.PI / 2, 4], [6.88, -1.4, -Math.PI / 2, 5]].map(([x, z, r, sd]) => <D.Frame key={`p${z}`} p={[x, 2.1, z]} r={r} w={1.1} h={1.4} c="#1b1b22" art={o.accent ?? '#e9c46a'} seed={sd} />)}
 			<group position={[-5.3, 0, 1.8]}>
 				<D.Table w={1.3} d={.8} h={.8} c="#d8cfc0" leg="#8a8f99" />
-				{[[-.35, -.15], [0, .1], [.35, -.1], [-.15, .2], [.25, .22]].map(([x, z], n) => <D.B key={n} s={[.24, .18 + (n % 2) * .08, .18]} p={[x, .89 + (n % 2) * .04, z]} c={pal[(n + 3) % pal.length]} rough={.5} />)}
+				{wear ? [-.4, 0, .4].map((x, n) => <group key={n} position={[x, .8, .05]}><D.Folded n={4 - n % 2} colors={pal} seed={n + 11} /></group>) : [[-.35, -.15], [0, .1], [.35, -.1], [-.15, .2], [.25, .22]].map(([x, z], n) => <D.B key={n} s={[.24, .18 + (n % 2) * .08, .18]} p={[x, .89 + (n % 2) * .04, z]} c={pal[(n + 3) % pal.length]} rough={.5} />)}
 				<Sign text="NEW" p={[0, 1.45, -.3]} w={.7} h={.28} bg={o.accent ?? '#1b3f99'} ink={o.signColor ?? '#ffd23f'} />
 				<D.B s={[.03, .4, .03]} p={[0, 1.15, -.3]} c="#8a8f99" />
 			</group>
-			{[0, 1, 2].map((k) => <group key={`k${k}`} position={[6.1, 0, 2.2 + k * .28]} rotation={[0, Math.PI / 2, 0]}><Prop p={{type: 'cart', pos: [0, 0]}} t={0} /></group>)}
+			{wear ? null : [0, 1, 2].map((k) => <group key={`k${k}`} position={[6.1, 0, 2.2 + k * .28]} rotation={[0, Math.PI / 2, 0]}><Prop p={{type: 'cart', pos: [0, 0]}} t={0} /></group>)}
 			<D.B s={[2, .012, 1]} p={[1.6, .006, 2.05]} c="#2a2c33" />
 		</group>
 	);
@@ -439,7 +454,7 @@ const Storefront: SetDef['C'] = ({o, t}) => {
 				<D.StreetLamp on={(o.time ?? 'night') === 'night'} />
 				{(o.time ?? 'night') === 'night' ? <pointLight position={[0, 2.8, .66]} intensity={7} distance={7} color="#ffbf6b" /> : null}
 			</group>)}
-			<Sign text={o.sign ?? 'STORE'} p={[0, 2.35, -1.93]} w={5} h={1} bg={o.accent ?? '#123a9c'} ink={o.signColor ?? '#ffd23f'} on={on} />
+			<Sign text={o.sign ?? 'STORE'} p={[0, 2.35, -1.93]} w={5} h={1} bg={o.accent ?? '#123a9c'} ink={o.signColor ?? '#ffd23f'} on={on} area={o.area} />
 		</group>
 	);
 };
@@ -556,7 +571,7 @@ const TradingFloor: SetDef['C'] = ({o, t}) => {
 				<Sign text={c} p={[-3 + i * 3, 4.05, -4.88]} w={.9} h={.16} bg="#1f2433" ink="#cfd6e6" />
 			</group>)}
 			{[-4, 0, 4].map((x) => <D.CeilingLight key={x} p={[x, 4.92, 0]} w={2} d={.5} />)}
-			{o.screen ? <Sign text={o.screen} p={[0, 2.4, -4.88]} w={4} h={1.4} bg="#0f1830" ink={o.accent ?? '#ff5a5a'} /> : null}
+			{o.screen ? <Sign text={o.screen} p={[0, 2.4, -4.88]} w={4} h={1.4} bg="#0f1830" ink={o.accent ?? '#ff5a5a'} area={o.area} /> : null}
 		</group>
 	);
 };
@@ -585,8 +600,10 @@ const Home: SetDef['C'] = ({o, t}) => (
 		<D.Cy r={.09} r2={.12} h={.25} p={[-2.1, .67, -1.45]} c="#e9e4da" />
 		<mesh position={[-2.1, .9, -1.45]} material={flat('#f4e7c0', '#5a4520')}><cylinderGeometry args={[.12, .18, .2, 16, 1, true]} /></mesh>
 		<pointLight position={[-2.1, .85, -1.3]} intensity={1.2} distance={2.5} color="#ffd9a0" />
-		{[-1.15, .35].map((x, i) => <D.B key={x} s={[.4, .36, .12]} p={[x, .7, -1.62]} c={['#c49a3a', '#8c2f39'][i]} rough={1} rx={-.25} r={i ? -.2 : .2} />)}
-		<D.B s={[.7, .04, .6]} p={[.5, .58, -1.25]} c="#d9cdb8" rough={1} r={.15} />
+		{/* (leaning on the back cushions, whose faces are at z -1.59: half inside them, they came through the couch) */}
+		{[-1.3, .5].map((x, i) => <D.B key={x} s={[.36, .34, .12]} p={[x, .725, -1.47]} c={['#c49a3a', '#8c2f39'][i]} rough={1} rx={-.16} rz={i ? .08 : -.08} />)}
+		{/* a throw over the right arm (a flat board went through it) */}
+		<D.B s={[.31, .035, .42]} p={[.73, .787, -1.2]} c="#d9cdb8" rough={1} /><D.B s={[.03, .36, .42]} p={[.875, .62, -1.2]} c="#d9cdb8" rough={1} /><D.B s={[.03, .22, .42]} p={[.585, .69, -1.2]} c="#d9cdb8" rough={1} />
 		<D.Binders p={[-.25, .45, 1.05]} r={Math.PI / 2} n={2} seed={4} />
 		<D.Plant p={[-5.1, 0, 2.4]} s={1.5} c="#2f6b4f" />
 		<group position={[-4.2, 0, .9]}><D.Table w={1.1} d={.8} h={.75} /></group>
@@ -855,7 +872,7 @@ const Keynote: SetDef['C'] = ({o}) => (
 		<D.Cy r={.008} h={.4} p={[2.6, 1.55, .25]} rot={[.4, 0, 0]} c="#111111" n={6} />
 		<D.Cy r={.035} r2={.03} h={.12} p={[2.75, 1.45, .3]} c="#cfe3ef" />
 		{[-3.4, 3.4].map((x) => <D.Plant key={x} p={[x, .3, .7]} s={1.3} />)}
-		<Sign text={o.screen ?? ''} p={[0, 2.6, -2.54]} w={6.6} h={3.3} bg={o.accent ?? '#101a3a'} ink="#ffffff" />
+		<Sign text={o.screen ?? ''} p={[0, 2.6, -2.54]} w={6.6} h={3.3} bg={o.accent ?? '#101a3a'} ink="#ffffff" area={o.area} />
 	</group>
 );
 
@@ -885,7 +902,7 @@ const Restaurant: SetDef['C'] = ({o, t}) => (
 		<D.StringLights a={[-5.8, 3.8, .8]} b={[5.8, 3.8, .8]} n={22} sag={.45} />
 		{[-4.8, 4.8].map((x) => <D.Plant key={x} p={[x, 0, -2.6]} s={1.6} />)}
 		<D.Frame p={[-5.9, 2.0, 2.0]} r={Math.PI / 2} w={.7} h={.9} art="#c49a3a" seed={2} />
-		<Sign text={o.sign ?? 'OPEN'} p={[0, 3.15, -3.37]} w={3} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} on={.85 + .15 * Math.sin(t * 3)} />
+		<Sign text={o.sign ?? 'OPEN'} p={[0, 3.15, -3.37]} w={3} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} on={.85 + .15 * Math.sin(t * 3)} area={o.area} />
 		{/* (no lamp in the middle, only its light: it hung in front of the place's own name) */}
 		{[-2, 0, 2].map((x) => <group key={x} position={[x, 3.4, -.5]}>{x ? <><Cyl r={.02} h={.8} p={[0, .3, 0]} c="#333" /><mesh material={glow('#ffcf8a')}><coneGeometry args={[.25, .25, 6]} /></mesh></> : null}<pointLight position={[0, -.3, 0]} intensity={3} distance={4} color="#ffcf8a" /></group>)}
 	</group>
@@ -910,7 +927,7 @@ const Airport: SetDef['C'] = ({o, t}) => (
 		{[-6.4, 6.4].map((x) => <D.Plant key={x} p={[x, 0, -2.4]} s={1.6} />)}
 		<group position={[5.8, 0, -.6]}><D.Bin /></group>
 		{[-1, 1].map((s) => <D.Cy key={`gp${s}`} r={.03} h={2.6} p={[3.2 + s * 1.05, 1.3, .16]} c="#3a3d45" n={8} />)}
-		<Sign text={o.sign ?? 'DEPARTURES'} p={[3.2, 2.3, .2]} w={2.4} h={.6} bg="#0d1020" ink={o.signColor ?? '#ffd23f'} />
+		<Sign text={o.sign ?? 'DEPARTURES'} p={[3.2, 2.3, .2]} w={2.4} h={.6} bg="#0d1020" ink={o.signColor ?? '#ffd23f'} area={o.area} />
 	</group>
 );
 
@@ -931,7 +948,7 @@ const Bank: SetDef['C'] = ({o}) => (
 		<D.Frame p={[5.9, 2.0, .4]} r={-Math.PI / 2} w={1.0} h={1.3} art="#1d3f8f" seed={4} />
 		<D.SecurityCam p={[-5.9, 3.5, -2.6]} r={Math.PI / 2} />
 		<D.Plant p={[-4.6, 0, -2.8]} s={1.6} />
-		<Sign text={o.sign ?? 'BANK'} p={[0, 3.3, -3.38]} w={3.4} h={.7} bg={o.accent ?? '#1d3f8f'} ink={o.signColor ?? '#e0b23a'} />
+		<Sign text={o.sign ?? 'BANK'} p={[0, 3.3, -3.38]} w={3.4} h={.7} bg={o.accent ?? '#1d3f8f'} ink={o.signColor ?? '#e0b23a'} area={o.area} />
 		<group position={[4.4, 0, -2.6]}><Prop p={{type: 'gold_bars', pos: [0, 0], y: .9}} t={0} /><Box s={[.9, .9, .6]} p={[0, .45, 0]} c="#3a3d45" /></group>
 	</group>
 );
@@ -951,7 +968,7 @@ const CarLot: SetDef['C'] = ({o, t}) => (
 		<mesh position={[-1, 1.2, -8.49]} material={glass('#2a3a4a', 1, .1, .3)}><planeGeometry args={[3.2, 1.8]} /></mesh>
 		<D.WindowFrame w={3.2} h={1.8} p={[-1, 1.2, -8.46]} c="#c9ccd2" panes={4} />
 		<D.B s={[1, 2.1, .06]} p={[1.9, 1.05, -8.47]} c="#2a3a4a" />
-		<Sign text={o.sign ?? 'AUTO SALES'} p={[0, 3.4, -8.45]} w={5} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} />
+		<Sign text={o.sign ?? 'AUTO SALES'} p={[0, 3.4, -8.45]} w={5} h={.8} bg={o.accent ?? '#c1272d'} ink={o.signColor ?? '#ffffff'} area={o.area} />
 	</group>
 );
 
@@ -1061,27 +1078,27 @@ const Port: SetDef['C'] = ({o, t}) => {
 // marks: name -> [x, z, rotY]; people face +z (the camera) at rotY 0.
 const M = (o: Record<string, [number, number, number]>) => ({left: [-1.3, .4, .4], center: [0, .3, 0], right: [1.3, .4, -.4], back_left: [-1.6, -1, .3], back_right: [1.6, -1, -.3], ...o}) as Record<string, [number, number, number]>;
 export const SETS: Record<string, SetDef> = {
-	office: {C: Office, marks: M({desk: [1.6, -2.35, 0], window: [-1.2, -2.8, 0], back_right: [1.8, -.5, -.3]}), seats: {desk: [2.2, -2.4]}, wide: {pos: [-1, 1.7, 5.4], look: [.3, 1.2, -.8], fov: 38}, bounds: [-5.7, 5.7, -3.2, 6.5, 4]},
-	boardroom: {bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Boardroom, marks: M({head: [0, -2.6, 0], screen: [1.9, -2.6, -.5], seat_l: [-.5, -1.9, 0], seat_r: [.5, -1.9, 0], near_l: [-1, .2, Math.PI], near_r: [1, .2, Math.PI], left: [-1.3, .75, .4], right: [1.3, .75, -.4], back_left: [-2.6, -1, .3], back_right: [2.6, -1, -.3]}), seats: {seat_l: null, seat_r: null}, wide: {pos: [0, 2.3, 4.8], look: [0, 1.2, -1.2], fov: 40}},
-	store: {bounds: [-6.7, 6.7, -4.2, 7, 4], C: Store, marks: M({counter: [1.6, .45, 0], aisle: [-2.4, -.5, .3], left: [-1.2, .75, .4], back_left: [-1.9, -.8, .3]}), wide: {pos: [-.5, 2, 6], look: [0, 1.1, -1], fov: 40}},
+	office: {sign: {p: [4.45, 2.25, -3.3], w: 1.5, h: .95, opt: 'screen'}, C: Office, marks: M({desk: [1.6, -2.35, 0], window: [-1.2, -2.8, 0], back_right: [1.8, -.5, -.3]}), seats: {desk: [2.2, -2.4]}, wide: {pos: [-1, 1.7, 5.4], look: [.3, 1.2, -.8], fov: 38}, bounds: [-5.7, 5.7, -3.2, 6.5, 4]},
+	boardroom: {sign: {p: [0, 2.3, -3.3], w: 3, h: 1.55, opt: 'screen'}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Boardroom, marks: M({head: [0, -2.6, 0], screen: [1.9, -2.6, -.5], seat_l: [-.5, -1.9, 0], seat_r: [.5, -1.9, 0], near_l: [-1, .2, Math.PI], near_r: [1, .2, Math.PI], left: [-1.3, .75, .4], right: [1.3, .75, -.4], back_left: [-2.6, -1, .3], back_right: [2.6, -1, -.3]}), seats: {seat_l: null, seat_r: null}, wide: {pos: [0, 2.3, 4.8], look: [0, 1.2, -1.2], fov: 40}},
+	store: {sign: {p: [0, 3.3, -4.38], w: 6, h: 1}, bounds: [-6.7, 6.7, -4.2, 7, 4], C: Store, marks: M({counter: [1.6, .45, 0], aisle: [-2.4, -.5, .3], left: [-1.2, .75, .4], back_left: [-1.9, -.8, .3]}), wide: {pos: [-.5, 2, 6], look: [0, 1.1, -1], fov: 40}},
 	aisle: {bounds: [-1.45, 1.45, -9, 4, 2.7], C: AisleSet, marks: M({left: [-.4, -1, .3], center: [0, -2, 0], right: [.4, -1, -.3], far: [0, -6, 0], back_left: [-.6, -3.2, .3], back_right: [.6, -3.2, -.3]}), wide: {pos: [0, 1.6, 3.6], look: [0, 1.2, -6], fov: 42}, high: {pos: [.3, 2.45, 3.4], look: [0, .8, -3], fov: 44}},  // high stays under the ceiling lights
 	street: {C: Street, marks: M({}), wide: {pos: [0, 1.6, 6.5], look: [0, 1.1, 0], fov: 36}},
-	storefront: {C: Storefront, marks: M({door: [0, -1.4, 0]}), wide: {pos: [0, 1.6, 7], look: [0, 1.6, -2], fov: 38}},
+	storefront: {sign: {p: [0, 2.35, -1.93], w: 5, h: 1}, C: Storefront, marks: M({door: [0, -1.4, 0]}), wide: {pos: [0, 1.6, 7], look: [0, 1.6, -2], fov: 38}},
 	warehouse: {bounds: [-7.7, 7.7, -4.7, 8, 5.8], C: Warehouse, marks: M({forklift: [1.35, .95, -.6], right: [1.0, -.1, -.4]}), wide: {pos: [-1, 2.4, 7], look: [0, 1.4, -2], fov: 42}},
 	factory: {bounds: [-7.7, 7.7, -4.7, 8, 5.8], C: Factory, marks: M({line: [0, -.6, 0], back_left: [-1.5, -.8, .3], back_right: [1.5, -.8, -.3]}), wide: {pos: [-1, 2.4, 6.5], look: [0, 1.2, -2], fov: 42}},
-	trading_floor: {bounds: [-7.7, 7.7, -4.7, 8, 4.8], C: TradingFloor, marks: M({desk: [0, -2.0, 0], back_left: [-1.6, -.4, .3], back_right: [1.6, -.4, -.3]}), wide: {pos: [0, 2.6, 6.5], look: [0, 1.2, -2.5], fov: 42}},
+	trading_floor: {sign: {p: [0, 2.4, -4.88], w: 4, h: 1.4, opt: 'screen'}, bounds: [-7.7, 7.7, -4.7, 8, 4.8], C: TradingFloor, marks: M({desk: [0, -2.0, 0], back_left: [-1.6, -.4, .3], back_right: [1.6, -.4, -.3]}), wide: {pos: [0, 2.6, 6.5], look: [0, 1.2, -2.5], fov: 42}},
 	home: {bounds: [-5.7, 5.7, -3.2, 6, 4], C: Home, marks: M({sofa: [-.4, -1.24, 0], sofa_l: [-1.15, -1.24, 0], sofa_r: [.35, -1.24, 0], tv: [-.4, .45, Math.PI], back_left: [-2.2, -.5, .3]}), seats: {sofa: [-.35, -.6], sofa_l: [-1.2, -.55], sofa_r: [.4, -.55]}, wide: {pos: [3.2, 2.0, 3.6], look: [-.9, .9, -.7], fov: 42}},  // from the front corner: from the side, people on the usual marks stood behind one another
 	city: {C: City, marks: M({}), wide: {pos: [-14, 12, 18], look: [0, 2, 0], fov: 40}, high: {pos: [0, 30, 8], look: [0, 0, 0], fov: 40}},
 	map_room: {ground: (x, z) => x > -4.7 && x < 4.5 && z > -4.7 && z < .9 ? .14 : 0, C: MapRoom, marks: M({corner: [-3.4, -3.2, .6]}), wide: {pos: [0, 9, 6], look: [0, 0, -1], fov: 40}},
 	courtroom: {ground: (x, z) => Math.abs(x) < 1.7 && z < -2.85 ? .45 : 0, seats: {judge: null}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Courtroom, marks: M({judge: [0, -2.95, 0], stand: [2.6, -2.25, -.5], table_l: [-1.4, .6, Math.PI], table_r: [1.4, .6, Math.PI], left: [-2.2, .85, .4], right: [2.2, .85, -.4]}), wide: {pos: [0, 2.2, 5.6], look: [0, 1.3, -1.6], fov: 40}},
 	vault: {bounds: [-5.7, 5.7, -3.2, 6, 4], C: Vault, marks: M({table: [0, .2, Math.PI], back_left: [-2.2, -1, .3], back_right: [2.2, -1, -.3]}), wide: {pos: [0, 2.2, 4.4], look: [0, 1, -.9], fov: 38}},
-	restaurant: {bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Restaurant, marks: M({table: [-2.0, .9, Math.PI / 2], counter: [-.5, -2.27, 0], booth: [1.9, -1.2, Math.PI / 2], left: [-1.3, .1, .4], right: [1.3, .1, -.4], back_left: [-1.3, -.9, .3], back_right: [1.3, -.9, -.3]}), seats: {table: null, booth: null}, wide: {pos: [0, 2.1, 5.6], look: [0, 1, -1], fov: 40}},
-	airport: {C: Airport, marks: M({gate: [3.2, 1.7, -.3], window: [0, -2.4, Math.PI], left: [-1.6, 0, .4]}), wide: {pos: [0, 1.8, 7], look: [0, 1.4, -3], fov: 42}},
-	bank: {bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Bank, marks: M({teller: [-.2, -2.5, 0], vault: [4.4, -1.8, -.4]}), wide: {pos: [0, 2, 5.6], look: [0, 1.2, -1.5], fov: 40}},
-	car_lot: {C: CarLot, marks: M({cars: [0, -1.2, 0], office: [.45, -7.3, 0]}), wide: {pos: [-2, 2.2, 7], look: [0, 1, -3], fov: 42}},
+	restaurant: {sign: {p: [0, 3.15, -3.37], w: 3, h: .8}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Restaurant, marks: M({table: [-2.0, .9, Math.PI / 2], counter: [-.5, -2.27, 0], booth: [1.9, -1.2, Math.PI / 2], left: [-1.3, .1, .4], right: [1.3, .1, -.4], back_left: [-1.3, -.9, .3], back_right: [1.3, -.9, -.3]}), seats: {table: null, booth: null}, wide: {pos: [0, 2.1, 5.6], look: [0, 1, -1], fov: 40}},
+	airport: {sign: {p: [3.2, 2.3, .2], w: 2.4, h: .6}, C: Airport, marks: M({gate: [3.2, 1.7, -.3], window: [0, -2.4, Math.PI], left: [-1.6, 0, .4]}), wide: {pos: [0, 1.8, 7], look: [0, 1.4, -3], fov: 42}},
+	bank: {sign: {p: [0, 3.3, -3.38], w: 3.4, h: .7}, bounds: [-5.7, 5.7, -3.2, 6.5, 4], C: Bank, marks: M({teller: [-.2, -2.5, 0], vault: [4.4, -1.8, -.4]}), wide: {pos: [0, 2, 5.6], look: [0, 1.2, -1.5], fov: 40}},
+	car_lot: {sign: {p: [0, 3.4, -8.45], w: 5, h: .8}, C: CarLot, marks: M({cars: [0, -1.2, 0], office: [.45, -7.3, 0]}), wide: {pos: [-2, 2.2, 7], look: [0, 1, -3], fov: 42}},
 	data_center: {bounds: [-1.9, 1.9, -8, 5, 2.85], C: DataCenter, marks: M({aisle: [0, -1.5, 0], far: [0, -4.5, 0]}), wide: {pos: [0, 1.7, 4], look: [0, 1.2, -4], fov: 44}, high: {pos: [.3, 2.5, 3.8], look: [0, .8, -2.5], fov: 46}},
 	port: {C: Port, marks: M({dock: [0, -1, 0]}), wide: {pos: [-3, 3, 8], look: [0, 2, -4], fov: 44}},
-	keynote: {C: Keynote, ground: (x, z) => Math.abs(x) < 4 && z > -2.35 && z < 1.15 ? .3 : 0, marks: M({stage: [0, -.2, 0], stage_l: [-1.6, -.2, .3], stage_r: [1.6, -.2, -.3]}), wide: {pos: [0, 1.6, 7], look: [0, 1.8, -1], fov: 40}},
+	keynote: {sign: {p: [0, 2.6, -2.54], w: 6.6, h: 3.3, opt: 'screen'}, C: Keynote, ground: (x, z) => Math.abs(x) < 4 && z > -2.35 && z < 1.15 ? .3 : 0, marks: M({stage: [0, -.2, 0], stage_l: [-1.6, -.2, .3], stage_r: [1.6, -.2, -.3]}), wide: {pos: [0, 1.6, 7], look: [0, 1.8, -1], fov: 40}},
 	...MORE_SETS,
 };
 export const SET_NAMES = Object.keys(SETS);
