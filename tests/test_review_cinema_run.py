@@ -342,7 +342,7 @@ def test_glass_can_be_seen_through(tmp_path):
     got = _kit(tmp_path, '''
 got = [bpy.context.scene.eevee.use_raytracing]; b = kit.box(mat=kit.GLASS); got += [bpy.context.scene.eevee.use_raytracing, b.active_material.use_raytrace_refraction]
 ''')
-    assert got == [False, True, True]
+    assert got == [True, True, True]   # (the first: on for every scene, for its reflections)
 
 
 def test_a_dark_card_and_dark_ink_have_no_sheen(tmp_path):

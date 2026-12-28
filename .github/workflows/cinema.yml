@@ -29,7 +29,7 @@ jobs:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       STATE_DIR: ${{ github.workspace }}/private/state
-      CINEMA_RENDERER: ${{ vars.CINEMA_RENDERER || 'cycles' }}   # every test frame, preview and final render (or eevee)
+      CINEMA_RENDERER: ${{ vars.CINEMA_RENDERER || 'intro' }}   # intro: the opening's shots in Cycles, the rest in EEVEE; cycles: all; eevee: none
       CINEMA_CYCLES_SAMPLES: ${{ vars.CINEMA_CYCLES_SAMPLES || '48' }}
       CINEMA_SAMPLES: ${{ vars.CINEMA_SAMPLES || '32' }}
     steps:

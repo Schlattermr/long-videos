@@ -59,7 +59,7 @@ about 18 hours in all. The finish waits for them. Shots still not built keep the
 | `CINEMA_MODEL` | claude-sonnet-5-6 | the model that builds shots |
 | `CINEMA_FIX_ROUNDS` | 3 | fix rounds after the first test |
 | `CINEMA_MIN_S` / `CINEMA_MAX_S` | 6 / 12 | a shot's length in seconds |
-| `CINEMA_RENDERER` | cycles | `cycles` or `eevee`, for every Blender run. See "Every shot in Cycles" |
+| `CINEMA_RENDERER` | intro | `intro`, `cycles` or `eevee`. See "Cycles for the opening, EEVEE for the rest" |
 | `CINEMA_CYCLES_SAMPLES` | 48 | Cycles samples (with denoising) |
 | `CINEMA_IMAGES` | one per shot, up to 45 | Cloudflare reference frames per episode at most (each ~100 of the free 10,000 daily neurons) |
 
@@ -80,7 +80,7 @@ tests: an estimate from the measured seconds a frame, 10-12 GPU-hours for 12 sho
 The blender job's log tells about how much Modal credit was used: a line for each shot (final renders, previews, tests) and a
 total at the end, also shown on the run's page. It is estimated from machine time and Modal's list prices (`PRICES` in
 `modal_render.py`), because only Modal's Team plan can report the bill itself; the exact figure is at modal.com, Usage and
-Billing. One real run came to about $0.65 a shot.
+Billing. One real run, all in Cycles, came to about $0.65 a shot.
 
 ## Trying one shot by hand
 
@@ -101,22 +101,25 @@ nothing in front of it (`kit.text_report`, written to `text_report.json`). Its c
 behind it is measured in the rendered pixels (at least 3:1). Claude is shown every fault in its tests; a shot
 with any fault left is not rendered, and a render with one is not used (its beats get their normal graphic).
 
-## Every shot in Cycles
+## Cycles for the opening, EEVEE for the rest
 
-Every Blender run uses Cycles (real light, haze and depth of field) on the Modal GPU: the test frames, the whole-shot
-preview and the final render, so what Claude checks and what airs are lit the same way. `longform/cinema.py` sets
-`CINEMA_ENGINE=CYCLES` and `kit.start()` switches it on: OptiX, else CUDA, 48 samples (the small preview 16), adaptive,
-denoised, the final render in 60-frame chunks (a chunk per GPU, so one stays inside Modal's hour).
+The opening's shots (`intro1`, `intro2`...) are tested and rendered in Cycles: real light, reflections, haze and depth of
+field. Every other shot is tested and rendered in EEVEE, about six times faster and cheaper; with its ray-traced
+reflections on (`kit.start()`), the same shots side by side differ little, except where there is a lot of metal, glass or
+fine detail. The whole-shot preview is always in EEVEE: it is looked at for movement and flicker, not for its light.
 
-EEVEE is only the backup. A run that finds no GPU Cycles can use is done in EEVEE there and then, and a shot whose Cycles
-render does not deliver (a timeout, a damaged frame, a blank or far too dark result) is rendered again in EEVEE; the log
-says so ("the Cycles render did not deliver"). Text that can't be read in the Cycles render is put right first (a dark
-card behind it, or left out) and the shot rendered in Cycles once more: two full renders at most.
+`CINEMA_RENDERER` (a repository variable) changes that: `cycles` for every shot, `eevee` for none.
+
+For a shot in Cycles `longform/cinema.py` sets `CINEMA_ENGINE=CYCLES` and `kit.start()` switches it on: OptiX, else CUDA,
+48 samples, adaptive, denoised, the final render in 60-frame chunks (a chunk per GPU, so one stays inside Modal's hour).
+A run that finds no GPU Cycles can use is done in EEVEE there and then, and a shot whose Cycles render does not deliver (a
+timeout, a damaged frame, a blank or far too dark result) is rendered again in EEVEE; the log says so ("the Cycles render
+did not deliver"). Text that can't be read in the Cycles render is put right first (a dark card behind it, or left out) and
+the shot rendered in Cycles once more: two full renders at most. Check a run's log for `CYCLES on OPTIX` and the seconds per frame.
+
 Flicker is smoothed only in the stretches where the camera holds still: smoothed while it moved, lettering smeared. If Modal
 has switched the workspace off (its monthly credit or spending limit is used up), the job stops asking at once, the shots left
 are the normal graphics, and the run's log says so.
-
-`CINEMA_RENDERER=eevee` puts everything back in EEVEE. Check a run's log for `CYCLES on OPTIX` and the seconds per frame.
 
 ## The channel's look
 

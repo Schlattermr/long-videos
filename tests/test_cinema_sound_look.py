@@ -17,6 +17,38 @@ def test_tags_mark_the_kind_of_picture_a_line_suggests():
     assert cinema._tags("He sat down and thought about it.") == ""
 
 
+def test_the_opening_is_in_cycles_and_the_rest_and_every_preview_in_eevee(tmp_path, monkeypatch):
+    ran = []
+
+    def modal(shot_dir, env, timeout):
+        ran.append((shot_dir.name, "preview" if env.get("CINEMA_SCALE") else env["CINEMA_MODE"], env.get("CINEMA_ENGINE", "EEVEE")))
+        return subprocess.CompletedProcess([], 0, "", "")
+    monkeypatch.setattr(cinema, "_run_modal", modal)
+    for renderer, intro, other in (("intro", "CYCLES", "EEVEE"), ("cycles", "CYCLES", "CYCLES"), ("eevee", "EEVEE", "EEVEE")):
+        monkeypatch.setattr(cinema, "RENDERER", renderer)
+        for sid, engine in (("intro1", intro), ("s01", other), ("outro", other)):
+            d = tmp_path / renderer / sid
+            d.mkdir(parents=True)
+            (d / "shot.json").write_text('{"frames": 90}')
+            ran.clear()
+            cinema.run_blender(d, "still", "x", 5)
+            cinema.preview(d, 90, 1)
+            assert ran == [(sid, "still", engine), (sid, "preview", "EEVEE")]
+            used = []
+            monkeypatch.setattr(cinema, "_render_shot", lambda ep, s, e: used.append(e) or "clip")
+            cinema.render_shot(None, {"id": sid})
+            assert used == [engine.lower()]
+
+
+def test_a_job_leaves_time_for_an_opening_in_cycles():
+    import os
+    import sys
+    for renderer, minutes in (("", "60"), ("cycles", "60"), ("eevee", "45")):
+        r = subprocess.run([sys.executable, "-c", "from longform import cinema; print(cinema.LAST_START)"], capture_output=True,
+                           text=True, cwd=cinema.ROOT, env={**os.environ, "CINEMA_RENDERER": renderer})
+        assert r.stdout.strip() == minutes, r.stderr
+
+
 def test_every_blender_run_is_in_cycles_unless_it_finds_no_gpu(tmp_path, monkeypatch):
     """Test frames, previews and final renders alike; the backup is EEVEE, there and then."""
     (tmp_path / "shot.json").write_text('{"frames": 90}')

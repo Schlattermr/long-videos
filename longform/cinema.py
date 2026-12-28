@@ -27,14 +27,15 @@ Settings (environment / repository variables):
                      45; each is about 100 of the free plan's 10,000 neurons a day)
   CINEMA_MODEL       the model that builds the shots (default claude-sonnet-5-6)
   CINEMA_FIX_ROUNDS  fix rounds after the first test (default 3)
-  CINEMA_RENDERER    what every Blender run (test frames, previews, final renders) uses: cycles (default; on the Modal GPU, and
-                     what Cycles can't deliver is rendered in EEVEE instead) or eevee (six times faster, plainer light)
+  CINEMA_RENDERER    intro (default): the opening's shots in Cycles, all others in EEVEE; cycles: every shot in Cycles; eevee: none.
+                     A frame in Cycles takes about six times as long (and costs that much more). Previews are always in
+                     EEVEE, and so is what Cycles can't deliver
   CINEMA_CYCLES_SAMPLES Cycles samples (48, with denoising)
   CINEMA_SAMPLES     EEVEE samples (default 32; haze raises it to 64)
   CINEMA_BUILDERS    shots Claude builds at once (default 3)
   CINEMA_GPUS        Blender runs at once, each on its own GPU at Modal (default 10, the Starter plan's limit). Every Blender run goes
                      to Modal (blender/modal_render.py, deployed first; needs MODAL_TOKEN_ID/MODAL_TOKEN_SECRET)
-  CINEMA_MINUTES     a time budget: no new shot is started in its last 60 minutes (45 in EEVEE), and a usage limit is not
+  CINEMA_MINUTES     a time budget: no new shot is started in its last 60 minutes (45 with no shot in Cycles), and a usage limit is not
                      waited out past it; shots not built are set aside ("deferred") for the next job to
                      build (GitHub's machines stop a job at 6 hours); blank = no budget
   CINEMA_SKILL_DIR   the cinema skill's copy (default private/skills/cinema-skill), for its recipes
@@ -66,9 +67,9 @@ INTRO_MAX_S = float(os.getenv("CINEMA_INTRO_MAX_S") or 24)
 IMAGES_SET = (os.getenv("CINEMA_IMAGES") or "").strip()
 RENDER_CHUNK = 90   # frames per Blender run of the final render: chunks render side by side on their own GPUs,
                     # and each one's PNGs come back from Modal in one piece; fewer, longer runs pay fewer start-ups
-RENDERER = (os.getenv("CINEMA_RENDERER") or "cycles").strip().lower()
+RENDERER = (os.getenv("CINEMA_RENDERER") or "intro").strip().lower()
 CYCLES_SAMPLES = os.getenv("CINEMA_CYCLES_SAMPLES") or "48"
-LAST_START = 60 if RENDERER == "cycles" else 45   # minutes: a shot built, tested and rendered in Cycles can take most of an hour
+LAST_START = 45 if RENDERER == "eevee" else 60   # minutes: a shot built, tested and rendered in Cycles can take most of an hour
 CYCLES_CHUNK = 60   # Cycles frames are slow (about 7 s at 1080p): smaller chunks stay inside Modal's hour
 BUILDERS = max(1, int(os.getenv("CINEMA_BUILDERS") or 3))
 BUDGET = float(os.getenv("CINEMA_MINUTES") or 0)
@@ -772,11 +773,17 @@ def _kit_api() -> str:
     return "\n".join(lines)
 
 
+def engine_for(sid: str) -> str:
+    """The renderer a shot airs in, and is tested in. The same shots in both, side by side: gold, glass and big detailed
+    sets are clearly better in Cycles, a card on a desk hardly differs. So the opening, where viewers decide, gets it."""
+    return "cycles" if RENDERER == "cycles" or RENDERER != "eevee" and sid.startswith("intro") else "eevee"
+
+
 def _system() -> str:
     """The part of every call that never changes (rules and toolkit), first and identical each time, so
     every call after the first reads it from the prompt cache."""
     return f"""You write and repair Blender 5 Python scripts (build.py) that build one cinematic 3D shot each,
-rendered with {"Cycles" if RENDERER == "cycles" else "EEVEE"}. Answer only in the format asked, with no explanation around it.
+rendered with {"Cycles" if RENDERER == "cycles" else "EEVEE" if RENDERER == "eevee" else "EEVEE (the episode's opening shots with Cycles)"}. Answer only in the format asked, with no explanation around it.
 
 A build.py starts:
     import os, sys; sys.path.insert(0, os.environ["CINEMA_KIT"]); import kit
@@ -1093,8 +1100,8 @@ NO_GPU = "CYCLES needs a GPU"   # (blender/kit.py's words)
 
 def run_blender(shot_dir: Path, mode: str, out: str, frame=0, timeout: int = 3600,
                 frames: tuple = (), extra: dict | None = None, engine: str = "") -> subprocess.CompletedProcess:
-    """One Blender run in RENDERER (or `engine`). Where Cycles finds no GPU it can use, the run is done in EEVEE."""
-    engine = engine or RENDERER
+    """One Blender run in the shot's renderer (or `engine`). Where Cycles finds no GPU it can use, the run is done in EEVEE."""
+    engine = engine or engine_for(shot_dir.name)
     if engine == "cycles":
         extra = {"CINEMA_ENGINE": "CYCLES", "CINEMA_SAMPLES": CYCLES_SAMPLES, **(extra or {})}
     meta = json.loads((shot_dir / "shot.json").read_text())
@@ -1702,7 +1709,9 @@ def preview(shot_dir: Path, frames: int, n: int) -> dict | None:
     ranges = [(a, min(a + PREVIEW_CHUNK - 1, frames)) for a in range(1, frames + 1, PREVIEW_CHUNK)]
 
     def part(rng):
-        return run_blender(shot_dir, "render", str(pdir / "frame_####"), timeout=1500, frames=rng,
+        # (always in EEVEE: it is looked at for movement, blank stretches and flicker, not for its light; its texts are
+        # read against the test stills, which are in the renderer the shot airs in)
+        return run_blender(shot_dir, "render", str(pdir / "frame_####"), timeout=1500, frames=rng, engine="eevee",
                            extra={"CINEMA_SCALE": str(PREVIEW_SCALE), "CINEMA_SAMPLES": str(PREVIEW_SAMPLES)})
 
     try:
@@ -2004,12 +2013,12 @@ def _bad_frames(frames_dir: Path, rng: tuple) -> list:
 
 
 def render_shot(ep: Episode, s: dict, mend=None) -> Path | None:
-    """The shot's final render, in Cycles (better light, true haze and depth of field than EEVEE); if that doesn't
+    """The shot's final render. In Cycles (better light, true haze and depth of field than EEVEE), if that doesn't
     deliver (a timeout, a bad frame), the same shot is rendered again in EEVEE, so the episode never loses a shot to
     the nicer renderer. mend: called with the faults when the Cycles render has text that can't be read, to put it
     right; it returns what is still wrong. The second render is then in Cycles again, in which the mended text was
     tested (two full renders at most)."""
-    if RENDERER == "cycles":
+    if engine_for(s["id"]) == "cycles":
         print(f"  {s['id']}: final render in Cycles ({CYCLES_SAMPLES} samples)", flush=True)
         try:
             clip = _render_shot(ep, s, "cycles")

@@ -97,6 +97,7 @@ def start(samples: int | None = None) -> bpy.types.Scene:
     s.eevee.volumetric_tile_size = "8"   # world()/haze_box() refine this when there is haze
     s.eevee.volumetric_samples = 64
     s.eevee.use_shadows = True
+    s.eevee.use_raytracing = True   # reflections of what is in the picture: without them metal was a flat grey
     s.view_settings.view_transform = "AgX"
     s.view_settings.look = "AgX - Medium High Contrast"
     if os.getenv("CINEMA_ENGINE", "").upper() == "CYCLES":
