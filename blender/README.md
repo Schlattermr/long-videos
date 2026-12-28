@@ -77,6 +77,11 @@ Modal: a test run of 3 minutes on an L4 cost $0.06. The Starter plan includes $3
 about 40 L4-hours. In Cycles a 9-second shot takes about half an hour of GPU time to render and up to as much again in
 tests: an estimate from the measured seconds a frame, 10-12 GPU-hours for 12 shots.
 
+The blender job's log tells about how much Modal credit was used: a line for each shot (final renders, previews, tests) and a
+total at the end, also shown on the run's page. It is estimated from machine time and Modal's list prices (`PRICES` in
+`modal_render.py`), because only Modal's Team plan can report the bill itself; the exact figure is at modal.com, Usage and
+Billing. One real run came to about $0.65 a shot.
+
 ## Trying one shot by hand
 
 With an episode folder that has `cinema/plan.json` (from a `prepare` run):

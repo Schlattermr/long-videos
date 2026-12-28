@@ -15,12 +15,20 @@ the GitHub machine, so build.py, kit.py and the CINEMA_* variables need no rewri
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import modal
 
 APP, FUNCTION = "long-videos-blender", "blender"
 GPU = os.environ.get("CINEMA_MODAL_GPU", "L4")
+CORES, GIB = 2, 8
+# Modal's list prices in dollars a second (modal.com/pricing, December 2026), for the estimate in the log: only its Team
+# plan can report the real bill. A GPU not listed here is counted as an L4.
+PRICES = {"T4": .000150, "L4": .000206, "A10": .000275, "A10G": .000275, "L40S": .000553}
+USD_PER_S = PRICES.get(GPU.upper(), PRICES["L4"]) + CORES * .0000131 + GIB * .00000222
+IDLE = 2   # seconds a machine waits for more work, paid for, before it shuts down
+_since = time.time()   # when this machine started, or finished its last run
 
 image = (
     modal.Image.debian_slim(python_version="3.13")
@@ -29,6 +37,7 @@ image = (
                  "libxfixes3", "libxrender1", "libxkbcommon0", "libsm6", "libice6", "libgomp1")
     .pip_install("bpy==5.3.1")
     .env({"NVIDIA_DRIVER_CAPABILITIES": "all", "EGL_PLATFORM": "device"})   # graphics, not only compute
+    .env({"CINEMA_MODAL_GPU": GPU})   # so the machine knows its own price
 )
 
 app = modal.App(APP, image=image)
@@ -39,11 +48,12 @@ SKIP = {".blend", ".blend1"}   # the saved scene is only for opening by hand: no
 # scaledown_window: Modal bills a machine until it shuts down, and keeps it 60 s by default in case another
 # run comes. None does in time here (a shot's next test follows Claude's review, minutes later), so it
 # shuts down 2 s after its run. Blender needs the GPU, not many cores: 2 cores and 8 GB are plenty.
-@app.function(gpu=GPU, timeout=3600, cpu=2, memory=8192, scaledown_window=2, retries=modal.Retries(max_retries=1))
+@app.function(gpu=GPU, timeout=3600, cpu=CORES, memory=GIB * 1024, scaledown_window=IDLE, retries=modal.Retries(max_retries=1))
 def blender(files: dict, script: str, cwd: str, env: dict, timeout: int) -> dict:
     """Writes the files (absolute path -> bytes), runs `python script` in cwd with env, and returns
-    {"returncode", "stdout", "stderr", "timeout", "outputs": {path: bytes}} with every file the run
+    {"returncode", "stdout", "stderr", "timeout", "seconds", "usd", "outputs": {path: bytes}} with every file the run
     wrote under cwd. Blender failing is a result, not an exception (only Modal's own failures retry)."""
+    global _since
     shutil.rmtree(cwd, ignore_errors=True)   # a reused container must not hand back an earlier run's frames
     for path, data in files.items():
         p = Path(path)
@@ -58,5 +68,7 @@ def blender(files: dict, script: str, cwd: str, env: dict, timeout: int) -> dict
         code, out, err, late = -9, str(e.stdout or ""), str(e.stderr or ""), True
     outputs = {str(p): p.read_bytes() for p in Path(cwd).rglob("*")
                if p.is_file() and p.suffix not in SKIP and written.get(str(p)) != p.stat().st_mtime_ns}
-    return {"returncode": code, "stdout": out[-200_000:], "stderr": err[-200_000:], "timeout": late,
+    now = time.time()
+    seconds, _since = now - _since + IDLE, now
+    return {"seconds": round(seconds, 1), "usd": round(seconds * USD_PER_S, 5), "returncode": code, "stdout": out[-200_000:], "stderr": err[-200_000:], "timeout": late,
             "outputs": outputs}

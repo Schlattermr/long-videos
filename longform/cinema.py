@@ -1011,6 +1011,40 @@ def _modal_blender():
     return modal.Function.from_name("long-videos-blender", "blender")
 
 
+SPEND = "modal.jsonl"   # cinema/modal.jsonl: a line for each Blender run at Modal, what it took and about what it cost
+_SPEND_LOCK = threading.Lock()
+
+
+def _spent(shot_dir: Path, env: dict, res: dict) -> None:
+    """Notes one run's machine time and estimated price (its files' transfer is free)."""
+    if not res.get("usd"):   # (a renderer deployed before it told)
+        return
+    kind = "tests" if env.get("CINEMA_MODE") != "render" else "previews" if env.get("CINEMA_SCALE") else "final renders"
+    try:
+        with _SPEND_LOCK, open(shot_dir.parent / SPEND, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"shot": shot_dir.name, "kind": kind, "seconds": res.get("seconds") or 0, "usd": res["usd"]}) + "\n")
+    except OSError as e:   # never a reason to lose a render
+        print(f"  Modal cost not noted ({e})", flush=True)
+
+
+def spending(folder: Path, shot: str = "", skip: int = 0) -> tuple:
+    """(dollars, machine hours, "final renders $0.44, previews $0.15, tests $0.03") of an episode's 3D shots or one of them,
+    from its cinema folder; skip: leave out that many lines, the earlier jobs'. An estimate from machine time: the real
+    bill is at modal.com, Usage and Billing."""
+    f, rows = folder / SPEND, []
+    for ln in f.read_text(encoding="utf-8").splitlines()[skip:] if f.exists() else []:
+        try:
+            r = json.loads(ln)
+            rows.append((r["shot"], r["kind"], float(r["usd"]), float(r["seconds"])))
+        except (ValueError, KeyError, TypeError):   # (a job stopped in the middle of a line)
+            continue
+    kinds = {}
+    for _, kind, usd, _ in (rows := [r for r in rows if not shot or r[0] == shot]):
+        kinds[kind] = kinds.get(kind, 0) + usd
+    return (sum(r[2] for r in rows), sum(r[3] for r in rows) / 3600,
+            ", ".join(f"{k} ${v:.2f}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])))
+
+
 def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedProcess:
     """One Blender run at Modal: the shot folder and the kit go up, the files the run wrote come back."""
     files = {}
@@ -1045,6 +1079,7 @@ def _run_modal(shot_dir: Path, env: dict, timeout: int) -> subprocess.CompletedP
             raise _ModalDown(f"Modal is not answering: {err[:200]}")
         return subprocess.CompletedProcess(cmd, 1, "", f"Error: Blender was stopped before it finished, three times ({err}): "
                                                        "the scene is probably too heavy for its machine (8 GB of memory)")
+    _spent(shot_dir, env, res)
     if res["timeout"]:
         raise subprocess.TimeoutExpired(cmd, timeout, res["stdout"], res["stderr"])
     for path, data in res["outputs"].items():
@@ -2479,6 +2514,17 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
         entry["render_minutes"], entry["rendered"] = round((time.time() - t0) / 60, 1), True
         save(s["id"], entry)
 
+    folder = ep.path("cinema", SPEND).parent
+    before = len((folder / SPEND).read_text(encoding="utf-8").splitlines()) if (folder / SPEND).exists() else 0   # the earlier jobs' runs
+
+    def counted(s):
+        try:
+            work(s)
+        finally:
+            usd, _, parts = spending(folder, s["id"])
+            if usd:
+                print(f"  {s['id']}: Modal about ${usd:.2f} ({parts}); the episode so far about ${spending(folder)[0]:.2f}", flush=True)
+
     if shots:   # a workspace that is off already: found out before Claude writes a single shot for it
         try:
             _modal_blender().remote({"hello.py": b"print('hello')"}, "hello.py", ".", {}, 60)
@@ -2486,13 +2532,17 @@ def build(ep: Episode, only: list | None = None, wait_for_limits: bool = True):
             if MODAL_OFF.search(str(e)):
                 aside(_ModalOff(str(e)[:200]))
     with ThreadPoolExecutor(BUILDERS) as ex:
-        list(ex.map(work, shots))
+        list(ex.map(counted, shots))
     done = [k for k, v in results.items() if v.get("ok")]
     later = [k for k, v in results.items() if v.get("deferred")]
     total = sum(v.get("cost_usd_equivalent") or 0 for v in results.values())
     print(f"Cinema: {len(done)}/{len(plan_['shots'])} shots delivered"
           + (f", {len(later)} set aside for the next job" if later else "")
           + f"; Claude usage ~${total:.2f} API-equivalent", flush=True)
+    (usd, hours, parts), job = spending(folder), spending(folder, skip=before)
+    if usd:   # (as a notice: it is shown on the run's own page too)
+        print(f"::notice title=Modal::This episode's 3D shots have used about ${usd:.2f} of Modal credit: {hours:.1f} machine hours, {parts}. "
+              f"This job: about ${job[0]:.2f}. Estimated from machine time; the exact bill is at modal.com, Usage and Billing", flush=True)
 
 
 def _modal_ready() -> bool:

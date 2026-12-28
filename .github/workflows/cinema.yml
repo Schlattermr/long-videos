@@ -156,5 +156,6 @@ jobs:
             episodes/*/cinema/*/clip.mp4
             episodes/*/cinema/*/sound.json
             episodes/*/cinema/results.json
+            episodes/*/cinema/modal.jsonl
           retention-days: 3
           if-no-files-found: ignore
