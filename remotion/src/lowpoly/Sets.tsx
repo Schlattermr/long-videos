@@ -292,7 +292,7 @@ const Boardroom: SetDef['C'] = ({o}) => (
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={x} p={[x, 0, -1.9]} />)}
 		{[-1.5, -.5, .5, 1.5].map((x) => <Chair key={-x} p={[x, 0, .1]} r={Math.PI} />)}
 		<Box s={[3.2, 1.7, .08]} p={[0, 2.3, -3.35]} c="#0d1020" />
-		<Sign text={o.screen ?? ''} p={[0, 2.3, -3.3]} w={3} h={1.55} bg="#0f1830" ink={o.accent ?? '#ffd23f'} area={o.area} />
+		<Sign text={o.screen ?? ''} p={[0, 2.3, -3.3]} w={3} h={1.55} bg="#15171c" ink={o.accent ?? '#ffd23f'} area={o.area} />
 		{[-4, 4].map((x) => <D.Plant key={x} p={[x, 0, -2.8]} s={1.5} />)}
 		<group position={[0, 0, -3.15]}><D.Counter w={3.4} h={.75} d={.45} c="#3a2618" top="#2a1a10" /></group>
 		<D.Cy r={.07} r2={.06} h={.24} p={[-1.2, .87, -3.15]} c="#cfe3ef" />
@@ -571,7 +571,7 @@ const TradingFloor: SetDef['C'] = ({o, t}) => {
 				<Sign text={c} p={[-3 + i * 3, 4.05, -4.88]} w={.9} h={.16} bg="#1f2433" ink="#cfd6e6" />
 			</group>)}
 			{[-4, 0, 4].map((x) => <D.CeilingLight key={x} p={[x, 4.92, 0]} w={2} d={.5} />)}
-			{o.screen ? <Sign text={o.screen} p={[0, 2.4, -4.88]} w={4} h={1.4} bg="#0f1830" ink={o.accent ?? '#ff5a5a'} area={o.area} /> : null}
+			{o.screen ? <Sign text={o.screen} p={[0, 2.4, -4.88]} w={4} h={1.4} bg="#15171c" ink={o.accent ?? '#ff5a5a'} area={o.area} /> : null}
 		</group>
 	);
 };

@@ -832,6 +832,8 @@ def _palette(ep: Episode) -> str:
     if lk.get("accent"):
         # (one accent can't stand out from both a pale and a dark ground at the 3:1 the text check asks for)
         bits.append(f"accent {lk['accent']} on a pale card or surface, {lk['accent_dark']} on a dark one")
+    if lk.get("brand"):
+        bits.append(f"the company's own colours, main one first, are {', '.join(lk['brand'])}: its signs, cards and products are in them")
     return f"'{lk['name']}': " + "; ".join(bits)
 
 

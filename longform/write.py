@@ -83,7 +83,7 @@ SCENE: {"kind": "scene", "set": SET, "opts": {...}, "camera": {"preset": P, "sub
     courtroom judge, interrogation suspect/detective, mansion sofa/sofa_2 or any jet mark with POSE sit or sit_slump sits on the seat
     (on the seat-only marks they always sit); anyone told to sit elsewhere gets a chair.
   Use the place the story is in, and move between places: a scene that stays in one set for minutes is dull.
-  opts: time (day|dusk|night), accent (brand colour hex), sign (store sign text), signColor, screen (text on the
+  opts: time (day|dusk|night), accent (hex: another company's colour, see BRAND), sign (store sign text), signColor, screen (text on the
     wall screen: boardroom, keynote, trading_floor, office, newsroom), ticker (trading_floor, newsroom), products (list of hex colours),
     goods (store: what it sells, clothing (a department or fashion store) | grocery | general),
     lit / stacks (0-1, or keyframes [[seconds from the beat start, value], ...]: e.g. stores going dark)
@@ -234,6 +234,12 @@ BLUEPRINT (a plan drawn in white on blueprint paper: zones, arrows between them,
 LOOK: optionally "look" at the top of the script: midnight, sunset, noir, teal_orange, retro, clean, neon or newsroom
   (a colour grade, wall and floor palette and board surface for the whole episode). Leave it out to get one picked.
   Sets are dressed differently every episode automatically; still vary which sets you use from story to story.
+
+BRAND: "brand" at the top of the script is the company the episode is most about and its real colours, as on its logo and
+  signs: {"company": "Example Co", "colors": ["#0B6E4F", "#FFFFFF"]}, 1-3 of them, the main one first (black and white count when
+  the logo has them). The marker, the highlighter, the signs and the 3D shots all take them. null when no one company
+  leads the story, or you don't know its colours. In a scene, leave opts.accent out in that company's own places (they get its
+  colours) and in places that belong to nobody; give it only for another company's place, in that company's real colour.
 
 CAST: the episode's recurring people, as faceless low-poly figures recognised by colours and silhouette:
   "cast": {"id": {"name": "Real Name", "role": "...", "look": {"skin": "#hex", "shirt": "#hex", "pants": "#hex",
@@ -714,7 +720,7 @@ def script(ep: Episode, theme: str = "", outline_only: bool = False) -> dict:
                 '"color":"optional #hex accent for the number","side":"optional left|right: where the words go"},'
                 '"description_hook":"2 sentences for the top of the description","tags":["10-15 tags"],'
                 '"hashtags":["2 hashtags without #, in CamelCase: the brand or person, then the kind of story, e.g. Subway, BusinessDocumentary"],'
-                '"music_mood":"' + "|".join(MUSIC_MOODS) + '","look":"optional","cast":{...},"hook":"the five-second first line",'
+                '"music_mood":"' + "|".join(MUSIC_MOODS) + '","look":"optional","brand":{"company":"...","colors":["#main","#second"]} or null,"cast":{...},"hook":"the five-second first line",'
                 '"ending":"how the last chapter pays off the hook and the final image",'
                 '"chapters":[{"title":"...","summary":"what happens and the turn at the end","words":' + str(round(words / most / 10) * 10) + ','
                 '"music_mood":"the music under this chapter, one of: ' + "; ".join(f"{k} ({v})" for k, v in MUSIC_MOODS.items()) + '. Chapters that share a mood share one track, so change it only when the story\'s feeling really changes",'

@@ -133,7 +133,7 @@ const INK = "#1d1b19", RED = DATA.accent || "#c1272d", PALEMARK = ["cork", "kraf
 const PEN = PALEMARK ? SURF_INK : MARK;
 const HL = DATA.highlight || "rgba(255, 221, 51, .85)";   // the boards' highlighter
 // pushpin colours (one per step of a flow)
-const PINS = ["#d62828", "#f2b705", "#2a9d8f", "#3a6fd8", "#8e5cc8", "#3f9b4f"];
+const PINS = DATA.pins || ["#d62828", "#f2b705", "#2a9d8f", "#3a6fd8", "#8e5cc8", "#3f9b4f"];
 const rnd = s => { const x = Math.sin(s * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };   // the same every frame
 const decay = (k, len) => k < 0 || k > len ? 0 : Math.sin(Math.PI * k / len);
 function torn(seed, amp = 1.2, n = 22) {

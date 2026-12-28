@@ -5,7 +5,11 @@ set: which plants, pictures, shelves and lamps, and where).
 
 The script may name a look ("look": "noir"); otherwise one is picked per episode, never the
 same as the previous episode's.
+
+An episode about one company wears that company's colours ("brand" in the script): the accent, highlighter, notes and
+pins on the boards, the shop signs, and quieter walls and light behind them, whatever look it has.
 """
+import colorsys
 import hashlib
 import json
 import re
@@ -56,6 +60,76 @@ def _h(*parts) -> int:
 RECENT = 3   # a look the script asks for is used only if none of the last few episodes had it
 
 
+# Looks whose board is a strong colour of its own (a blue blueprint, purple felt), by hue: only for a brand of about
+# that colour (a red company's story on a blue board looks like another company's).
+BOARD_HUE = {"teal_orange": 216, "neon": 270}
+PALE, DARK = "#f4efe6", "#1d1b19"   # a card, and a dark board (also the boards' ink)
+
+
+def _rgb(c: str) -> tuple:
+    c = c.lstrip("#")
+    c = "".join(x * 2 for x in c) if len(c) == 3 else c
+    return tuple(int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def _hex(rgb) -> str:
+    return "#" + "".join(f"{round(255 * min(1, max(0, x))):02x}" for x in rgb)
+
+
+def _contrast(a: str, b: str) -> float:
+    lum = lambda c: sum(w * (x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4) for w, x in zip((.2126, .7152, .0722), _rgb(c)))   # noqa: E731
+    lo, hi = sorted((lum(a), lum(b)))
+    return (hi + .05) / (lo + .05)
+
+
+def _mix(a: str, b: str, k: float) -> str:
+    return _hex(x + (y - x) * k for x, y in zip(_rgb(a), _rgb(b)))
+
+
+def _readable(c: str, ground: str, least: float) -> str:
+    """The colour, darkened (on a pale ground) or lightened (on a dark one) only as far as it takes to be read there."""
+    to = "#000000" if _contrast(ground, "#000000") > _contrast(ground, "#ffffff") else "#ffffff"
+    return next((m for m in (_mix(c, to, k / 25) for k in range(25)) if _contrast(m, ground) >= least), to)
+
+
+def _coloured(c: str) -> bool:
+    """Not black, white or grey."""
+    r = _rgb(c)
+    return max(r) - min(r) > .2
+
+
+def _hue_gap(a: str, b) -> float:
+    h = [colorsys.rgb_to_hsv(*_rgb(x))[0] * 360 if isinstance(x, str) else x for x in (a, b)]
+    return abs((h[0] - h[1] + 180) % 360 - 180)
+
+
+def _muted(c: str, keep: float = .3) -> str:
+    """The colour with most of its hue taken out, as light as it was: a background that doesn't argue with the brand."""
+    r = _rgb(c)
+    grey = .299 * r[0] + .587 * r[1] + .114 * r[2]
+    return _hex(grey + (x - grey) * keep for x in r)
+
+
+def brand(script: dict) -> list:
+    """The colours of the company the episode is about, the main one first ([]: no one company, or none given)."""
+    b = script.get("brand")
+    got = b.get("colors") or b.get("colours") if isinstance(b, dict) else None
+    got = [str(c).strip().lower() for c in (got if isinstance(got, list) else [got])]
+    return [c for c in dict.fromkeys(got) if _HEX.fullmatch(c)][:3]
+
+
+def _in_brand(look: dict, colours: list) -> dict:
+    """The look in a company's colours: its own hues step back (walls, light, grade), so the brand's stand out."""
+    if not colours:
+        return look
+    out = {**look, "brand": [_hex(_rgb(c)) for c in colours]}
+    if any(map(_coloured, colours)):
+        out |= {"walls": [_muted(c) for c in look["walls"]], "floors": [_muted(c, .5) for c in look["floors"]],
+                "tint": look["tint"] and _muted(look["tint"]),
+                "grade": look["grade"].replace("grayscale(.5)", "grayscale(.2)").replace(" hue-rotate(-6deg)", "")}
+    return out
+
+
 def look_for(slug: str, script: dict) -> dict:
     """The episode's look. The script may ask for one, but not one of the last few episodes' (the writer chose
     "midnight" six episodes out of seven); otherwise the look used longest ago (never used counts as longest),
@@ -67,19 +141,34 @@ def look_for(slug: str, script: dict) -> dict:
         # would change its look and no longer match its saved 3D shots)
         order = [e.get("look") for e in json.loads(p.read_text()) if e.get("look") and e.get("slug") != slug
                  and not (e.get("title") and e.get("title") == script.get("title"))]
+    colours = brand(script)
+    main = next(filter(_coloured, colours), None)
+    fits = [n for n in LOOKS if not main or n not in BOARD_HUE or _hue_gap(main, BOARD_HUE[n]) <= 45]
     name = script.get("look")
-    if name not in LOOKS or name in order[-RECENT:]:
-        ago = {n: next((k for k, x in enumerate(reversed(order)) if x == n), len(order) + 1) for n in LOOKS}
+    if name not in fits or name in order[-RECENT:]:
+        ago = {n: next((k for k, x in enumerate(reversed(order)) if x == n), len(order) + 1) for n in fits}
         far = max(ago.values())
-        names = sorted(n for n in LOOKS if ago[n] == far)
+        names = sorted(n for n in fits if ago[n] == far)
         name = names[_h(slug) % len(names)]
-    return {"name": name, **LOOKS[name]}
+    return _in_brand({"name": name, **LOOKS[name]}, colours)
 
 
 def style(look: dict) -> dict:
     """The look's type and accent, as board and diagram data."""
     head, hand, accent, accent_dark, paper, hl = STYLE.get(look.get("name"), STYLE["midnight"])
-    return {"head_font": head, "hand_font": hand, "accent": accent, "accent_dark": accent_dark, "paper": paper, "highlight": hl}
+    out = {"head_font": head, "hand_font": hand, "accent": accent, "accent_dark": accent_dark, "paper": paper, "highlight": hl}
+    inks = [c for c in look.get("brand") or [] if _coloured(c)]
+    if inks:   # (a company that is only black and white keeps the look's accent: something has to stand out from the ink)
+        # a colour too pale to write with (a yellow) leaves the writing to the company's other colour, and marks instead
+        pens = sorted(inks, key=lambda c: _contrast(c, PALE) < 2)
+        two = pens[1] if len(pens) > 1 else DARK
+        marker = next((c for c in inks if _contrast(c, DARK) >= 8), None) or _readable(pens[0], DARK, 8)
+        pale = 5.2 if look.get("board") in ("cork", "kraft") else 4   # (a mid-brown board asks for a darker shade)
+        out |= {"accent": _readable(pens[0], PALE, pale), "accent_dark": _readable(pens[0], DARK, 5.5),
+                "accent2": _readable(two, PALE, pale), "accent2_dark": _readable(two, DARK, 5.5),
+                "highlight": "rgba({}, {}, {}, .75)".format(*(round(255 * x) for x in _rgb(marker)))}
+        out["pins"] = list(dict.fromkeys([out["accent"], DARK, out["accent2"]]))
+    return out
 
 
 TIMES = {"morning": "day", "noon": "day", "afternoon": "day", "daytime": "day", "sunset": "dusk", "sunrise": "dusk", "dawn": "dusk",
@@ -139,6 +228,20 @@ def clean(opts: dict) -> dict:
     return out
 
 
+SCREENS = ("boardroom", "trading_floor", "concept", "map_room")   # sets whose accent is written or glows on something dark
+SCREEN = "#15171c"
+
+
+def _signs(out: dict, set_name: str, colours: list) -> None:
+    """The company's colours on a set's signs and counters. A colour the script chose for someone else's place stays."""
+    main = colours[0]
+    given = out.get("accent")
+    if set_name != "home" and (not given or _coloured(main) and _coloured(given) and _hue_gap(given, main) < 25):   # (a home's accent is its TV's light)
+        out["accent"] = main
+        ink = next((c for c in colours[1:] if _contrast(c, main) >= 3), None)
+        out.setdefault("signColor", ink or max(("#ffffff", DARK), key=lambda c: _contrast(c, main)))
+
+
 def dress(opts: dict, set_name: str, slug: str, look: dict) -> dict:
     """A set's options for this episode: the look's wall and floor colours (unless the script
     chose them) and a dressing seed, the same for every shot of that set in the episode."""
@@ -147,4 +250,8 @@ def dress(opts: dict, set_name: str, slug: str, look: dict) -> dict:
     out.setdefault("wall", look["walls"][v % len(look["walls"])])
     out.setdefault("floor", look["floors"][(v // 7) % len(look["floors"])])
     out.setdefault("variant", v % 997)
+    if look.get("brand"):
+        _signs(out, set_name, look["brand"])
+    if set_name in SCREENS and out.get("accent"):
+        out["accent"] = _readable(out["accent"], SCREEN, 4.5)
     return out
