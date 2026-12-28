@@ -1,7 +1,5 @@
 """What one finished episode's viewer reported: no corner badge, smeared 3D shots, a run that kept asking a renderer that
 was switched off, too many short chapters, a fast narrator, cushions through a sofa."""
-import json
-import re
 import subprocess
 
 import numpy as np

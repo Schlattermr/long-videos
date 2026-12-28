@@ -1,6 +1,5 @@
 """A lone photo candidate is looked at too: taken unseen, one episode aired a glitched
 'broken image' and a massage therapist who shared the CEO's name."""
-from pathlib import Path
 from longform import media
 
 

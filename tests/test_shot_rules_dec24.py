@@ -1,7 +1,6 @@
 """The rules that turn the written shots into ones the renderers draw: the same answer every time, and nothing false."""
 import copy
 import importlib
-import json
 
 import pytest
 

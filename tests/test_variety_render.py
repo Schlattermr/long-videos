@@ -58,7 +58,7 @@ def test_device_overlay_renders_over_the_video():
 
 def test_footage_segment_is_cut_to_its_beat_length():
     ep = Episode("footage-test")
-    clip = make(ep, "media/clip.mp4", ["-f", "lavfi", "-i", "testsrc=s=640x360:d=3:r=30"], ["-pix_fmt", "yuv420p"])
+    make(ep, "media/clip.mp4", ["-f", "lavfi", "-i", "testsrc=s=640x360:d=3:r=30"], ["-pix_fmt", "yuv420p"])
     ep.save("script.json", {"title": "T", "look": "midnight", "chapters": [{"title": "x", "beats": []}]})
     seg = {"beats": [("1.0", {"shot": {"kind": "footage", "clip": "media/clip.mp4", "caption": "A supermarket, 1957"}},
                       {"frames": 60, "start": 0, "seconds": 2})], "frames": 60}

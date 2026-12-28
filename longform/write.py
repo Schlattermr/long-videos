@@ -8,7 +8,7 @@ import json
 import re
 
 from . import channel_stats, competition, coverage, fingerprint, humanize, imagegen, llm, variety
-from .config import CHAPTER_GAP, CHAPTER_HOLD, MUSIC_MOODS, NICHE, STATE, TARGET_MINUTES, WORDS_PER_MINUTE
+from .config import CHAPTER_GAP, CHAPTER_HOLD, MUSIC_MOODS, NICHE, TARGET_MINUTES, WORDS_PER_MINUTE
 from .episode import Episode, beat_id, ensure_ids, no_line, num, spoken
 
 VISUALS = """Every beat has a "shot": a low-poly 3D scene where characters act it out, a moment on

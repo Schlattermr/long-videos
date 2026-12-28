@@ -1,0 +1,6 @@
+# Real errors only (syntax, undefined names, unused code): the code's style is its own.
+[lint]
+select = ["E9", "F"]
+
+[lint.per-file-ignores]
+"tests/*" = ["F811"]   # a pytest fixture taken as an argument

@@ -3,7 +3,6 @@ import copy
 
 from longform import cinema, segments
 from longform import visual_check as vc
-from longform.episode import Episode
 from test_review_segments_check import PIC, make_ep, needs_ffmpeg, note, shot_of
 
 
