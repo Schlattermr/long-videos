@@ -8,7 +8,10 @@ repository, `<this repository>-private`; read its README before changing how a s
 
 - Work on `main` and push there.
 - Nothing here may name the channel, an episode or its topic: not in code, prompts, tests, comments or commit messages. Use
-  neutral examples. A hook (`.claude/hooks/keep_private.py`) blocks what it recognises, only when the private repository is checked out too.
+  neutral examples. Git hooks (`.githooks/check.py`) block a commit or push with words they recognise, only when the private
+  repository is checked out beside this one. They don't see `gh` calls (comments, releases). Before the first commit of a
+  session, `git config core.hooksPath` must print `.githooks`; if not, run `git config core.hooksPath .githooks`. Never skip
+  them with `--no-verify`.
 - Pushing to `main` changes the next night's run. Run the full tests first.
 - A prompt and the code behind it change together: a new shot kind, pose or field goes into the prompt (`write.py`), the lint
   (`shots.py`), the renderer and a test.
@@ -23,7 +26,7 @@ ruff check .                                      # real errors only (ruff.toml)
 
 - Setup, if packages are missing: `pip install -r requirements.txt pytest-xdist && npm ci && (cd remotion && npm ci)`.
   Without the npm packages the 3D scene and browser tests skip silently, so look at the skip count: 13 skips (Blender) is normal.
-- A hook runs Ruff or the type check after each Edit or Write; files changed from the shell aren't checked.
+- The same hooks run Ruff on a commit's Python files, and the type check when it changes `remotion/src/`.
 
 ## What costs money
 
