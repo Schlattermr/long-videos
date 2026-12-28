@@ -23,7 +23,6 @@ ruff check .                                      # real errors only (ruff.toml)
 
 - Setup, if packages are missing: `pip install -r requirements.txt pytest-xdist && npm ci && (cd remotion && npm ci)`.
   Without the npm packages the 3D scene and browser tests skip silently, so look at the skip count: 13 skips (Blender) is normal.
-- Known: `test_feedback_fixes.py::NarrationCut::test_every_beat_keeps_its_voice` fails in the full run and passes alone.
 - A hook runs Ruff or the type check after each Edit or Write; files changed from the shell aren't checked.
 
 ## What costs money

@@ -3,6 +3,7 @@
     python -m unittest discover -s tests
 """
 import base64
+import importlib
 import json
 import os
 import subprocess
@@ -11,20 +12,32 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-# Settings are read when longform.config is imported, so set them first.
-os.environ.update(TTS_PROVIDER="elevenlabs", ELEVENLABS_API_KEY="test-key", ELEVENLABS_VOICE_ID="voiceX",
-                  ELEVENLABS_MODEL="eleven_v4", EPISODES_DIR=tempfile.mkdtemp(prefix="eps-"))
-os.environ.pop("MAX_PAUSE", None)
-os.environ["DELIVERY_TAGS"] = "0"   # the tag tests below switch them on; the rest must never reach for Claude
+from longform import config, delivery, episode, llm, voice
 
-import importlib  # noqa: E402
+MODULES = (config, episode, llm, delivery, voice)
+_before = {}
 
-from longform import config, delivery, episode, llm, voice  # noqa: E402
 
-# Another test module may have imported longform first, with other settings: read them again.
-for _m in (config, episode, llm, delivery, voice):
-    importlib.reload(_m)
-Episode = episode.Episode
+def setUpModule():
+    """Settings are read when longform.config is imported: read them again as an ElevenLabs run has them, for this file only."""
+    global Episode
+    _before.update(env=dict(os.environ), modules=[dict(vars(m)) for m in MODULES])
+    os.environ.update(TTS_PROVIDER="elevenlabs", ELEVENLABS_API_KEY="test-key", ELEVENLABS_VOICE_ID="voiceX",
+                      ELEVENLABS_MODEL="eleven_v4", EPISODES_DIR=tempfile.mkdtemp(prefix="eps-"))
+    os.environ.pop("MAX_PAUSE", None)
+    os.environ["DELIVERY_TAGS"] = "0"   # the tag tests below switch them on; the rest must never reach for Claude
+    for m in MODULES:
+        importlib.reload(m)
+    Episode = episode.Episode
+
+
+def tearDownModule():
+    """The very same objects go back, so the other test files never notice (left on, they ran with ElevenLabs' settings)."""
+    os.environ.clear()
+    os.environ.update(_before["env"])
+    for m, names in zip(MODULES, _before["modules"]):
+        vars(m).clear()
+        vars(m).update(names)
 
 
 def ffmpeg_mp3(*parts) -> bytes:
